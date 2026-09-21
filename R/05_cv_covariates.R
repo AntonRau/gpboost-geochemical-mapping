@@ -1,6 +1,6 @@
-## 05_cv_covariates.R -- wie 03, aber linearer Mittelwert MIT Sentinel-Kovariaten.
-## Standardisierung + NA-Imputation werden pro Fold NUR aus dem Training geschaetzt
-## (kein Leakage). Gleiche random-Folds wie IDW/03 -> direkt vergleichbar.
+## 05_cv_covariates.R -- like 03, but linear mean WITH Sentinel covariates.
+## Standardisation + NA imputation are estimated per fold from the TRAINING set
+## only (no leakage). Same random folds as IDW/03 -> directly comparable.
 
 source("R/01_load_data.R")
 source("functions/gp_helpers.R")
@@ -10,8 +10,8 @@ mc <- merge(model, sentinel[, c("CLUSTER_ID", SENTINEL_COLS)],
             by = "CLUSTER_ID", all.x = TRUE, sort = FALSE)
 mc <- mc[order(mc$CLUSTER_ID), ]
 
-## Design-Matrix: Intercept + standardisierte Kovariaten.
-## center/scale kommen aus dem Trainings-Fold; fehlende Werte -> Mittel (=0 nach Zentrierung).
+## Design matrix: intercept + standardised covariates.
+## center/scale come from the training fold; missing values -> mean (=0 after centering).
 make_Xcov <- function(df, center, scale) {
   Z <- as.matrix(df[, SENTINEL_COLS, drop = FALSE])
   Z <- sweep(Z, 2, center, "-")
@@ -52,17 +52,17 @@ for (r in reps) {
 }
 write.csv(res, file.path(OUT_DIR, "gp_cov_random_split_metrics.csv"), row.names = FALSE)
 
-## --- Vergleich: GP+Kovariaten vs. IDW (gepoolt) ---------------------------
+## --- Comparison: GP+covariates vs. IDW (pooled) ---------------------------
 gp_pooled <- metrics(pred_all$observed_ppm, pred_all$predicted_ppm)
 idw <- read.csv(file.path(PROC_DIR, "pooled_metrics.csv"))
 idw_pooled <- idw[idw$scheme == "random" & idw$model == "IDW_log10", ]
 cols <- c("n", "rmse_log10", "rmse_ppm", "mae_ppm", "r2")
-cat("\n===== GP + Sentinel-Kovariaten: GEPOOLT =====\n"); print(round(gp_pooled[, cols], 3))
-cat("\n===== IDW_log10: GEPOOLT (aus Demo) =====\n");      print(idw_pooled[, cols])
+cat("\n===== GP + Sentinel covariates: POOLED =====\n"); print(round(gp_pooled[, cols], 3))
+cat("\n===== IDW_log10: POOLED (from demo) =====\n");      print(idw_pooled[, cols])
 
-## --- Full-data-Fit: welche Baender haben ueberhaupt einen linearen Effekt? --
+## --- Full-data fit: which bands have any linear effect at all? -------------
 ctr <- colMeans(mc[, SENTINEL_COLS], na.rm = TRUE)
 sdv <- apply(mc[, SENTINEL_COLS], 2, sd, na.rm = TRUE); sdv[sdv == 0 | is.na(sdv)] <- 1
 gp_full <- fit_gp(as.matrix(mc[, c("X_km", "Y_km")]), mc$y_log10, make_Xcov(mc, ctr, sdv))
-cat("\n===== Full-data GP + Kovariaten: Koeffizienten (standardisiert) =====\n")
+cat("\n===== Full-data GP + covariates: coefficients (standardised) =====\n")
 summary(gp_full, std_err = TRUE)
