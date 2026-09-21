@@ -8,7 +8,8 @@ source("functions/gp_helpers.R")
 random_splits <- splits[splits$scheme == "random", ]
 reps <- sort(unique(random_splits$rep_id))
 
-res <- data.frame()
+res      <- data.frame()   # Metriken je Fold
+pred_all <- data.frame()   # ALLE Vorhersage-Events -> fuer gepoolte Metrik wie IDW
 for (r in reps) {
   ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r &
                                        random_splits$role == "test"]
@@ -30,15 +31,29 @@ for (r in reps) {
   m <- metrics(te$cu_ppm, pred_ppm)
   m$repeat_id <- r
   res <- rbind(res, m)
+  pred_all <- rbind(pred_all,
+    data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
+               observed_ppm = te$cu_ppm, predicted_ppm = pred_ppm))
   cat(sprintf("repeat %2d: RMSE(log10)=%.3f | RMSE=%.1f ppm | R2=%.3f\n",
               r, m$rmse_log10, m$rmse_ppm, m$r2))
 }
 
-write.csv(res, file.path(OUT_DIR, "gp_random_split_metrics.csv"), row.names = FALSE)
+write.csv(res,      file.path(OUT_DIR, "gp_random_split_metrics.csv"), row.names = FALSE)
+write.csv(pred_all, file.path(OUT_DIR, "gp_random_heldout_predictions.csv"), row.names = FALSE)
 
-## --- Vergleich mit der IDW-Demo (gepoolte Metriken) ------------------------
+## --- Vergleich mit der IDW-Demo -------------------------------------------
+## Zwei Aggregationen: (a) Mittel ueber Folds, (b) GEPOOLT ueber alle Events.
+## Nur (b) ist exakt analog zur IDW-Zahl aus pooled_metrics.csv.
+gp_mean   <- colMeans(res[, c("rmse_log10", "rmse_ppm", "mae_ppm", "r2")])
+gp_pooled <- metrics(pred_all$observed_ppm, pred_all$predicted_ppm)
+
 idw <- read.csv(file.path(DATA_DIR, "outputs/pooled_metrics.csv"))
-cat("\n===== GP: Mittel ueber die 20 Folds =====\n")
-print(round(colMeans(res[, c("rmse_log10", "rmse_ppm", "mae_ppm", "r2")]), 3))
-cat("\n===== IDW_log10 (gepoolt, random) aus der Demo =====\n")
-print(idw[idw$scheme == "random" & idw$model == "IDW_log10", ])
+idw_pooled <- idw[idw$scheme == "random" & idw$model == "IDW_log10", ]
+cols <- c("n", "rmse_log10", "rmse_ppm", "mae_ppm", "r2")
+
+cat("\n===== GP intercept: Mittel ueber die 20 Folds =====\n")
+print(round(gp_mean, 3))
+cat("\n===== GP intercept: GEPOOLT (alle Events, wie IDW) =====\n")
+print(round(gp_pooled[, cols], 3))
+cat("\n===== IDW_log10: GEPOOLT (aus Demo) =====\n")
+print(idw_pooled[, cols])
