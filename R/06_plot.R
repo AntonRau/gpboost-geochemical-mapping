@@ -9,7 +9,7 @@ library(ggplot2)
 grid_file <- file.path(OUT_DIR, "gp_prediction_grid.csv")
 if (!file.exists(grid_file)) stop("Erst R/04_predict_grid.R laufen lassen.")
 g   <- read.csv(grid_file)
-pts <- read.csv(file.path(DATA_DIR, "data/processed/copper_model.csv"))
+pts <- read.csv(file.path(PREP_DIR, "copper_model.csv"))
 
 FIG <- file.path(OUT_DIR, "figures"); dir.create(FIG, showWarnings = FALSE, recursive = TRUE)
 g$log10_diff <- g$gp_log10 - log10(g$idw_ppm)      # GP - IDW auf log10-Skala

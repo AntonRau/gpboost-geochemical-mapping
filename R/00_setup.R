@@ -7,15 +7,25 @@ suppressPackageStartupMessages({
 
 ## --- Pfade ------------------------------------------------------------------
 ## Projekt-Root = Ordner der .Rproj-Datei. RStudio setzt das Arbeitsverzeichnis
-## beim Oeffnen des Projekts dorthin. Die Daten liegen AUSSERHALB des Repos,
-## im Nachbarordner 2_data/ -> deshalb relativer Pfad mit ../../.
+## beim Oeffnen des Projekts dorthin.
 PROJECT_ROOT <- getwd()
+
+## ROHDATEN aus dem Case-Study-Bundle (2_data/gpboost-case-study_GolcondaQuadrangle/).
+RAW_DIR <- normalizePath(
+  file.path(PROJECT_ROOT, "..", "..", "2_data", "gpboost-case-study_GolcondaQuadrangle"),
+  mustWork = FALSE)
+RAW_CSV <- file.path(RAW_DIR, "golconda_espec_locality_25m.csv")
+
+## DEMO-Artefakte: nur noch Folds, Grid und IDW-Baseline (nicht das Ziel!).
 DATA_DIR <- normalizePath(
   file.path(PROJECT_ROOT, "..", "..", "2_data", "golconda_idw_demo"),
-  mustWork = FALSE
-)
-OUT_DIR <- file.path(PROJECT_ROOT, "output")   # unsere eigenen Ergebnisse
-dir.create(OUT_DIR, showWarnings = FALSE, recursive = TRUE)
+  mustWork = FALSE)
+
+## Unsere reproduzierten, versionierten Eingaben (aus 00_prepare.R).
+PREP_DIR <- file.path(PROJECT_ROOT, "data")
+OUT_DIR  <- file.path(PROJECT_ROOT, "output")   # generierte Ergebnisse
+dir.create(PREP_DIR, showWarnings = FALSE, recursive = TRUE)
+dir.create(OUT_DIR,  showWarnings = FALSE, recursive = TRUE)
 
 if (!dir.exists(DATA_DIR)) {
   stop("DATA_DIR nicht gefunden: ", DATA_DIR,

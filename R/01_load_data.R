@@ -5,8 +5,12 @@ source("R/00_setup.R")
 read_csv <- function(p) utils::read.csv(p, check.names = FALSE,
                                         stringsAsFactors = FALSE)
 
-## Eligible Lokalitaeten (Ziel + Koordinaten) aus der IDW-Demo
-model <- read_csv(file.path(DATA_DIR, "data/processed/copper_model.csv"))
+## Eligible Lokalitaeten (Ziel + Koordinaten): UNSER aus den Rohdaten reproduziertes
+## File (R/00_prepare.R), nicht mehr die Demo-Datei.
+prepared <- file.path(PREP_DIR, "copper_model.csv")
+if (!file.exists(prepared))
+  stop("Erst R/00_prepare.R laufen lassen (reproduziert data/copper_model.csv aus den Rohdaten).")
+model <- read_csv(prepared)
 model$X_km    <- model$X / COORD_SCALE
 model$Y_km    <- model$Y / COORD_SCALE
 model$y_log10 <- model$log10_cu_ppm   # Ziel = log10(Cu ppm), schon vorhanden
