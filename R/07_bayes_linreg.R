@@ -108,3 +108,38 @@ cat("  Buch-Modell (B) RFF M=1000 :", round(resB$rmse_log10[resB$model == "BLR R
 cat("  GP (Matern, intercept)     : 0.627   <- RFF sollte sich dem annaehern\n")
 cat("  IDW_log10                  : 0.662\n")
 write.csv(rbind(resA, resB), file.path(OUT_DIR, "bayes_linreg_metrics.csv"), row.names = FALSE)
+
+## ============ Vorhersage-Grids abspeichern (analog zu 04_predict_grid.R) ====
+## Beide Buch-Modelle auf allen Daten fitten und auf dem GRID_M-Grid vorhersagen
+## (Mittel + Praediktions-SD, wie beim GP).
+source("functions/build_grid.R")
+gpred <- build_grid(GRID_M)
+ybar  <- mean(model$y_log10)                     # zentrieren (wie in der CV)
+cat(sprintf("\nBuch-Modelle: Vorhersage auf Grid @ %g m (%d Zellen)\n", GRID_M, nrow(gpred)))
+
+## (A) Trend: Hyperparameter per Evidenz auf allen Daten
+Ptr_A <- feat_trend(model)
+hpA   <- blr_fit(Ptr_A, model$y_log10 - ybar)
+prA   <- blr_predict(Ptr_A, model$y_log10 - ybar, feat_trend(gpred), hpA$sigma_p2, hpA$sigma_n2)
+gpred$trend_log10    <- prA$mean + ybar
+gpred$trend_sd_log10 <- sqrt(prA$var)
+gpred$trend_ppm      <- 10^(prA$mean + ybar)
+
+## (B) RFF (M=1000, sn2 = Nugget) -- sollte die GP-Flaeche approximieren
+set.seed(SEED); rffG <- draw_rff(1000)
+Ptr_B <- feat_rff(model, rffG)
+prB   <- blr_predict(Ptr_B, model$y_log10 - ybar, feat_rff(gpred, rffG), 1, NUGGET)
+gpred$rff_log10    <- prB$mean + ybar
+gpred$rff_sd_log10 <- sqrt(prB$var)
+gpred$rff_ppm      <- 10^(prB$mean + ybar)
+
+grid_out <- gpred[, c("X", "Y",
+                      "trend_log10", "trend_sd_log10", "trend_ppm",
+                      "rff_log10",   "rff_sd_log10",   "rff_ppm")]
+write.csv(grid_out, file.path(OUT_DIR, "bayes_linreg_prediction_grid.csv"), row.names = FALSE)
+cat(sprintf("Grids gespeichert -> %s\n",
+            file.path(OUT_DIR, "bayes_linreg_prediction_grid.csv")))
+cat(sprintf("  Trend ppm : min=%.1f median=%.1f max=%.1f\n",
+            min(gpred$trend_ppm), median(gpred$trend_ppm), max(gpred$trend_ppm)))
+cat(sprintf("  RFF   ppm : min=%.1f median=%.1f max=%.1f  (GP: 15.3 / 44.2 / 982.3)\n",
+            min(gpred$rff_ppm), median(gpred$rff_ppm), max(gpred$rff_ppm)))

@@ -49,3 +49,28 @@ if (any(is.finite(g$log10_diff))) {
 } else {
   cat("2 Karten gespeichert (kein IDW-Vergleich bei GRID_M != 100) in", FIG, "\n")
 }
+
+## ---- optional: Buch-Modell-Flaechen (nach R/07_bayes_linreg.R) ------------
+blr_file <- file.path(OUT_DIR, "bayes_linreg_prediction_grid.csv")
+if (file.exists(blr_file)) {
+  b <- read.csv(blr_file)
+  q1 <- ggplot(b, aes(X / 1000, Y / 1000, fill = rff_ppm)) +
+    geom_raster() + sample_layer + coord_equal() +
+    scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)") +
+    labs(title = "RFF-BLR Vorhersage (approximiert GP)",
+         x = "Easting (km)", y = "Northing (km)") + base_theme
+  q2 <- ggplot(b, aes(X / 1000, Y / 1000, fill = rff_sd_log10)) +
+    geom_raster() + sample_layer + coord_equal() +
+    scale_fill_viridis_c(option = "magma", name = "SD (log10)") +
+    labs(title = "RFF-BLR Unsicherheit",
+         x = "Easting (km)", y = "Northing (km)") + base_theme
+  q3 <- ggplot(b, aes(X / 1000, Y / 1000, fill = trend_ppm)) +
+    geom_raster() + sample_layer + coord_equal() +
+    scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)") +
+    labs(title = "Trend-BLR Vorhersage (fast konstant)",
+         x = "Easting (km)", y = "Northing (km)") + base_theme
+  ggsave(file.path(FIG, "blr_rff_ppm.png"),    q1, width = 6, height = 6, dpi = 160)
+  ggsave(file.path(FIG, "blr_rff_sd.png"),     q2, width = 6, height = 6, dpi = 160)
+  ggsave(file.path(FIG, "blr_trend_ppm.png"),  q3, width = 6, height = 6, dpi = 160)
+  cat("BLR-Karten (RFF Vorhersage/SD, Trend) gespeichert in", FIG, "\n")
+}
