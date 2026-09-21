@@ -13,7 +13,7 @@ if (!file.exists(prepared))
 model <- read_csv(prepared)
 model$X_km    <- model$X / COORD_SCALE
 model$Y_km    <- model$Y / COORD_SCALE
-model$y_log10 <- model$log10_cu_ppm   # Ziel = log10(Cu ppm), schon vorhanden
+model$y_log10 <- model$log10_cu_ppm   # Ziel = log10(Cu ppm), schon vorhanden(cu_ppm = kupferkonzentration, unsere zielvariable)
 
 ## Fold-Zugehoerigkeit: EXAKT dieselben Splits wie IDW (fairer Vergleich).
 ## Hinweis: die Spalte "repeat" ist in R ein reserviertes Wort -> umbenennen.

@@ -1,5 +1,5 @@
 ## 06_plot.R -- Karten aus der GP-Vorhersageflaeche (NACH R/04_predict_grid.R).
-## Drei PNGs in output/figures/: GP-Vorhersage (ppm), GP-Unsicherheit (SD), GP-IDW-Differenz.
+## PNGs in output/figures/: GP-Vorhersage (ppm), GP-Unsicherheit (SD), GP-IDW-Differenz.
 
 source("R/00_setup.R")
 if (!requireNamespace("ggplot2", quietly = TRUE))
@@ -33,15 +33,19 @@ p2 <- ggplot(g, aes(X / 1000, Y / 1000, fill = gp_sd_log10)) +
   labs(title = "GP-Praediktionsunsicherheit",
        x = "Easting (km)", y = "Northing (km)") + base_theme
 
-## 3) GP - IDW (log10-Differenz, divergierend)
-lim <- max(abs(g$log10_diff), na.rm = TRUE)
-p3 <- ggplot(g, aes(X / 1000, Y / 1000, fill = log10_diff)) +
-  geom_raster() + coord_equal() +
-  scale_fill_gradient2(name = "GP - IDW\n(log10)", limits = c(-lim, lim)) +
-  labs(title = "Differenz GP - IDW",
-       x = "Easting (km)", y = "Northing (km)") + base_theme
-
 ggsave(file.path(FIG, "gp_prediction_ppm.png"), p1, width = 6, height = 6, dpi = 160)
 ggsave(file.path(FIG, "gp_uncertainty_sd.png"), p2, width = 6, height = 6, dpi = 160)
-ggsave(file.path(FIG, "gp_minus_idw.png"),      p3, width = 6, height = 6, dpi = 160)
-cat("3 Karten gespeichert in", FIG, "\n")
+
+## 3) GP - IDW (log10-Differenz) -- nur wenn IDW-Vergleich vorhanden (GRID_M = 100)
+if (any(is.finite(g$log10_diff))) {
+  lim <- max(abs(g$log10_diff), na.rm = TRUE)
+  p3 <- ggplot(g, aes(X / 1000, Y / 1000, fill = log10_diff)) +
+    geom_raster() + coord_equal() +
+    scale_fill_gradient2(name = "GP - IDW\n(log10)", limits = c(-lim, lim)) +
+    labs(title = "Differenz GP - IDW",
+         x = "Easting (km)", y = "Northing (km)") + base_theme
+  ggsave(file.path(FIG, "gp_minus_idw.png"), p3, width = 6, height = 6, dpi = 160)
+  cat("3 Karten gespeichert in", FIG, "\n")
+} else {
+  cat("2 Karten gespeichert (kein IDW-Vergleich bei GRID_M != 100) in", FIG, "\n")
+}
