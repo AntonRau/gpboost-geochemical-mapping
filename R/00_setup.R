@@ -27,6 +27,6 @@ dir.create(OUT_DIR,  showWarnings = FALSE, recursive = TRUE)
 SEED         <- 42L      # gleicher Seed wie in der Demo
 MATERN_SHAPE <- 1.5      # Matern 3/2; Alternativen: 0.5 (exponentiell), 2.5
 COORD_SCALE  <- 1000     # Meter -> Kilometer (bessere Kondition der Range-Params)
-GRID_M       <- 100      # Aufloesung des Vorhersage-Grids in Metern (04_predict_grid.R)
+GRID_M       <- 50      # Aufloesung des Vorhersage-Grids in Metern (04_predict_grid.R)
 
 set.seed(SEED)

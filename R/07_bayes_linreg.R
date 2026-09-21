@@ -37,7 +37,7 @@ blr_fit <- function(Phi, y) {
 }
 
 ## ---- CV-Runner fuer eine Feature-Funktion feat(df) -> Design-Matrix -------
-cv_blr <- function(feat, label, hp = NULL) {
+cv_blr <- function(feat, label, hp = NULL, save_preds = NULL) {
   rs <- splits[splits$scheme == "random", ]; reps <- sort(unique(rs$rep_id))
   pa <- data.frame()
   for (r in reps) {
@@ -48,9 +48,12 @@ cv_blr <- function(feat, label, hp = NULL) {
     yb  <- mean(tr$y_log10); yc <- tr$y_log10 - yb    # zentrieren (GP hat Intercept)
     h   <- if (is.null(hp)) blr_fit(Ptr, yc) else hp
     pr  <- blr_predict(Ptr, yc, Pte, h$sigma_p2, h$sigma_n2)
-    pa  <- rbind(pa, data.frame(observed_ppm = te$cu_ppm,
+    pa  <- rbind(pa, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
+                                observed_ppm = te$cu_ppm,
                                 predicted_ppm = 10^(pr$mean + yb)))
   }
+  if (!is.null(save_preds))
+    write.csv(pa, file.path(OUT_DIR, save_preds), row.names = FALSE)  # fuer 08_diagnostics.R
   m <- metrics(pa$observed_ppm, pa$predicted_ppm)
   cat(sprintf("%-26s RMSE(log10)=%.3f | MAE=%.1f | RMSE=%.1f ppm\n",
               label, m$rmse_log10, m$mae_ppm, m$rmse_ppm))
@@ -88,7 +91,8 @@ for (M in c(50, 200, 1000)) {
   rff <- draw_rff(M)
   resB <- rbind(resB, cv_blr(function(df) feat_rff(df, rff),
                              sprintf("BLR RFF (M=%d)", M),
-                             hp = list(sigma_p2 = 1, sigma_n2 = NUGGET)))
+                             hp = list(sigma_p2 = 1, sigma_n2 = NUGGET),
+                             save_preds = if (M == 1000) "rff_random_heldout_predictions.csv" else NULL))
 }
 
 ## ---- Selbstcheck: konvergiert der RFF-Kernel gegen den analytischen Matern?
