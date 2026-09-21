@@ -25,8 +25,7 @@ fit_gp <- function(coords, y, X, shape = MATERN_SHAPE) {
     cov_fct_shape = shape,
     X             = X,
     y             = y,
-    likelihood    = "gaussian",
-    params        = list(std_dev = TRUE)   # -> Standardfehler fuer beta & Kov.-Params
+    likelihood    = "gaussian"
   )
 }
 
