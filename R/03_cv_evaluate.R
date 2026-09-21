@@ -47,7 +47,7 @@ write.csv(pred_all, file.path(OUT_DIR, "gp_random_heldout_predictions.csv"), row
 gp_mean   <- colMeans(res[, c("rmse_log10", "rmse_ppm", "mae_ppm", "r2")])
 gp_pooled <- metrics(pred_all$observed_ppm, pred_all$predicted_ppm)
 
-idw <- read.csv(file.path(DATA_DIR, "outputs/pooled_metrics.csv"))
+idw <- read.csv(file.path(PROC_DIR, "pooled_metrics.csv"))
 idw_pooled <- idw[idw$scheme == "random" & idw$model == "IDW_log10", ]
 cols <- c("n", "rmse_log10", "rmse_ppm", "mae_ppm", "r2")
 

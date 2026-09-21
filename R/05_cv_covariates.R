@@ -54,7 +54,7 @@ write.csv(res, file.path(OUT_DIR, "gp_cov_random_split_metrics.csv"), row.names 
 
 ## --- Vergleich: GP+Kovariaten vs. IDW (gepoolt) ---------------------------
 gp_pooled <- metrics(pred_all$observed_ppm, pred_all$predicted_ppm)
-idw <- read.csv(file.path(DATA_DIR, "outputs/pooled_metrics.csv"))
+idw <- read.csv(file.path(PROC_DIR, "pooled_metrics.csv"))
 idw_pooled <- idw[idw$scheme == "random" & idw$model == "IDW_log10", ]
 cols <- c("n", "rmse_log10", "rmse_ppm", "mae_ppm", "r2")
 cat("\n===== GP + Sentinel-Kovariaten: GEPOOLT =====\n"); print(round(gp_pooled[, cols], 3))

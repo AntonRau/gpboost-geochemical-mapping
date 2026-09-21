@@ -7,30 +7,21 @@ suppressPackageStartupMessages({
 
 ## --- Pfade ------------------------------------------------------------------
 ## Projekt-Root = Ordner der .Rproj-Datei. RStudio setzt das Arbeitsverzeichnis
-## beim Oeffnen des Projekts dorthin.
+## beim Oeffnen des Projekts dorthin. Alle Daten liegen jetzt IM Repo unter data/.
 PROJECT_ROOT <- getwd()
 
-## ROHDATEN aus dem Case-Study-Bundle (2_data/gpboost-case-study_GolcondaQuadrangle/).
-RAW_DIR <- normalizePath(
-  file.path(PROJECT_ROOT, "..", "..", "2_data", "gpboost-case-study_GolcondaQuadrangle"),
-  mustWork = FALSE)
-RAW_CSV <- file.path(RAW_DIR, "golconda_espec_locality_25m.csv")
+RAW_DIR  <- file.path(PROJECT_ROOT, "data", "raw")        # rohe Case-Study-Daten
+RAW_CSV  <- file.path(RAW_DIR, "golconda_espec_locality_25m.csv")
+PROC_DIR <- file.path(PROJECT_ROOT, "data", "processed")  # prozessierte Eingaben
+OUT_DIR  <- file.path(PROJECT_ROOT, "output")             # generierte Ergebnisse
 
-## DEMO-Artefakte: nur noch Folds, Grid und IDW-Baseline (nicht das Ziel!).
-DATA_DIR <- normalizePath(
+## Nur fuer die einmalige Verifikation in 00_prepare.R (Original-Demo-Datei, extern).
+DEMO_DIR <- normalizePath(
   file.path(PROJECT_ROOT, "..", "..", "2_data", "golconda_idw_demo"),
   mustWork = FALSE)
 
-## Unsere reproduzierten, versionierten Eingaben (aus 00_prepare.R).
-PREP_DIR <- file.path(PROJECT_ROOT, "data")
-OUT_DIR  <- file.path(PROJECT_ROOT, "output")   # generierte Ergebnisse
-dir.create(PREP_DIR, showWarnings = FALSE, recursive = TRUE)
+dir.create(PROC_DIR, showWarnings = FALSE, recursive = TRUE)
 dir.create(OUT_DIR,  showWarnings = FALSE, recursive = TRUE)
-
-if (!dir.exists(DATA_DIR)) {
-  stop("DATA_DIR nicht gefunden: ", DATA_DIR,
-       "\n-> Projekt ueber die .Rproj-Datei oeffnen, damit getwd() stimmt.")
-}
 
 ## --- Konstanten (identisch zur IDW-Demo, fuer fairen Vergleich) -------------
 SEED         <- 42L      # gleicher Seed wie in der Demo

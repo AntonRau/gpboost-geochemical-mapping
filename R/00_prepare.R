@@ -1,6 +1,6 @@
-## 00_prepare.R -- reproduziert das Ziel AUS DER ROH-CSV (Case-Study) und
-## verifiziert die Reproduktion gegen die Demo. Erzeugt data/copper_model.csv.
-## Danach lesen alle Skripte dieses reproduzierte File (statt der Demo-Datei).
+## 00_prepare.R -- reproduziert das Ziel AUS DER ROH-CSV (data/raw/) und
+## verifiziert die Reproduktion gegen die Demo. Erzeugt data/processed/copper_model.csv.
+## Danach lesen alle Skripte dieses reproduzierte File.
 
 source("R/00_setup.R")
 if (!requireNamespace("sf", quietly = TRUE))
@@ -35,7 +35,7 @@ cat(sprintf("Aus Rohdaten reproduziert: %d eligible Lokalitaeten (erwartet 902).
             nrow(mdl)))
 
 ## --- Verifikation gegen die Demo -------------------------------------------
-demo <- read.csv(file.path(DATA_DIR, "data/processed/copper_model.csv"),
+demo <- read.csv(file.path(DEMO_DIR, "data/processed/copper_model.csv"),
                  check.names = FALSE)
 demo <- demo[order(demo$CLUSTER_ID), ]
 extra   <- setdiff(mdl$CLUSTER_ID, demo$CLUSTER_ID)
@@ -53,6 +53,6 @@ stopifnot(
 )
 cat("VERIFIZIERT: Reproduktion aus Rohdaten == Demo copper_model.csv\n")
 
-## --- speichern (versioniert im Repo unter data/) ---------------------------
-write.csv(mdl, file.path(PREP_DIR, "copper_model.csv"), row.names = FALSE)
-cat("Gespeichert ->", file.path(PREP_DIR, "copper_model.csv"), "\n")
+## --- speichern (versioniert im Repo unter data/processed/) -----------------
+write.csv(mdl, file.path(PROC_DIR, "copper_model.csv"), row.names = FALSE)
+cat("Gespeichert ->", file.path(PROC_DIR, "copper_model.csv"), "\n")
