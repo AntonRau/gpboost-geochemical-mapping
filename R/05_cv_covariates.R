@@ -65,4 +65,4 @@ ctr <- colMeans(mc[, SENTINEL_COLS], na.rm = TRUE)
 sdv <- apply(mc[, SENTINEL_COLS], 2, sd, na.rm = TRUE); sdv[sdv == 0 | is.na(sdv)] <- 1
 gp_full <- fit_gp(as.matrix(mc[, c("X_km", "Y_km")]), mc$y_log10, make_Xcov(mc, ctr, sdv))
 cat("\n===== Full-data GP + Kovariaten: Koeffizienten (standardisiert) =====\n")
-print(summary(gp_full, std_err = TRUE))
+summary(gp_full, std_err = TRUE)
