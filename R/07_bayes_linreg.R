@@ -129,13 +129,26 @@ gpred$trend_log10    <- prA$mean + ybar
 gpred$trend_sd_log10 <- sqrt(prA$var)
 gpred$trend_ppm      <- 10^(prA$mean + ybar)
 
-## (B) RFF (M=1000, sn2 = nugget) -- should approximate the GP surface
-set.seed(SEED); rffG <- draw_rff(1000)
+## (B) RFF, larger M for a smoother, GP-nearer surface. sp2 = 1, sn2 = nugget.
+## The grid is predicted in chunks so the feature matrix stays memory-bounded
+## (n_chunk x M_GRID instead of the whole grid x M_GRID at once).
+M_GRID <- 5000
+set.seed(SEED); rffG <- draw_rff(M_GRID)
 Ptr_B <- feat_rff(model, rffG)
-prB   <- blr_predict(Ptr_B, model$y_log10 - ybar, feat_rff(gpred, rffG), 1, NUGGET)
-gpred$rff_log10    <- prB$mean + ybar
-gpred$rff_sd_log10 <- sqrt(prB$var)
-gpred$rff_ppm      <- 10^(prB$mean + ybar)
+A_B   <- crossprod(Ptr_B) / NUGGET + diag(M_GRID)          # sp2 = 1
+R_B   <- chol(A_B)
+mN_B  <- backsolve(R_B, forwardsolve(t(R_B),
+                    crossprod(Ptr_B, model$y_log10 - ybar))) / NUGGET
+nG <- nrow(gpred); mu <- numeric(nG); vv <- numeric(nG)
+for (ix in split(seq_len(nG), ceiling(seq_len(nG) / 4000))) {
+  Pc      <- feat_rff(gpred[ix, ], rffG)
+  mu[ix]  <- as.numeric(Pc %*% mN_B)
+  vv[ix]  <- colSums(forwardsolve(t(R_B), t(Pc))^2) + NUGGET
+}
+cat(sprintf("RFF grid surface computed with M=%d (chunked).\n", M_GRID))
+gpred$rff_log10    <- mu + ybar
+gpred$rff_sd_log10 <- sqrt(vv)
+gpred$rff_ppm      <- 10^(mu + ybar)
 
 grid_out <- gpred[, c("X", "Y",
                       "trend_log10", "trend_sd_log10", "trend_ppm",
