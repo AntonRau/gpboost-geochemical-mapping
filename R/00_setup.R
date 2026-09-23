@@ -11,7 +11,7 @@ suppressPackageStartupMessages({
 PROJECT_ROOT <- getwd()
 
 RAW_DIR  <- file.path(PROJECT_ROOT, "data", "raw")        # raw case-study data
-RAW_CSV  <- file.path(RAW_DIR, "golconda_espec_locality_25m.csv")
+RAW_CSV  <- file.path(RAW_DIR, "golconda_espec_locality_25m.csv")# processed demo data
 PROC_DIR <- file.path(PROJECT_ROOT, "data", "processed")  # processed inputs
 OUT_DIR  <- file.path(PROJECT_ROOT, "output")             # generated results
 
