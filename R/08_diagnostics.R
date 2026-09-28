@@ -86,29 +86,21 @@ ggsave(file.path(FIG, "fig02_holdout_design.png"),
        design_panel(gap_scheme, 0, sprintf("%s hold-out (repeat 0)", gap_scheme)),
        width = 11, height = 5.5, dpi = 150)
 
-## ---- fig 03: surface + support, per model ---------------------------------
-surface_support <- function(m, key) {
-  df <- m$grid; df$ppm <- df[[m$ppm]]
-  s <- ggplot(df, aes(X / 1000, Y / 1000)) +
-    geom_raster(aes(fill = ppm)) +
-    geom_point(data = loc, aes(X / 1000, Y / 1000), size = .12,
-               colour = "black", alpha = .35, inherit.aes = FALSE) +
-    coord_equal() + scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)", limits = ppm_lims) +
-    labs(title = sprintf("%s: prediction surface", key), x = XLAB, y = YLAB) + base_theme
-  d <- ggplot(df, aes(X / 1000, Y / 1000, fill = dist_m)) + geom_raster() +
-    coord_equal() + scale_fill_viridis_c(option = "magma", name = "Metres") +
-    labs(title = "Distance to nearest locality", x = XLAB, y = YLAB) + base_theme
-  hh <- ggplot(df, aes(X / 1000, Y / 1000, fill = factor(inside_hull))) + geom_raster() +
-    coord_equal() +
-    scale_fill_manual(values = c("0" = "grey85", "1" = "grey25"),
-                      name = NULL, labels = c("outside", "inside")) +
-    labs(title = "Inside sample convex hull", x = XLAB, y = YLAB) + base_theme
-  (s | d | hh) + patchwork::plot_annotation(
-    title = m$title, theme = theme(plot.title = element_text(face = "bold")))
-}
-for (key in names(MODELS))
-  ggsave(file.path(FIG, sprintf("fig03_surface_support_%s.png", key)),
-         surface_support(MODELS[[key]], key), width = 15, height = 5, dpi = 150)
+## ---- fig 03: support of the prediction (data property, shown ONCE) ---------
+## Distance to the nearest locality + inside the sample convex hull. These are
+## identical across models (they depend only on the sampling geometry), so we
+## draw them a single time; the per-model surfaces are fig06_surfaces_compare.
+support_df <- gp                                    # any grid works (shared coords)
+d_panel <- ggplot(support_df, aes(X / 1000, Y / 1000, fill = dist_m)) + geom_raster() +
+  coord_equal() + scale_fill_viridis_c(option = "magma", name = "Metres") +
+  labs(title = "Distance to nearest locality", x = XLAB, y = YLAB) + base_theme
+h_panel <- ggplot(support_df, aes(X / 1000, Y / 1000, fill = factor(inside_hull))) + geom_raster() +
+  coord_equal() +
+  scale_fill_manual(values = c("0" = "grey85", "1" = "grey25"),
+                    name = NULL, labels = c("outside", "inside")) +
+  labs(title = "Inside sample convex hull", x = XLAB, y = YLAB) + base_theme
+ggsave(file.path(FIG, "fig03_support.png"), (d_panel | h_panel),
+       width = 10, height = 5, dpi = 150)
 
 ## ---- fig 04: held-out performance, per model ------------------------------
 perf_fig <- function(m) {
