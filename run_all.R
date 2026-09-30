@@ -8,10 +8,9 @@
 ##   03_cv_evaluate  GP on the 20 random folds -> gp_random_* (metrics + held-out preds)
 ##   04_predict_grid GP on all data -> gp_prediction_grid.csv (surface + predictive SD)
 ##   05_cv_covariates (optional) GP with the 12 Sentinel indices in the mean
-##   07_bayes_linreg RFF/trend weight-space model -> bayes_linreg_* (metrics + grid)
-##   09_idw          native IDW (3rd model) -> idw_* (metrics + held-out preds + grid)
-##   06_plot         GP / RFF maps + GP-IDW difference
-##   08_diagnostics  unified demo-style figure suite for GP, RFF and IDW
+##   09_idw          native IDW baseline -> idw_* (metrics + held-out preds + grid)
+##   06_plot         GP maps + GP-IDW difference
+##   08_diagnostics  demo-style figure suite for GP and IDW
 ##
 ## Toggles:
 RUN_COVARIATES <- TRUE    # set FALSE to skip 05_cv_covariates.R (the Sentinel check)
@@ -51,16 +50,15 @@ run_step("R/03_cv_evaluate.R", "03  GP cross-validation (random folds)")
 run_step("R/04_predict_grid.R","04  GP prediction grid")
 if (RUN_COVARIATES)
   run_step("R/05_cv_covariates.R", "05  GP + Sentinel covariates (optional)")
-run_step("R/07_bayes_linreg.R","07  Weight-space model (RFF / trend)")
-run_step("R/09_idw.R",         "09  IDW (native, 3rd model)")
+run_step("R/09_idw.R",         "09  IDW (native baseline)")
 if (RUN_EXTRA) {
   run_step("R/10_matern_shape.R","10  GP with estimated Matern shape")
-  run_step("R/11_quantile_gp.R", "11  Quantile-regression GP (tau 0.05/0.5/0.95)")
+  run_step("R/11_quantile_gp.R", "11  Quantile-regression GP (tau 0.25/0.5/0.75, IQR)")
   run_step("R/12_gpboost.R",     "12  GPBoost: trees on Sentinel + Matern GP")
 }
 if (RUN_FIGURES) {
-  run_step("R/06_plot.R",        "06  GP / RFF maps + GP-IDW difference")
-  run_step("R/08_diagnostics.R", "08  Unified figure suite (GP, RFF, IDW)")
+  run_step("R/06_plot.R",        "06  GP maps + GP-IDW difference")
+  run_step("R/08_diagnostics.R", "08  Figure suite (GP, IDW)")
   if (RUN_EXTRA)
     run_step("R/13_diagnostics_extra.R", "13  Diagnostics for new models + comparison")
 }

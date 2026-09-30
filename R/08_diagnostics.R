@@ -1,20 +1,19 @@
-## 08_diagnostics.R -- unified demo-style figure suite for ALL THREE models:
-## GP (Matern 3/2), RFF-BLR (weight-space GP), and IDW. Mirrors the demo's
-## copper figures (01 overview, 03 hold-out design, 04 held-out performance,
-## 05 prediction+support, 06 error by distance) and adds a shared surface
-## comparison plus the GP/RFF predictive-uncertainty maps (which IDW cannot give).
+## 08_diagnostics.R -- unified demo-style figure suite for the GP and IDW.
+## Mirrors the demo's copper figures (01 overview, 02 hold-out design, 03 support,
+## 04 held-out performance, 05 error by distance) plus a GP-vs-IDW surface
+## comparison and the GP predictive-uncertainty map (which IDW cannot give).
 ##
 ## Prerequisites (run first): R/03_cv_evaluate.R, R/04_predict_grid.R,
-## R/07_bayes_linreg.R, R/09_idw.R  (grids + held-out predictions per model).
+## R/09_idw.R  (grids + held-out predictions per model).
 ##
 ## Figures in output/figures/:
-##   fig01_copper_overview.png                    (shared: the data)
-##   fig02_holdout_design.png                     (shared: random + spatial-gap folds)
-##   fig03_surface_support_{GP,RFF,IDW}.png        (per model: surface + support)
-##   fig04_heldout_perf_{GP,RFF,IDW}.png           (per model: scatter + error map + RMSE/fold)
-##   fig05_error_by_distance.png                  (all three models overlaid)
-##   fig06_surfaces_compare.png                   (GP | RFF | IDW, shared colour scale)
-##   fig07_uncertainty_GP_RFF.png                 (predictive SD; IDW has none by design)
+##   fig01_copper_overview.png                (shared: the data)
+##   fig02_holdout_design.png                 (shared: random + spatial-gap folds)
+##   fig03_support.png                        (distance to nearest + convex hull, once)
+##   fig04_heldout_perf_{GP,IDW}.png          (per model: scatter + error map + RMSE/fold)
+##   fig05_error_by_distance.png              (GP and IDW overlaid)
+##   fig06_surfaces_compare.png               (GP | IDW, shared colour scale)
+##   fig07_uncertainty_GP.png                 (GP predictive SD; IDW has none by design)
 
 source("R/01_load_data.R")
 for (pkg in c("ggplot2", "patchwork", "sf", "FNN"))
@@ -42,14 +41,11 @@ add_support <- function(df) {
 
 ## ---- grids + per-model registry -------------------------------------------
 gp  <- add_support(read.csv(file.path(OUT_DIR, "gp_prediction_grid.csv")))
-blr <- add_support(read.csv(file.path(OUT_DIR, "bayes_linreg_prediction_grid.csv")))
 idw <- add_support(read.csv(file.path(OUT_DIR, "idw_prediction_grid.csv")))
 
 MODELS <- list(
   GP  = list(grid = gp,  ppm = "gp_ppm",  sd = "gp_sd_log10",
              heldout = "gp_random_heldout_predictions.csv",  title = "GP (Matern 3/2, intercept)"),
-  RFF = list(grid = blr, ppm = "rff_ppm", sd = "rff_sd_log10",
-             heldout = "rff_random_heldout_predictions.csv", title = "RFF-BLR (M=1000)"),
   IDW = list(grid = idw, ppm = "idw_ppm", sd = NA,
              heldout = "idw_random_heldout_predictions.csv", title = "IDW (log10, 12 NN)"))
 
@@ -155,7 +151,7 @@ for (key in names(MODELS)) {
 names(ed)[names(ed) == "le"] <- "rmse_log10"
 p_ed <- ggplot(ed, aes(dist_m, rmse_log10, colour = model)) +
   geom_line(linewidth = .7) + geom_point(size = 1.6) +
-  scale_colour_manual(values = c(GP = "#1b9e77", RFF = "#7570b3", IDW = "#d95f02"), name = NULL) +
+  scale_colour_manual(values = c(GP = "#1b9e77", IDW = "#d95f02"), name = NULL) +
   labs(title = "Held-out error vs. distance to nearest training locality",
        x = "Distance to nearest training locality (m)", y = "RMSE (log10)") + base_theme
 ggsave(file.path(FIG, "fig05_error_by_distance.png"), p_ed, width = 8, height = 5, dpi = 150)
@@ -170,23 +166,15 @@ surf_only <- function(m, key) {
     labs(title = m$title, x = XLAB, y = YLAB) + base_theme
 }
 ggsave(file.path(FIG, "fig06_surfaces_compare.png"),
-       (surf_only(MODELS$GP, "GP") | surf_only(MODELS$RFF, "RFF") | surf_only(MODELS$IDW, "IDW")) +
+       (surf_only(MODELS$GP, "GP") | surf_only(MODELS$IDW, "IDW")) +
          patchwork::plot_layout(guides = "collect"),
-       width = 15, height = 5.2, dpi = 150)
-
-## ---- fig 07: predictive uncertainty, GP vs RFF (IDW has none) --------------
-sd_lims <- range(c(gp$gp_sd_log10, blr$rff_sd_log10), na.rm = TRUE)
-u_gp <- ggplot(gp, aes(X / 1000, Y / 1000, fill = gp_sd_log10)) + geom_raster() +
-  coord_equal() + scale_fill_viridis_c(option = "magma", name = "SD (log10)", limits = sd_lims) +
-  labs(title = "GP predictive uncertainty", x = XLAB, y = YLAB) + base_theme
-u_rff <- ggplot(blr, aes(X / 1000, Y / 1000, fill = rff_sd_log10)) + geom_raster() +
-  coord_equal() + scale_fill_viridis_c(option = "magma", name = "SD (log10)", limits = sd_lims) +
-  labs(title = "RFF-BLR predictive uncertainty", x = XLAB, y = YLAB) + base_theme
-ggsave(file.path(FIG, "fig07_uncertainty_GP_RFF.png"),
-       (u_gp | u_rff) + patchwork::plot_layout(guides = "collect") +
-         patchwork::plot_annotation(
-           title = "Calibrated uncertainty -- the GP/RFF value over IDW (IDW yields no SD)",
-           theme = theme(plot.title = element_text(face = "bold", size = 10))),
        width = 11, height = 5.2, dpi = 150)
 
-cat("Unified figure suite (GP, RFF, IDW) saved in", FIG, "\n")
+## ---- fig 07: GP predictive uncertainty (IDW yields no SD) ------------------
+u_gp <- ggplot(gp, aes(X / 1000, Y / 1000, fill = gp_sd_log10)) + geom_raster() +
+  coord_equal() + scale_fill_viridis_c(option = "magma", name = "SD (log10)") +
+  labs(title = "GP predictive uncertainty (the value over IDW, which yields no SD)",
+       x = XLAB, y = YLAB) + base_theme
+ggsave(file.path(FIG, "fig07_uncertainty_GP.png"), u_gp, width = 6.5, height = 5.2, dpi = 150)
+
+cat("Unified figure suite (GP, IDW) saved in", FIG, "\n")

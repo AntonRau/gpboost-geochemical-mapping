@@ -1,7 +1,7 @@
-## 09_idw.R -- IDW as a third, self-contained model (not just a copied baseline).
+## 09_idw.R -- IDW as a self-contained model (not just a copied baseline).
 ##   log10 Cu, 12 nearest neighbours, inverse-square weights, geometric back-
-##   transform. SAME random folds as GP/RFF -> directly comparable; own GRID_M
-##   grid -> same resolution as the GP/RFF surfaces. IDW gives no predictive
+##   transform. SAME random folds as the GP -> directly comparable; own GRID_M
+##   grid -> same resolution as the GP surface. IDW gives no predictive
 ##   variance by design (that is precisely what the GP adds).
 
 source("R/01_load_data.R")
@@ -33,7 +33,7 @@ for (r in reps) {
 write.csv(res,      file.path(OUT_DIR, "idw_random_split_metrics.csv"), row.names = FALSE)
 write.csv(pred_all, file.path(OUT_DIR, "idw_random_heldout_predictions.csv"), row.names = FALSE)
 
-## ---- comparison: native IDW vs demo IDW (sanity) vs GP/RFF ----------------
+## ---- comparison: native IDW vs demo IDW (sanity) vs GP ----------------
 idw_pooled <- metrics(pred_all$observed_ppm, pred_all$predicted_ppm)
 demo <- read.csv(file.path(PROC_DIR, "pooled_metrics.csv"))
 demo_idw <- demo[demo$scheme == "random" & demo$model == "IDW_log10", ]

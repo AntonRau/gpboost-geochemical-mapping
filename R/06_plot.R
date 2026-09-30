@@ -48,24 +48,3 @@ if (any(is.finite(g$log10_diff))) {
   cat("2 maps saved (no IDW comparison at GRID_M != 100) in", FIG, "\n")
 }
 
-## ---- optional: book-model surfaces (after R/07_bayes_linreg.R) ------------
-blr_file <- file.path(OUT_DIR, "bayes_linreg_prediction_grid.csv")
-if (file.exists(blr_file)) {
-  b <- read.csv(blr_file)
-  q1 <- ggplot(b, aes(X / 1000, Y / 1000, fill = rff_ppm)) +
-    geom_raster() + sample_layer + coord_equal() +
-    scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)") +
-    labs(title = "RFF-BLR prediction (approximates GP)", x = XLAB, y = YLAB) + base_theme
-  q2 <- ggplot(b, aes(X / 1000, Y / 1000, fill = rff_sd_log10)) +
-    geom_raster() + sample_layer + coord_equal() +
-    scale_fill_viridis_c(option = "magma", name = "SD (log10)") +
-    labs(title = "RFF-BLR uncertainty", x = XLAB, y = YLAB) + base_theme
-  q3 <- ggplot(b, aes(X / 1000, Y / 1000, fill = trend_ppm)) +
-    geom_raster() + sample_layer + coord_equal() +
-    scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)") +
-    labs(title = "Trend-BLR prediction (near-constant)", x = XLAB, y = YLAB) + base_theme
-  ggsave(file.path(FIG, "blr_rff_ppm.png"),    q1, width = 6, height = 6, dpi = 160)
-  ggsave(file.path(FIG, "blr_rff_sd.png"),     q2, width = 6, height = 6, dpi = 160)
-  ggsave(file.path(FIG, "blr_trend_ppm.png"),  q3, width = 6, height = 6, dpi = 160)
-  cat("BLR maps (RFF prediction/SD, trend) saved in", FIG, "\n")
-}

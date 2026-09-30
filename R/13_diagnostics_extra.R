@@ -127,7 +127,6 @@ rows <- list()
 add <- function(name, f) if (have(f)) rows[[name]] <<- rmse_of(f)
 add("GP (Matern 3/2)",        "gp_random_heldout_predictions.csv")
 add("GP (est. shape)",        "gp_maternshape_heldout_predictions.csv")
-add("RFF-BLR",                "rff_random_heldout_predictions.csv")
 add("GPBoost (+Sentinel)",    "gpboost_heldout_predictions.csv")
 add("IDW",                    "idw_random_heldout_predictions.csv")
 ## quantile median has its own column (no predicted_ppm) -> compute separately
