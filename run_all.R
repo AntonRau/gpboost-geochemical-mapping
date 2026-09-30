@@ -16,6 +16,8 @@
 ## Toggles:
 RUN_COVARIATES <- TRUE    # set FALSE to skip 05_cv_covariates.R (the Sentinel check)
 RUN_FIGURES    <- TRUE    # set FALSE to skip 06_plot.R and 08_diagnostics.R (plotting)
+RUN_EXTRA      <- TRUE     # set FALSE to skip 10/11/12 (Matern-shape, quantile GP, GPBoost);
+                          #   these are slower (quantile GP fits many Laplace-approx models)
 
 ## --- sanity: are we at the project root? -----------------------------------
 if (!file.exists("R/00_setup.R"))
@@ -51,6 +53,11 @@ if (RUN_COVARIATES)
   run_step("R/05_cv_covariates.R", "05  GP + Sentinel covariates (optional)")
 run_step("R/07_bayes_linreg.R","07  Weight-space model (RFF / trend)")
 run_step("R/09_idw.R",         "09  IDW (native, 3rd model)")
+if (RUN_EXTRA) {
+  run_step("R/10_matern_shape.R","10  GP with estimated Matern shape")
+  run_step("R/11_quantile_gp.R", "11  Quantile-regression GP (tau 0.05/0.5/0.95)")
+  run_step("R/12_gpboost.R",     "12  GPBoost: trees on Sentinel + Matern GP")
+}
 if (RUN_FIGURES) {
   run_step("R/06_plot.R",        "06  GP / RFF maps + GP-IDW difference")
   run_step("R/08_diagnostics.R", "08  Unified figure suite (GP, RFF, IDW)")
