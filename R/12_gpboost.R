@@ -56,6 +56,15 @@ for (r in reps) {
 }
 write.csv(pred_all, file.path(OUT_DIR, "gpboost_heldout_predictions.csv"), row.names = FALSE)
 
+## ---- full-data fit -> feature importance (which Sentinel bands matter) ------
+gpm_full <- GPModel(gp_coords = as.matrix(mc[, c("X_km", "Y_km")]),
+                    cov_function = "matern", cov_fct_shape = MATERN_SHAPE, likelihood = "gaussian")
+bst_full <- gpboost(data = feat(mc), label = mc$y_log10, gp_model = gpm_full,
+                    nrounds = best_nrounds, params = params, verbose = 0)
+imp <- gpb.importance(bst_full, percentage = TRUE)
+write.csv(imp, file.path(OUT_DIR, "gpboost_feature_importance.csv"), row.names = FALSE)
+cat("\n== GPBoost feature importance (Gain %) ==\n"); print(imp)
+
 m <- metrics(pred_all$observed_ppm, pred_all$predicted_ppm)
 cat("\n== GPBoost (trees on Sentinel + Matern GP): POOLED over all hold-out events ==\n")
 print(round(m[, c("n", "rmse_log10", "rmse_ppm", "mae_ppm", "r2")], 3))

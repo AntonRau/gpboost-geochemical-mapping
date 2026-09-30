@@ -61,6 +61,8 @@ if (RUN_EXTRA) {
 if (RUN_FIGURES) {
   run_step("R/06_plot.R",        "06  GP / RFF maps + GP-IDW difference")
   run_step("R/08_diagnostics.R", "08  Unified figure suite (GP, RFF, IDW)")
+  if (RUN_EXTRA)
+    run_step("R/13_diagnostics_extra.R", "13  Diagnostics for new models + comparison")
 }
 
 cat("\n", strrep("=", 70), "\n",

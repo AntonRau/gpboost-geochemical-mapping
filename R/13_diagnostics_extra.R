@@ -1,0 +1,151 @@
+## 13_diagnostics_extra.R -- diagnostics for the new models (10 Matern-shape GP,
+## 11 quantile GP, 12 GPBoost) and a combined cross-model comparison.
+## Run AFTER 10/11/12. Each block is skipped if its output CSV is missing, so it
+## also works when only some of the new models have been run.
+## Figures in output/figures/:
+##   fig10_maternshape_perf.png   held-out scatter + error map + RMSE/fold
+##   fig11_quantile_surfaces.png  lower / median / upper quantile maps + band width
+##   fig11_quantile_calibration.png  per-fold 90% coverage + sorted interval plot
+##   fig12_gpboost_perf.png       held-out scatter + error map + RMSE/fold
+##   fig12_gpboost_importance.png Sentinel-band gain
+##   fig_all_models_rmse.png      pooled RMSE(log10) across every model that has run
+
+source("R/01_load_data.R")
+source("functions/gp_helpers.R")
+for (pkg in c("ggplot2", "patchwork", "sf", "FNN"))
+  if (!requireNamespace(pkg, quietly = TRUE)) stop(pkg, " missing")
+library(ggplot2); library(patchwork)
+
+FIG  <- file.path(OUT_DIR, "figures"); dir.create(FIG, showWarnings = FALSE, recursive = TRUE)
+XLAB <- "Easting (km; NAD83 / UTM 11N)"; YLAB <- "Northing (km)"
+base_theme <- theme_minimal(base_size = 10) +
+  theme(panel.grid = element_blank(), plot.title = element_text(face = "bold", size = 10))
+have <- function(f) file.exists(file.path(OUT_DIR, f))
+
+## ---- shared 3-panel held-out performance figure ---------------------------
+perf_fig <- function(pred_file, title) {
+  h <- read.csv(file.path(OUT_DIR, pred_file))
+  h$le <- log10(h$predicted_ppm / h$observed_ppm)
+  lims <- range(c(h$observed_ppm, h$predicted_ppm))
+  sc <- ggplot(h, aes(observed_ppm, predicted_ppm)) +
+    geom_point(size = .4, alpha = .12) + geom_abline(linetype = "dashed") +
+    scale_x_log10(limits = lims) + scale_y_log10(limits = lims) + coord_equal() +
+    labs(title = "Held-out: observed vs predicted",
+         x = "Observed Cu (ppm)", y = "Prediction (ppm)") + base_theme
+  agg <- aggregate(le ~ CLUSTER_ID, h, mean)
+  agg <- merge(agg, model[, c("CLUSTER_ID", "X", "Y")], by = "CLUSTER_ID")
+  lim <- max(abs(agg$le))
+  em <- ggplot(agg, aes(X / 1000, Y / 1000, colour = le)) + geom_point(size = .9) +
+    coord_equal() + scale_colour_gradient2(name = "log10(pred/obs)", limits = c(-lim, lim)) +
+    labs(title = "Where does it miss? (red = over)", x = XLAB, y = YLAB) + base_theme
+  fold <- aggregate(le ~ repeat_id, h, function(e) sqrt(mean(e^2)))
+  names(fold)[2] <- "rmse_log10"
+  fr <- ggplot(fold, aes(repeat_id, rmse_log10)) + geom_line() + geom_point(size = 1) +
+    labs(title = "RMSE by fold", x = "Random split repeat", y = "RMSE (log10)") + base_theme
+  (sc | em | fr) + patchwork::plot_annotation(
+    title = title, theme = theme(plot.title = element_text(face = "bold")))
+}
+
+## ---- 10: Matern-estimate-shape GP -----------------------------------------
+if (have("gp_maternshape_heldout_predictions.csv")) {
+  ggsave(file.path(FIG, "fig10_maternshape_perf.png"),
+         perf_fig("gp_maternshape_heldout_predictions.csv", "GP (Matern, estimated shape)"),
+         width = 15, height = 5, dpi = 150)
+  cat("fig10_maternshape_perf.png written\n")
+}
+
+## ---- 12: GPBoost ----------------------------------------------------------
+if (have("gpboost_heldout_predictions.csv")) {
+  ggsave(file.path(FIG, "fig12_gpboost_perf.png"),
+         perf_fig("gpboost_heldout_predictions.csv", "GPBoost (trees on Sentinel + Matern GP)"),
+         width = 15, height = 5, dpi = 150)
+  cat("fig12_gpboost_perf.png written\n")
+}
+if (have("gpboost_feature_importance.csv")) {
+  imp <- read.csv(file.path(OUT_DIR, "gpboost_feature_importance.csv"))
+  gcol <- intersect(c("Gain", "gain"), names(imp))[1]
+  imp <- imp[order(imp[[gcol]]), ]; imp$Feature <- factor(imp$Feature, levels = imp$Feature)
+  p <- ggplot(imp, aes(Feature, .data[[gcol]])) +
+    geom_col(fill = "#1b9e77") + coord_flip() +
+    labs(title = "GPBoost: Sentinel-band importance", x = NULL, y = "Gain (%)") + base_theme
+  ggsave(file.path(FIG, "fig12_gpboost_importance.png"), p, width = 7, height = 5, dpi = 150)
+  cat("fig12_gpboost_importance.png written\n")
+}
+
+## ---- 11: quantile GP surfaces + calibration -------------------------------
+if (have("quantile_gp_prediction_grid.csv")) {
+  g <- read.csv(file.path(OUT_DIR, "quantile_gp_prediction_grid.csv"))
+  g$band <- g$hi_log10 - g$lo_log10
+  lim <- range(c(g$lo_ppm, g$mid_ppm, g$hi_ppm))
+  qmap <- function(col, ttl) ggplot(g, aes(X / 1000, Y / 1000, fill = .data[[col]])) +
+    geom_raster() + coord_equal() +
+    scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)", limits = lim) +
+    labs(title = ttl, x = XLAB, y = YLAB) + base_theme
+  bmap <- ggplot(g, aes(X / 1000, Y / 1000, fill = band)) + geom_raster() + coord_equal() +
+    scale_fill_viridis_c(option = "magma", name = "log10") +
+    labs(title = "90% band width", x = XLAB, y = YLAB) + base_theme
+  ggsave(file.path(FIG, "fig11_quantile_surfaces.png"),
+         (qmap("lo_ppm", "Lower (tau=0.05)") | qmap("mid_ppm", "Median (tau=0.5)") |
+          qmap("hi_ppm", "Upper (tau=0.95)") | bmap) + patchwork::plot_layout(guides = "collect"),
+         width = 18, height = 5, dpi = 150)
+  cat("fig11_quantile_surfaces.png written\n")
+}
+if (have("quantile_gp_heldout_predictions.csv")) {
+  h <- read.csv(file.path(OUT_DIR, "quantile_gp_heldout_predictions.csv"))
+  ## (a) sorted interval plot: held-out localities ordered by predicted median
+  ho <- aggregate(cbind(observed_log10, q05_log10, q50_log10, q95_log10) ~ CLUSTER_ID, h, mean)
+  ho <- ho[order(ho$q50_log10), ]; ho$rank <- seq_len(nrow(ho))
+  ho$inside <- ho$observed_log10 >= ho$q05_log10 & ho$observed_log10 <= ho$q95_log10
+  cov <- mean(ho$inside)
+  iv <- ggplot(ho, aes(rank)) +
+    geom_ribbon(aes(ymin = q05_log10, ymax = q95_log10), fill = "#8da0cb", alpha = .5) +
+    geom_line(aes(y = q50_log10), colour = "#3b3b6d", linewidth = .3) +
+    geom_point(aes(y = observed_log10, colour = inside), size = .5) +
+    scale_colour_manual(values = c("TRUE" = "grey30", "FALSE" = "#d95f02"),
+                        name = NULL, labels = c("outside", "inside")) +
+    labs(title = sprintf("Held-out 90%% intervals (coverage %.0f%%)", 100 * cov),
+         x = "Locality (sorted by predicted median)", y = "log10 Cu") + base_theme
+  ## (b) per-fold coverage
+  if (have("quantile_gp_cv_summary.csv")) {
+    cv <- read.csv(file.path(OUT_DIR, "quantile_gp_cv_summary.csv"))
+    cvp <- ggplot(cv, aes(repeat_id, 100 * coverage90)) +
+      geom_hline(yintercept = 90, linetype = "dashed", colour = "#d95f02") +
+      geom_line() + geom_point(size = 1) +
+      labs(title = "Per-fold 90% coverage", x = "Random split repeat", y = "Coverage (%)") + base_theme
+    ggsave(file.path(FIG, "fig11_quantile_calibration.png"), (iv | cvp),
+           width = 14, height = 5, dpi = 150)
+  } else {
+    ggsave(file.path(FIG, "fig11_quantile_calibration.png"), iv, width = 8, height = 5, dpi = 150)
+  }
+  cat("fig11_quantile_calibration.png written\n")
+}
+
+## ---- combined: pooled RMSE(log10) across every model that has run ----------
+rmse_of <- function(f) { h <- read.csv(file.path(OUT_DIR, f))
+  metrics(h$observed_ppm, h$predicted_ppm)$rmse_log10 }
+rows <- list()
+add <- function(name, f) if (have(f)) rows[[name]] <<- rmse_of(f)
+add("GP (Matern 3/2)",        "gp_random_heldout_predictions.csv")
+add("GP (est. shape)",        "gp_maternshape_heldout_predictions.csv")
+add("RFF-BLR",                "rff_random_heldout_predictions.csv")
+add("GPBoost (+Sentinel)",    "gpboost_heldout_predictions.csv")
+add("IDW",                    "idw_random_heldout_predictions.csv")
+## quantile median has its own column (no predicted_ppm) -> compute separately
+if (have("quantile_gp_heldout_predictions.csv")) {
+  h <- read.csv(file.path(OUT_DIR, "quantile_gp_heldout_predictions.csv"))
+  rows[["Quantile GP (median)"]] <- metrics(h$observed_ppm, 10^h$q50_log10)$rmse_log10
+}
+if (length(rows)) {
+  df <- data.frame(model = names(rows), rmse_log10 = unlist(rows))
+  df <- df[order(df$rmse_log10), ]; df$model <- factor(df$model, levels = df$model)
+  p <- ggplot(df, aes(model, rmse_log10)) +
+    geom_col(fill = "#4575b4") +
+    geom_text(aes(label = sprintf("%.3f", rmse_log10)), hjust = -0.15, size = 3) +
+    coord_flip(clip = "off") + ylim(0, max(df$rmse_log10) * 1.12) +
+    labs(title = "Pooled RMSE(log10) across models (lower is better)", x = NULL, y = "RMSE (log10)") +
+    base_theme
+  ggsave(file.path(FIG, "fig_all_models_rmse.png"), p, width = 8, height = 4.5, dpi = 150)
+  cat("fig_all_models_rmse.png written\n")
+  cat("\n== pooled RMSE(log10) summary ==\n"); print(df, row.names = FALSE)
+}
+cat("\nExtra diagnostics done ->", FIG, "\n")
