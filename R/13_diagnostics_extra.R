@@ -89,6 +89,22 @@ if (have("quantile_gp_prediction_grid.csv")) {
           qmap("hi_ppm", "Upper (Q75)") | bmap) + patchwork::plot_layout(guides = "collect"),
          width = 18, height = 5, dpi = 150)
   cat("fig11_quantile_surfaces.png written\n")
+  ## posterior SE of each quantile estimate (epistemic; distinct from the IQR)
+  if (!is.null(g$mid_se)) {
+    se_lim <- range(c(g$lo_se, g$mid_se, g$hi_se), na.rm = TRUE)
+    smap <- function(col, ttl) ggplot(g, aes(X / 1000, Y / 1000, fill = .data[[col]])) +
+      geom_raster() + coord_equal() +
+      scale_fill_viridis_c(option = "magma", name = "SE (log10)", limits = se_lim) +
+      labs(title = ttl, x = XLAB, y = YLAB) + base_theme
+    ggsave(file.path(FIG, "fig11_quantile_se.png"),
+           (smap("lo_se", "SE of Q25") | smap("mid_se", "SE of Q50") | smap("hi_se", "SE of Q75")) +
+             patchwork::plot_layout(guides = "collect") +
+             patchwork::plot_annotation(
+               title = "Posterior standard error of each quantile estimate (how well we know the line)",
+               theme = theme(plot.title = element_text(face = "bold", size = 10))),
+           width = 15, height = 5, dpi = 150)
+    cat("fig11_quantile_se.png written\n")
+  }
 }
 if (have("quantile_gp_heldout_predictions.csv")) {
   h <- read.csv(file.path(OUT_DIR, "quantile_gp_heldout_predictions.csv"))
