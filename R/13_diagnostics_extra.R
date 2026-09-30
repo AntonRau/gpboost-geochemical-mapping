@@ -75,43 +75,43 @@ if (have("gpboost_feature_importance.csv")) {
 ## ---- 11: quantile GP surfaces + calibration -------------------------------
 if (have("quantile_gp_prediction_grid.csv")) {
   g <- read.csv(file.path(OUT_DIR, "quantile_gp_prediction_grid.csv"))
-  g$band <- g$hi_log10 - g$lo_log10
+  if (is.null(g$iqr_log10)) g$iqr_log10 <- g$hi_log10 - g$lo_log10
   lim <- range(c(g$lo_ppm, g$mid_ppm, g$hi_ppm))
   qmap <- function(col, ttl) ggplot(g, aes(X / 1000, Y / 1000, fill = .data[[col]])) +
     geom_raster() + coord_equal() +
     scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)", limits = lim) +
     labs(title = ttl, x = XLAB, y = YLAB) + base_theme
-  bmap <- ggplot(g, aes(X / 1000, Y / 1000, fill = band)) + geom_raster() + coord_equal() +
+  bmap <- ggplot(g, aes(X / 1000, Y / 1000, fill = iqr_log10)) + geom_raster() + coord_equal() +
     scale_fill_viridis_c(option = "magma", name = "log10") +
-    labs(title = "90% band width", x = XLAB, y = YLAB) + base_theme
+    labs(title = "IQR width (Q75-Q25) = uncertainty", x = XLAB, y = YLAB) + base_theme
   ggsave(file.path(FIG, "fig11_quantile_surfaces.png"),
-         (qmap("lo_ppm", "Lower (tau=0.05)") | qmap("mid_ppm", "Median (tau=0.5)") |
-          qmap("hi_ppm", "Upper (tau=0.95)") | bmap) + patchwork::plot_layout(guides = "collect"),
+         (qmap("lo_ppm", "Lower (Q25)") | qmap("mid_ppm", "Median (Q50)") |
+          qmap("hi_ppm", "Upper (Q75)") | bmap) + patchwork::plot_layout(guides = "collect"),
          width = 18, height = 5, dpi = 150)
   cat("fig11_quantile_surfaces.png written\n")
 }
 if (have("quantile_gp_heldout_predictions.csv")) {
   h <- read.csv(file.path(OUT_DIR, "quantile_gp_heldout_predictions.csv"))
   ## (a) sorted interval plot: held-out localities ordered by predicted median
-  ho <- aggregate(cbind(observed_log10, q05_log10, q50_log10, q95_log10) ~ CLUSTER_ID, h, mean)
-  ho <- ho[order(ho$q50_log10), ]; ho$rank <- seq_len(nrow(ho))
-  ho$inside <- ho$observed_log10 >= ho$q05_log10 & ho$observed_log10 <= ho$q95_log10
+  ho <- aggregate(cbind(observed_log10, qlo_log10, qmid_log10, qhi_log10) ~ CLUSTER_ID, h, mean)
+  ho <- ho[order(ho$qmid_log10), ]; ho$rank <- seq_len(nrow(ho))
+  ho$inside <- ho$observed_log10 >= ho$qlo_log10 & ho$observed_log10 <= ho$qhi_log10
   cov <- mean(ho$inside)
   iv <- ggplot(ho, aes(rank)) +
-    geom_ribbon(aes(ymin = q05_log10, ymax = q95_log10), fill = "#8da0cb", alpha = .5) +
-    geom_line(aes(y = q50_log10), colour = "#3b3b6d", linewidth = .3) +
+    geom_ribbon(aes(ymin = qlo_log10, ymax = qhi_log10), fill = "#8da0cb", alpha = .5) +
+    geom_line(aes(y = qmid_log10), colour = "#3b3b6d", linewidth = .3) +
     geom_point(aes(y = observed_log10, colour = inside), size = .5) +
     scale_colour_manual(values = c("TRUE" = "grey30", "FALSE" = "#d95f02"),
                         name = NULL, labels = c("outside", "inside")) +
-    labs(title = sprintf("Held-out 90%% intervals (coverage %.0f%%)", 100 * cov),
+    labs(title = sprintf("Held-out IQR intervals [Q25,Q75] (coverage %.0f%%, nominal 50%%)", 100 * cov),
          x = "Locality (sorted by predicted median)", y = "log10 Cu") + base_theme
   ## (b) per-fold coverage
   if (have("quantile_gp_cv_summary.csv")) {
     cv <- read.csv(file.path(OUT_DIR, "quantile_gp_cv_summary.csv"))
-    cvp <- ggplot(cv, aes(repeat_id, 100 * coverage90)) +
-      geom_hline(yintercept = 90, linetype = "dashed", colour = "#d95f02") +
+    cvp <- ggplot(cv, aes(repeat_id, 100 * coverage)) +
+      geom_hline(yintercept = 50, linetype = "dashed", colour = "#d95f02") +
       geom_line() + geom_point(size = 1) +
-      labs(title = "Per-fold 90% coverage", x = "Random split repeat", y = "Coverage (%)") + base_theme
+      labs(title = "Per-fold IQR coverage (nominal 50%)", x = "Random split repeat", y = "Coverage (%)") + base_theme
     ggsave(file.path(FIG, "fig11_quantile_calibration.png"), (iv | cvp),
            width = 14, height = 5, dpi = 150)
   } else {
@@ -133,7 +133,7 @@ add("IDW",                    "idw_random_heldout_predictions.csv")
 ## quantile median has its own column (no predicted_ppm) -> compute separately
 if (have("quantile_gp_heldout_predictions.csv")) {
   h <- read.csv(file.path(OUT_DIR, "quantile_gp_heldout_predictions.csv"))
-  rows[["Quantile GP (median)"]] <- metrics(h$observed_ppm, 10^h$q50_log10)$rmse_log10
+  rows[["Quantile GP (median)"]] <- metrics(h$observed_ppm, 10^h$qmid_log10)$rmse_log10
 }
 if (length(rows)) {
   df <- data.frame(model = names(rows), rmse_log10 = unlist(rows))
