@@ -1,7 +1,8 @@
 ## 12_gpboost.R -- the full GPBoost algorithm: gradient tree-boosting for the mean
 ## PLUS a Matern GP random effect for the residual spatial correlation.
 ##   fixed effect  F(x) : boosted trees over the 12 Sentinel covariates
-##   random effect b(s) : Matern 3/2 GP on the coordinates (as in 02_fit_gp.R)
+##   random effect b(s) : Matern GP on the coordinates, smoothness nu ESTIMATED
+##                        (cov_function="matern_estimate_shape"; see GP_COV below)
 ## This is the step beyond the linear-mean GP: trees can capture nonlinear covariate
 ## effects the linear mean (05_cv_covariates.R) could not. Evaluated on the SAME
 ## 20 random folds -> directly comparable to the GP (0.627) and GP+linear-Sentinel (0.633).
@@ -23,13 +24,23 @@ feat <- function(df) as.matrix(df[, SENT])          # trees handle NA + scale in
 params <- list(objective = "regression_l2", learning_rate = 0.05,
                max_depth = 3L, min_data_in_leaf = 20L, num_leaves = 7L, verbose = -1L)
 
+## GP random effect: Matern with the smoothness nu ESTIMATED from the data
+## (set GP_COV <- "matern" + cov_fct_shape = MATERN_SHAPE to fix nu = 3/2 instead).
+GP_COV <- "matern_estimate_shape"
+make_gpm <- function(coords) {
+  if (GP_COV == "matern_estimate_shape")
+    GPModel(gp_coords = coords, cov_function = "matern_estimate_shape", likelihood = "gaussian")
+  else
+    GPModel(gp_coords = coords, cov_function = "matern",
+            cov_fct_shape = MATERN_SHAPE, likelihood = "gaussian")
+}
+
 ## ---- pick nrounds by GPBoost's own CV on all data -------------------------
 cat("Choosing nrounds via gpb.cv (GP random effect + Sentinel trees)...\n")
 best_nrounds <- 100L
 try({
   dall <- gpb.Dataset(data = feat(mc), label = mc$y_log10)
-  gpm  <- GPModel(gp_coords = as.matrix(mc[, c("X_km", "Y_km")]),
-                  cov_function = "matern", cov_fct_shape = MATERN_SHAPE, likelihood = "gaussian")
+  gpm  <- make_gpm(as.matrix(mc[, c("X_km", "Y_km")]))
   cv <- gpb.cv(params = params, data = dall, gp_model = gpm, nrounds = 300L,
                nfold = 4L, eval = "l2", early_stopping_rounds = 15L, verbose = -1L)
   best_nrounds <- max(1L, cv$best_iter)
@@ -44,8 +55,7 @@ for (r in reps) {
   ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
   it <- mc$CLUSTER_ID %in% ids_test
   tr <- mc[!it, ]; te <- mc[it, ]
-  gpm <- GPModel(gp_coords = as.matrix(tr[, c("X_km", "Y_km")]),
-                 cov_function = "matern", cov_fct_shape = MATERN_SHAPE, likelihood = "gaussian")
+  gpm <- make_gpm(as.matrix(tr[, c("X_km", "Y_km")]))
   bst <- gpboost(data = feat(tr), label = tr$y_log10, gp_model = gpm,
                  nrounds = best_nrounds, params = params, verbose = 0)
   pr <- predict(bst, data = feat(te), gp_coords_pred = as.matrix(te[, c("X_km", "Y_km")]),
@@ -57,8 +67,7 @@ for (r in reps) {
 write.csv(pred_all, file.path(OUT_DIR, "gpboost_heldout_predictions.csv"), row.names = FALSE)
 
 ## ---- full-data fit -> feature importance (which Sentinel bands matter) ------
-gpm_full <- GPModel(gp_coords = as.matrix(mc[, c("X_km", "Y_km")]),
-                    cov_function = "matern", cov_fct_shape = MATERN_SHAPE, likelihood = "gaussian")
+gpm_full <- make_gpm(as.matrix(mc[, c("X_km", "Y_km")]))
 bst_full <- gpboost(data = feat(mc), label = mc$y_log10, gp_model = gpm_full,
                     nrounds = best_nrounds, params = params, verbose = 0)
 imp <- gpb.importance(bst_full, percentage = TRUE)
