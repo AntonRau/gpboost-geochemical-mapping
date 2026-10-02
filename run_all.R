@@ -13,10 +13,13 @@
 ##   08_diagnostics  demo-style figure suite for GP and IDW
 ##
 ## Toggles:
-RUN_COVARIATES <- TRUE    # set FALSE to skip 05_cv_covariates.R (the Sentinel check)
+RUN_COVARIATES <- TRUE    # set FALSE to skip 05_cv_covariates.R (the Sentinel-only GP check)
 RUN_FIGURES    <- TRUE    # set FALSE to skip 06_plot.R and 08_diagnostics.R (plotting)
-RUN_EXTRA      <- TRUE     # set FALSE to skip 10/11/12 (Matern-shape, quantile GP, GPBoost);
+RUN_EXTRA      <- TRUE     # set FALSE to skip 10/11/12/14 (Matern-shape, quantile GP, GPBoost);
                           #   these are slower (quantile GP fits many Laplace-approx models)
+RUN_COV_MODELS <- TRUE    # set FALSE to skip 00b + 15/16/17/18 (the covariate models:
+                          #   terrain + Sentinel added to GP, GPBoost, and both quantile models).
+                          #   00b needs the 'terra' package and re-extracts if GRID_M changed.
 
 ## --- sanity: are we at the project root? -----------------------------------
 if (!file.exists("R/00_setup.R"))
@@ -25,7 +28,8 @@ if (!file.exists("R/00_setup.R"))
 
 ## --- package check (fail early with a clear message) -----------------------
 need <- c("gpboost", "FNN", "sf")                     # core pipeline
-if (RUN_FIGURES) need <- c(need, "ggplot2", "patchwork")
+if (RUN_FIGURES)    need <- c(need, "ggplot2", "patchwork")
+if (RUN_COV_MODELS) need <- c(need, "terra")          # raster extraction in 00b
 miss <- need[!vapply(need, requireNamespace, logical(1), quietly = TRUE)]
 if (length(miss))
   stop("Missing packages: ", paste(miss, collapse = ", "),
@@ -56,6 +60,13 @@ if (RUN_EXTRA) {
   run_step("R/11_quantile_gp.R", "11  Quantile-regression GP (tau 0.25/0.5/0.75, IQR)")
   run_step("R/12_gpboost.R",     "12  GPBoost: trees on coordinates + Matern GP")
   run_step("R/14_gpboost_quantile.R","14  Quantile GPBoost (boosted mean + ALD GP)")
+}
+if (RUN_COV_MODELS) {
+  run_step("R/00b_extract_covariates.R", "00b Extract terrain + Sentinel covariates (terra)")
+  run_step("R/15_gp_cov.R",              "15  GP + terrain + Sentinel (linear mean)")
+  run_step("R/16_gpboost_cov.R",         "16  GPBoost + terrain + Sentinel (tuned)")
+  run_step("R/17_quantile_gp_cov.R",     "17  Quantile GP + covariates")
+  run_step("R/18_gpboost_quantile_cov.R","18  Quantile GPBoost + covariates")
 }
 if (RUN_FIGURES) {
   run_step("R/06_plot.R",        "06  GP maps + GP-IDW difference")
