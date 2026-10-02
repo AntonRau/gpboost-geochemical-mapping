@@ -54,7 +54,7 @@ run_step("R/09_idw.R",         "09  IDW (native baseline)")
 if (RUN_EXTRA) {
   run_step("R/10_matern_shape.R","10  GP with estimated Matern shape")
   run_step("R/11_quantile_gp.R", "11  Quantile-regression GP (tau 0.25/0.5/0.75, IQR)")
-  run_step("R/12_gpboost.R",     "12  GPBoost: trees on Sentinel + Matern GP")
+  run_step("R/12_gpboost.R",     "12  GPBoost: trees on coordinates + Matern GP")
 }
 if (RUN_FIGURES) {
   run_step("R/06_plot.R",        "06  GP maps + GP-IDW difference")

@@ -7,7 +7,8 @@
 ##   fig11_quantile_surfaces.png  lower / median / upper quantile maps + band width
 ##   fig11_quantile_calibration.png  per-fold 90% coverage + sorted interval plot
 ##   fig12_gpboost_perf.png       held-out scatter + error map + RMSE/fold
-##   fig12_gpboost_importance.png Sentinel-band gain
+##   fig12_gpboost_surface.png    GPBoost prediction surface (+ SD)
+##   fig12_gpboost_importance.png coordinate gain
 ##   fig_all_models_rmse.png      pooled RMSE(log10) across every model that has run
 
 source("R/01_load_data.R")
@@ -54,12 +55,30 @@ if (have("gp_maternshape_heldout_predictions.csv")) {
   cat("fig10_maternshape_perf.png written\n")
 }
 
-## ---- 12: GPBoost ----------------------------------------------------------
+## ---- 12: GPBoost (trees on coordinates + Matern GP) -----------------------
 if (have("gpboost_heldout_predictions.csv")) {
   ggsave(file.path(FIG, "fig12_gpboost_perf.png"),
-         perf_fig("gpboost_heldout_predictions.csv", "GPBoost (trees on Sentinel + Matern GP)"),
+         perf_fig("gpboost_heldout_predictions.csv", "GPBoost (trees on coordinates + Matern GP)"),
          width = 15, height = 5, dpi = 150)
   cat("fig12_gpboost_perf.png written\n")
+}
+## GPBoost prediction surface (+ SD) -- now available since it is location-only
+if (have("gpboost_prediction_grid.csv")) {
+  gb <- read.csv(file.path(OUT_DIR, "gpboost_prediction_grid.csv"))
+  s <- ggplot(gb, aes(X / 1000, Y / 1000, fill = gpboost_ppm)) + geom_raster() +
+    geom_point(data = model, aes(X / 1000, Y / 1000), size = .1,
+               colour = "white", alpha = .4, inherit.aes = FALSE) +
+    coord_equal() + scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)") +
+    labs(title = "GPBoost prediction", x = XLAB, y = YLAB) + base_theme
+  panels <- s
+  if (any(is.finite(gb$gpboost_sd_log10))) {
+    u <- ggplot(gb, aes(X / 1000, Y / 1000, fill = gpboost_sd_log10)) + geom_raster() +
+      coord_equal() + scale_fill_viridis_c(option = "magma", name = "SD (log10)") +
+      labs(title = "GPBoost predictive uncertainty", x = XLAB, y = YLAB) + base_theme
+    panels <- s | u
+  }
+  ggsave(file.path(FIG, "fig12_gpboost_surface.png"), panels, width = 11, height = 5, dpi = 150)
+  cat("fig12_gpboost_surface.png written\n")
 }
 if (have("gpboost_feature_importance.csv")) {
   imp <- read.csv(file.path(OUT_DIR, "gpboost_feature_importance.csv"))
@@ -67,8 +86,8 @@ if (have("gpboost_feature_importance.csv")) {
   imp <- imp[order(imp[[gcol]]), ]; imp$Feature <- factor(imp$Feature, levels = imp$Feature)
   p <- ggplot(imp, aes(Feature, .data[[gcol]])) +
     geom_col(fill = "#1b9e77") + coord_flip() +
-    labs(title = "GPBoost: Sentinel-band importance", x = NULL, y = "Gain (%)") + base_theme
-  ggsave(file.path(FIG, "fig12_gpboost_importance.png"), p, width = 7, height = 5, dpi = 150)
+    labs(title = "GPBoost: coordinate importance", x = NULL, y = "Gain (%)") + base_theme
+  ggsave(file.path(FIG, "fig12_gpboost_importance.png"), p, width = 6, height = 3, dpi = 150)
   cat("fig12_gpboost_importance.png written\n")
 }
 
@@ -143,7 +162,7 @@ rows <- list()
 add <- function(name, f) if (have(f)) rows[[name]] <<- rmse_of(f)
 add("GP (Matern 3/2)",        "gp_random_heldout_predictions.csv")
 add("GP (est. shape)",        "gp_maternshape_heldout_predictions.csv")
-add("GPBoost (+Sentinel)",    "gpboost_heldout_predictions.csv")
+add("GPBoost (location)",     "gpboost_heldout_predictions.csv")
 add("IDW",                    "idw_random_heldout_predictions.csv")
 ## quantile median has its own column (no predicted_ppm) -> compute separately
 if (have("quantile_gp_heldout_predictions.csv")) {
