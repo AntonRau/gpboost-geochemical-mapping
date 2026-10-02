@@ -9,7 +9,8 @@
 ##   fig12_gpboost_perf.png       held-out scatter + error map + RMSE/fold
 ##   fig12_gpboost_surface.png    GPBoost prediction surface (+ SD)
 ##   fig12_gpboost_importance.png coordinate gain
-##   fig_all_models_rmse.png      pooled RMSE(log10) across every model that has run
+##   fig_all_models_rmse.png      pooled RMSE(log10) across models (rewards the mean)
+##   fig_all_models_mae.png       pooled MAE(log10) across models (rewards the median)
 
 source("R/01_load_data.R")
 source("functions/gp_helpers.R")
@@ -155,31 +156,45 @@ if (have("quantile_gp_heldout_predictions.csv")) {
   cat("fig11_quantile_calibration.png written\n")
 }
 
-## ---- combined: pooled RMSE(log10) across every model that has run ----------
-rmse_of <- function(f) { h <- read.csv(file.path(OUT_DIR, f))
-  metrics(h$observed_ppm, h$predicted_ppm)$rmse_log10 }
+## ---- combined: pooled RMSE AND MAE (log10) across every model that has run -
+## RMSE is minimised by the conditional MEAN, MAE by the MEDIAN -- so the two
+## metrics rank the mean-models (GP/GPBoost/IDW) and the median-models (quantile
+## GPs) differently. Showing both is the fair comparison.
 rows <- list()
-add <- function(name, f) if (have(f)) rows[[name]] <<- rmse_of(f)
-add("GP (Matern 3/2)",        "gp_random_heldout_predictions.csv")
-add("GP (est. shape)",        "gp_maternshape_heldout_predictions.csv")
-add("GPBoost (location)",     "gpboost_heldout_predictions.csv")
-add("IDW",                    "idw_random_heldout_predictions.csv")
-## quantile median has its own column (no predicted_ppm) -> compute separately
+add2 <- function(name, obs, predlog) {
+  d <- predlog - log10(obs)
+  rows[[name]] <<- c(rmse = sqrt(mean(d^2)), mae = mean(abs(d)))
+}
+addf <- function(name, f) if (have(f)) { h <- read.csv(file.path(OUT_DIR, f))
+  add2(name, h$observed_ppm, log10(h$predicted_ppm)) }
+addf("GP (Matern 3/2)",    "gp_random_heldout_predictions.csv")
+addf("GP (est. shape)",    "gp_maternshape_heldout_predictions.csv")
+addf("GPBoost (location)", "gpboost_heldout_predictions.csv")
+addf("IDW",                "idw_random_heldout_predictions.csv")
 if (have("quantile_gp_heldout_predictions.csv")) {
   h <- read.csv(file.path(OUT_DIR, "quantile_gp_heldout_predictions.csv"))
-  rows[["Quantile GP (median)"]] <- metrics(h$observed_ppm, 10^h$qmid_log10)$rmse_log10
-}
+  add2("Quantile GP (median)", h$observed_ppm, h$qmid_log10) }
+if (have("quantile_gpboost_heldout_predictions.csv")) {
+  h <- read.csv(file.path(OUT_DIR, "quantile_gpboost_heldout_predictions.csv"))
+  add2("Quantile GPBoost (median)", h$observed_ppm, h$qmid_log10) }
+
 if (length(rows)) {
-  df <- data.frame(model = names(rows), rmse_log10 = unlist(rows))
-  df <- df[order(df$rmse_log10), ]; df$model <- factor(df$model, levels = df$model)
-  p <- ggplot(df, aes(model, rmse_log10)) +
-    geom_col(fill = "#4575b4") +
-    geom_text(aes(label = sprintf("%.3f", rmse_log10)), hjust = -0.15, size = 3) +
-    coord_flip(clip = "off") + ylim(0, max(df$rmse_log10) * 1.12) +
-    labs(title = "Pooled RMSE(log10) across models (lower is better)", x = NULL, y = "RMSE (log10)") +
-    base_theme
-  ggsave(file.path(FIG, "fig_all_models_rmse.png"), p, width = 8, height = 4.5, dpi = 150)
-  cat("fig_all_models_rmse.png written\n")
-  cat("\n== pooled RMSE(log10) summary ==\n"); print(df, row.names = FALSE)
+  M <- do.call(rbind, rows); df <- data.frame(model = rownames(M), rmse = M[, "rmse"], mae = M[, "mae"])
+  bar <- function(metric, ttl, xlab) {
+    d <- df[order(df[[metric]]), ]; d$model <- factor(d$model, levels = d$model)
+    ggplot(d, aes(model, .data[[metric]])) + geom_col(fill = "#4575b4") +
+      geom_text(aes(label = sprintf("%.3f", .data[[metric]])), hjust = -0.15, size = 3) +
+      coord_flip(clip = "off") + ylim(0, max(d[[metric]]) * 1.12) +
+      labs(title = ttl, x = NULL, y = xlab) + base_theme
+  }
+  ggsave(file.path(FIG, "fig_all_models_rmse.png"),
+         bar("rmse", "Pooled RMSE(log10) -- rewards the MEAN (lower is better)", "RMSE (log10)"),
+         width = 8, height = 4.5, dpi = 150)
+  ggsave(file.path(FIG, "fig_all_models_mae.png"),
+         bar("mae", "Pooled MAE(log10) -- rewards the MEDIAN (lower is better)", "MAE (log10)"),
+         width = 8, height = 4.5, dpi = 150)
+  cat("fig_all_models_rmse.png + fig_all_models_mae.png written\n")
+  cat("\n== pooled error summary (log10) ==\n")
+  print(round(df[order(df$rmse), c("rmse", "mae")], 3))
 }
 cat("\nExtra diagnostics done ->", FIG, "\n")
