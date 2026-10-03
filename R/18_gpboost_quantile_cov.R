@@ -17,8 +17,11 @@ TAU_LO <- 0.25; TAU_MID <- 0.50; TAU_HI <- 0.75
 NOMINAL <- TAU_HI - TAU_LO
 TAUS <- c(lo = TAU_LO, mid = TAU_MID, hi = TAU_HI)
 NROUNDS <- 50L
-FREEZE_COV          <- TRUE   # estimate GP cov once/tau, then hold it fixed (see 14)
-ESTIMATE_SHAPE_ONCE <- TRUE   # find the Matern smoothness nu ONCE (not 3/2), then reuse it
+FREEZE_COV          <- TRUE   # don't re-estimate the GP cov each boosting round (key speed fix)
+ESTIMATE_SHAPE_ONCE <- TRUE   # find the Matern smoothness nu ONCE, then reuse it fixed
+SEED_COV_PARS       <- FALSE  # TRUE = also seed frozen cov (variance,range) via set_optim_params;
+                              #   default FALSE uses GPBoost's auto-init, held fixed (most robust)
+SHAPE_RANGE <- c(0.5, 3.0)    # guardrail: a tiny nu makes Matern unstable and can CRASH gpboost
 pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
 
 mc <- add_cov_localities(model)
@@ -29,31 +32,46 @@ qparams <- list(learning_rate = 0.05, max_depth = 3L,
                 min_data_in_leaf = 20L, num_leaves = 7L, verbose = -1L,
                 train_gp_model_cov_pars = !FREEZE_COV)
 
-## step 1: find the Matern shape nu ONCE (matern_estimate_shape, tau=0.5), then reuse it
+## step 1: find the Matern shape nu ONCE on the STABLE Gaussian GP, then clamp + reuse it.
+## (Estimating it on the ALD/quantile fit gave a degenerate nu ~ 0.07 that crashed gpboost.)
 SHAPE <- MATERN_SHAPE
 if (ESTIMATE_SHAPE_ONCE) SHAPE <- tryCatch({
-  cat("Estimating the Matern shape once (matern_estimate_shape, tau=0.5)...\n")
+  cat("Estimating the Matern shape once (matern_estimate_shape, Gaussian GP)...\n")
   gS <- fitGPModel(gp_coords = coords(mc), cov_function = "matern_estimate_shape",
-                   X = matrix(1, nrow(mc), 1), y = mc$y_log10,
-                   likelihood = "quantile_regression", likelihood_additional_param = TAU_MID)
+                   X = matrix(1, nrow(mc), 1), y = mc$y_log10, likelihood = "gaussian")
   cp <- gS$get_cov_pars(); if (is.matrix(cp)) cp <- cp[1, ]
   sh <- as.numeric(cp[grepl("shape|smooth", names(cp), ignore.case = TRUE)][1])
   if (!is.finite(sh)) stop("no shape parameter in get_cov_pars()")
-  cat(sprintf("  estimated Matern shape nu = %.3f (3/2 = 1.5)\n", sh)); sh
+  cat(sprintf("  estimated Matern shape nu = %.3f (3/2 = 1.5)\n", sh))
+  if (sh < SHAPE_RANGE[1] || sh > SHAPE_RANGE[2]) {
+    sh <- min(max(sh, SHAPE_RANGE[1]), SHAPE_RANGE[2])
+    cat(sprintf("  -> clamped to nu = %.3f (outside [%.2f, %.2f])\n",
+                sh, SHAPE_RANGE[1], SHAPE_RANGE[2]))
+  }
+  sh
 }, error = function(e) {
   cat(sprintf("  shape estimation failed (%s) -> using nu = %.2f\n",
               conditionMessage(e), MATERN_SHAPE)); MATERN_SHAPE })
 
+## build a quantile GPModel with the FIXED shape; optionally seed frozen cov pars
+.cov_warned <- FALSE
 build_gpm <- function(crd, tau, init = NULL) {
-  args <- list(gp_coords = crd, cov_function = "matern", cov_fct_shape = SHAPE,
-               likelihood = "quantile_regression", likelihood_additional_param = tau)
-  if (!is.null(init)) args$init_cov_pars <- init
-  do.call(GPModel, args)
+  gpm <- GPModel(gp_coords = crd, cov_function = "matern", cov_fct_shape = SHAPE,
+                 likelihood = "quantile_regression", likelihood_additional_param = tau)
+  if (SEED_COV_PARS && !is.null(init)) {
+    ok <- tryCatch({ gpm$set_optim_params(params = list(init_cov_pars = init)); TRUE },
+                   error = function(e) FALSE)
+    if (!ok && !.cov_warned) {
+      message("set_optim_params(init_cov_pars) unavailable -> GPBoost auto-init cov pars (still fast)")
+      .cov_warned <<- TRUE
+    }
+  }
+  gpm
 }
 
-## step 2: estimate the GP (variance, range) ONCE per tau at the fixed shape
+## step 2 (only if SEED_COV_PARS): GP (variance, range) ONCE per tau at the fixed shape
 INIT <- setNames(vector("list", length(TAUS)), names(TAUS))
-if (FREEZE_COV) {
+if (FREEZE_COV && SEED_COV_PARS) {
   cat(sprintf("Estimating GP covariance once per tau (fixed Matern shape nu = %.3f)...\n", SHAPE))
   for (nm in names(TAUS)) {
     INIT[[nm]] <- tryCatch({
@@ -71,7 +89,7 @@ if (FREEZE_COV) {
 }
 write.csv(data.frame(tau = unname(TAUS), shape = SHAPE,
           init_cov_pars = vapply(names(TAUS),
-            function(nm) if (is.null(INIT[[nm]])) NA_character_
+            function(nm) if (is.null(INIT[[nm]])) "auto-init"
                          else paste(round(INIT[[nm]], 5), collapse = ";"), "")),
           file.path(OUT_DIR, "quantile_gpboost_cov_matern_shape.csv"), row.names = FALSE)
 
