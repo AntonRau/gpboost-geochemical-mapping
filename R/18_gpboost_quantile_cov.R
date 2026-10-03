@@ -22,6 +22,8 @@ ESTIMATE_SHAPE_ONCE <- TRUE   # find the Matern smoothness nu ONCE, then reuse i
 SEED_COV_PARS       <- FALSE  # TRUE = also seed frozen cov (variance,range) via set_optim_params;
                               #   default FALSE uses GPBoost's auto-init, held fixed (most robust)
 SHAPE_RANGE <- c(0.5, 3.0)    # guardrail: a tiny nu makes Matern unstable and can CRASH gpboost
+SNAP_SHAPE_HALF_INT <- TRUE   # speed: GPBoost Matern is fast only at nu in {0.5,1.5,2.5}
+                              #   (other nu -> slow Bessel kernel). Snap the estimate to nearest.
 pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
 
 mc <- add_cov_localities(model)
@@ -52,6 +54,15 @@ if (ESTIMATE_SHAPE_ONCE) SHAPE <- tryCatch({
 }, error = function(e) {
   cat(sprintf("  shape estimation failed (%s) -> using nu = %.2f\n",
               conditionMessage(e), MATERN_SHAPE)); MATERN_SHAPE })
+
+## snap to the nearest fast (closed-form) smoothness -- the key speed lever
+if (SNAP_SHAPE_HALF_INT) {
+  grid_sh <- c(0.5, 1.5, 2.5)
+  snapped <- grid_sh[which.min(abs(grid_sh - SHAPE))]
+  if (!isTRUE(all.equal(snapped, SHAPE)))
+    cat(sprintf("  snapping nu %.3f -> %.1f (fast closed-form Matern)\n", SHAPE, snapped))
+  SHAPE <- snapped
+}
 
 ## build a quantile GPModel with the FIXED shape; optionally seed frozen cov pars
 .cov_warned <- FALSE

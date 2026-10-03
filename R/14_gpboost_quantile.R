@@ -43,6 +43,9 @@ SEED_COV_PARS       <- FALSE  # TRUE = also seed the frozen cov (variance,range)
                               #   GPBoost's data-driven auto-init, held fixed -- most robust.
 SHAPE_RANGE <- c(0.5, 3.0)    # guardrail: a tiny nu makes Matern numerically unstable and can
                               #   CRASH gpboost (a fixed nu ~ 0.07 segfaulted). Clamp into this band.
+SNAP_SHAPE_HALF_INT <- TRUE   # THE speed fix: GPBoost's Matern is fast (closed-form) ONLY at
+                              #   nu in {0.5, 1.5, 2.5}; any other nu uses a slow Bessel kernel
+                              #   rebuilt every boosting round. Snap the estimate to the nearest.
 
 feat <- function(df) as.matrix(df[, c("X_km", "Y_km")])
 pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
@@ -77,6 +80,15 @@ if (ESTIMATE_SHAPE_ONCE) SHAPE <- tryCatch({
 }, error = function(e) {
   cat(sprintf("  shape estimation failed (%s) -> using nu = %.2f\n",
               conditionMessage(e), MATERN_SHAPE)); MATERN_SHAPE })
+
+## snap to the nearest fast (closed-form) smoothness -- the key speed lever
+if (SNAP_SHAPE_HALF_INT) {
+  grid_sh <- c(0.5, 1.5, 2.5)
+  snapped <- grid_sh[which.min(abs(grid_sh - SHAPE))]
+  if (!isTRUE(all.equal(snapped, SHAPE)))
+    cat(sprintf("  snapping nu %.3f -> %.1f (fast closed-form Matern)\n", SHAPE, snapped))
+  SHAPE <- snapped
+}
 
 ## build a quantile GPModel with the FIXED shape; optionally seed frozen cov pars
 .cov_warned <- FALSE
