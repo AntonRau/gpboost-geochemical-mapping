@@ -17,25 +17,67 @@ TAU_LO <- 0.25; TAU_MID <- 0.50; TAU_HI <- 0.75
 NOMINAL <- TAU_HI - TAU_LO
 TAUS <- c(lo = TAU_LO, mid = TAU_MID, hi = TAU_HI)
 NROUNDS <- 50L
-GP_COV  <- "matern_estimate_shape"   # or "matern" + cov_fct_shape = MATERN_SHAPE
+FREEZE_COV          <- TRUE   # estimate GP cov once/tau, then hold it fixed (see 14)
+ESTIMATE_SHAPE_ONCE <- TRUE   # find the Matern smoothness nu ONCE (not 3/2), then reuse it
 pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
 
 mc <- add_cov_localities(model)
 coords <- function(df) as.matrix(df[, c("X_km", "Y_km")])
 
+## train_gp_model_cov_pars = FALSE -> the GP covariance is not re-fit each boosting round
 qparams <- list(learning_rate = 0.05, max_depth = 3L,
-                min_data_in_leaf = 20L, num_leaves = 7L, verbose = -1L)
+                min_data_in_leaf = 20L, num_leaves = 7L, verbose = -1L,
+                train_gp_model_cov_pars = !FREEZE_COV)
 
-make_qgpm <- function(crd, tau) {
-  if (GP_COV == "matern_estimate_shape")
-    GPModel(gp_coords = crd, cov_function = "matern_estimate_shape",
-            likelihood = "quantile_regression", likelihood_additional_param = tau)
-  else
-    GPModel(gp_coords = crd, cov_function = "matern", cov_fct_shape = MATERN_SHAPE,
-            likelihood = "quantile_regression", likelihood_additional_param = tau)
+## step 1: find the Matern shape nu ONCE (matern_estimate_shape, tau=0.5), then reuse it
+SHAPE <- MATERN_SHAPE
+if (ESTIMATE_SHAPE_ONCE) SHAPE <- tryCatch({
+  cat("Estimating the Matern shape once (matern_estimate_shape, tau=0.5)...\n")
+  gS <- fitGPModel(gp_coords = coords(mc), cov_function = "matern_estimate_shape",
+                   X = matrix(1, nrow(mc), 1), y = mc$y_log10,
+                   likelihood = "quantile_regression", likelihood_additional_param = TAU_MID)
+  cp <- gS$get_cov_pars(); if (is.matrix(cp)) cp <- cp[1, ]
+  sh <- as.numeric(cp[grepl("shape|smooth", names(cp), ignore.case = TRUE)][1])
+  if (!is.finite(sh)) stop("no shape parameter in get_cov_pars()")
+  cat(sprintf("  estimated Matern shape nu = %.3f (3/2 = 1.5)\n", sh)); sh
+}, error = function(e) {
+  cat(sprintf("  shape estimation failed (%s) -> using nu = %.2f\n",
+              conditionMessage(e), MATERN_SHAPE)); MATERN_SHAPE })
+
+build_gpm <- function(crd, tau, init = NULL) {
+  args <- list(gp_coords = crd, cov_function = "matern", cov_fct_shape = SHAPE,
+               likelihood = "quantile_regression", likelihood_additional_param = tau)
+  if (!is.null(init)) args$init_cov_pars <- init
+  do.call(GPModel, args)
 }
-fit_qboost <- function(tr, tau)
-  gpboost(data = feat_cov(tr), label = tr$y_log10, gp_model = make_qgpm(coords(tr), tau),
+
+## step 2: estimate the GP (variance, range) ONCE per tau at the fixed shape
+INIT <- setNames(vector("list", length(TAUS)), names(TAUS))
+if (FREEZE_COV) {
+  cat(sprintf("Estimating GP covariance once per tau (fixed Matern shape nu = %.3f)...\n", SHAPE))
+  for (nm in names(TAUS)) {
+    INIT[[nm]] <- tryCatch({
+      g0 <- fitGPModel(gp_coords = coords(mc), cov_function = "matern",
+                       cov_fct_shape = SHAPE, X = matrix(1, nrow(mc), 1),
+                       y = mc$y_log10, likelihood = "quantile_regression",
+                       likelihood_additional_param = TAUS[[nm]])
+      cp <- g0$get_cov_pars(); if (is.matrix(cp)) cp <- cp[1, ]; cp <- as.numeric(cp)
+      cat(sprintf("  tau %.2f -> init cov pars: %s\n", TAUS[[nm]],
+                  paste(round(cp, 4), collapse = ", "))); cp
+    }, error = function(e) {
+      cat(sprintf("  tau %.2f: one-off cov estimate failed (%s) -> auto-init\n",
+                  TAUS[[nm]], conditionMessage(e))); NULL })
+  }
+}
+write.csv(data.frame(tau = unname(TAUS), shape = SHAPE,
+          init_cov_pars = vapply(names(TAUS),
+            function(nm) if (is.null(INIT[[nm]])) NA_character_
+                         else paste(round(INIT[[nm]], 5), collapse = ";"), "")),
+          file.path(OUT_DIR, "quantile_gpboost_cov_matern_shape.csv"), row.names = FALSE)
+
+fit_qboost <- function(tr, nm)
+  gpboost(data = feat_cov(tr), label = tr$y_log10,
+          gp_model = build_gpm(coords(tr), TAUS[[nm]], INIT[[nm]]),
           nrounds = NROUNDS, params = qparams, verbose = 0)
 predict_q <- function(bst, df) {
   p <- predict(bst, data = feat_cov(df), gp_coords_pred = coords(df),
@@ -52,9 +94,9 @@ for (r in reps) {
   ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
   it <- mc$CLUSTER_ID %in% ids_test
   tr <- mc[!it, ]; te <- mc[it, ]
-  qlo  <- predict_q(fit_qboost(tr, TAU_LO),  te)
-  qmid <- predict_q(fit_qboost(tr, TAU_MID), te)
-  qhi  <- predict_q(fit_qboost(tr, TAU_HI),  te)
+  qlo  <- predict_q(fit_qboost(tr, "lo"),  te)
+  qmid <- predict_q(fit_qboost(tr, "mid"), te)
+  qhi  <- predict_q(fit_qboost(tr, "hi"),  te)
   yl <- te$y_log10
   pa <- rbind(pa, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
               observed_ppm = te$cu_ppm, observed_log10 = yl,
@@ -81,7 +123,7 @@ g <- add_cov_grid(build_grid(GRID_M))
 cat(sprintf("\nGrid @ %g m (%d cells): fitting tau = %.2f/%.2f/%.2f on all data...\n",
             GRID_M, nrow(g), TAU_LO, TAU_MID, TAU_HI))
 for (nm in names(TAUS)) {
-  q <- predict_q(fit_qboost(mc, TAUS[[nm]]), g)
+  q <- predict_q(fit_qboost(mc, nm), g)
   g[[paste0(nm, "_log10")]] <- q
   g[[paste0(nm, "_ppm")]]   <- 10^q
 }

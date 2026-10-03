@@ -1,14 +1,27 @@
 ## 14_gpboost_quantile.R -- QUANTILE regression with GPBoost: boosted trees on the
 ## coordinates (nonlinear spatial trend) + Matern GP, with the asymmetric-Laplace
-## likelihood. This combines the two axes: a BOOSTED mean (like 12) x a QUANTILE
-## likelihood (like 11). Location-only, same 20 random folds.
+## likelihood. A BOOSTED mean (like 12) x a QUANTILE likelihood (like 11).
+## Location-only, same 20 random folds.
 ##
-## When a gp_model is supplied, gpboost() takes the loss FROM the gp_model's
-## likelihood -- so we set likelihood="quantile_regression" on the GPModel and do
-## NOT set `objective` in params. The tau-quantile is the LATENT predictor
-## (fixed_effect from the trees + random_effect_mean from the GP), obtained with
-## pred_latent = TRUE. (pred_latent = FALSE would give the asymmetric-Laplace
-## response mean, which is shifted off the quantile for tau != 0.5.)
+## When a gp_model is supplied, gpboost() takes the loss FROM the gp_model's likelihood
+## -- so likelihood="quantile_regression" on the GPModel and NO `objective` in params.
+## The tau-quantile is the LATENT predictor (trees' fixed_effect + GP random_effect_mean),
+## obtained with pred_latent = TRUE.
+##
+## SPEED (this version). The previous version was pathologically slow (~6 h / fold)
+## because the Matern smoothness nu was re-estimated via Bessel-function derivatives,
+## AND the GP covariance was re-fit on EVERY boosting round (train_gp_model_cov_pars
+## defaults TRUE) -- each such re-fit a full Laplace optimisation, ~50x per booster.
+## Fix (both the smoothness and the covariance are found ONCE, then held fixed):
+##   1) ESTIMATE_SHAPE_ONCE: one matern_estimate_shape fit (tau=0.5, all data) gives
+##      the smoothness nu. We do NOT fix nu at 3/2 -- we estimate it, once -- and then
+##      reuse that value as a FIXED cov_fct_shape everywhere (plain "matern").
+##   2) FREEZE_COV: with that fixed nu, estimate the GP (variance, range) once per tau
+##      on all data, pass as init_cov_pars, and set train_gp_model_cov_pars = FALSE so
+##      the GP is held fixed while only the trees are boosted. The random effect is a
+##      spatial-smoothness nuisance here; fixing its covariance is the tractable choice.
+## The estimated nu + frozen cov pars are written to quantile_gpboost_matern_shape.csv.
+## Expect well under a minute per booster instead of hours.
 ##
 ## Outputs: quantile_gpboost_heldout_predictions.csv, quantile_gpboost_cv_summary.csv,
 ##          quantile_gpboost_prediction_grid.csv
@@ -20,26 +33,75 @@ source("functions/build_grid.R")
 TAU_LO <- 0.25; TAU_MID <- 0.50; TAU_HI <- 0.75
 NOMINAL <- TAU_HI - TAU_LO
 TAUS <- c(lo = TAU_LO, mid = TAU_MID, hi = TAU_HI)
-NROUNDS <- 50L                      # modest, fixed (small n; tune later if needed)
-GP_COV  <- "matern_estimate_shape"  # or "matern" + cov_fct_shape = MATERN_SHAPE
+NROUNDS <- 50L
+FREEZE_COV          <- TRUE   # estimate GP cov once/tau, then hold it fixed while boosting
+ESTIMATE_SHAPE_ONCE <- TRUE   # find the Matern smoothness nu ONCE (not 3/2), then reuse it
 
 feat <- function(df) as.matrix(df[, c("X_km", "Y_km")])
 pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
 
-## boosting params WITHOUT objective (inferred from the gp_model likelihood)
+## boosting params WITHOUT objective (inferred from the gp_model likelihood).
+## train_gp_model_cov_pars = FALSE -> the GP covariance is NOT re-fit each round.
 qparams <- list(learning_rate = 0.05, max_depth = 3L,
-                min_data_in_leaf = 20L, num_leaves = 7L, verbose = -1L)
+                min_data_in_leaf = 20L, num_leaves = 7L, verbose = -1L,
+                train_gp_model_cov_pars = !FREEZE_COV)
 
-make_qgpm <- function(coords, tau) {
-  if (GP_COV == "matern_estimate_shape")
-    GPModel(gp_coords = coords, cov_function = "matern_estimate_shape",
-            likelihood = "quantile_regression", likelihood_additional_param = tau)
-  else
-    GPModel(gp_coords = coords, cov_function = "matern", cov_fct_shape = MATERN_SHAPE,
-            likelihood = "quantile_regression", likelihood_additional_param = tau)
+## ---- step 1: find the Matern shape nu ONCE (matern_estimate_shape, tau=0.5) --
+## This is the ONLY expensive (shape-estimating) fit, done a single time on all data;
+## the estimated nu is then used as a FIXED cov_fct_shape everywhere below.
+SHAPE <- MATERN_SHAPE
+if (ESTIMATE_SHAPE_ONCE) SHAPE <- tryCatch({
+  cat("Estimating the Matern shape once (matern_estimate_shape, tau=0.5)...\n")
+  gS <- fitGPModel(gp_coords = feat(model), cov_function = "matern_estimate_shape",
+                   X = matrix(1, nrow(model), 1), y = model$y_log10,
+                   likelihood = "quantile_regression", likelihood_additional_param = TAU_MID)
+  cp <- gS$get_cov_pars(); if (is.matrix(cp)) cp <- cp[1, ]
+  sh <- as.numeric(cp[grepl("shape|smooth", names(cp), ignore.case = TRUE)][1])
+  if (!is.finite(sh)) stop("no shape parameter in get_cov_pars(): ",
+                           paste(names(cp), collapse = ", "))
+  cat(sprintf("  estimated Matern shape nu = %.3f (3/2 = 1.5)\n", sh)); sh
+}, error = function(e) {
+  cat(sprintf("  shape estimation failed (%s) -> using nu = %.2f\n",
+              conditionMessage(e), MATERN_SHAPE)); MATERN_SHAPE })
+
+## build a quantile GPModel with the FIXED shape; optionally seeded with frozen cov pars
+build_gpm <- function(coords, tau, init = NULL) {
+  args <- list(gp_coords = coords, cov_function = "matern", cov_fct_shape = SHAPE,
+               likelihood = "quantile_regression", likelihood_additional_param = tau)
+  if (!is.null(init)) args$init_cov_pars <- init
+  do.call(GPModel, args)
 }
-fit_qboost <- function(tr, tau)
-  gpboost(data = feat(tr), label = tr$y_log10, gp_model = make_qgpm(feat(tr), tau),
+
+## ---- step 2: estimate the GP (variance, range) ONCE per tau at the fixed shape --
+## (constant mean; the boosted mean replaces it later, but these are a good cheap seed).
+INIT <- setNames(vector("list", length(TAUS)), names(TAUS))
+if (FREEZE_COV) {
+  cat(sprintf("Estimating GP covariance once per tau (fixed Matern shape nu = %.3f)...\n", SHAPE))
+  for (nm in names(TAUS)) {
+    INIT[[nm]] <- tryCatch({
+      g0 <- fitGPModel(gp_coords = feat(model), cov_function = "matern",
+                       cov_fct_shape = SHAPE, X = matrix(1, nrow(model), 1),
+                       y = model$y_log10, likelihood = "quantile_regression",
+                       likelihood_additional_param = TAUS[[nm]])
+      cp <- g0$get_cov_pars(); if (is.matrix(cp)) cp <- cp[1, ]; cp <- as.numeric(cp)
+      cat(sprintf("  tau %.2f -> init cov pars: %s\n", TAUS[[nm]],
+                  paste(round(cp, 4), collapse = ", ")))
+      cp
+    }, error = function(e) {
+      cat(sprintf("  tau %.2f: one-off cov estimate failed (%s) -> auto-init\n",
+                  TAUS[[nm]], conditionMessage(e))); NULL })
+  }
+}
+## record the frozen covariance for the report / reproducibility
+write.csv(data.frame(tau = unname(TAUS), shape = SHAPE,
+          init_cov_pars = vapply(names(TAUS),
+            function(nm) if (is.null(INIT[[nm]])) NA_character_
+                         else paste(round(INIT[[nm]], 5), collapse = ";"), "")),
+          file.path(OUT_DIR, "quantile_gpboost_matern_shape.csv"), row.names = FALSE)
+
+fit_qboost <- function(tr, nm)
+  gpboost(data = feat(tr), label = tr$y_log10,
+          gp_model = build_gpm(feat(tr), TAUS[[nm]], INIT[[nm]]),
           nrounds = NROUNDS, params = qparams, verbose = 0)
 ## tau-quantile = latent predictor = trees (fixed) + GP (random), on the log10 scale
 predict_q <- function(bst, df) {
@@ -55,12 +117,13 @@ ev <- data.frame(); pa <- data.frame()
 cat(sprintf("Quantile-GPBoost CV: tau = %.2f/%.2f/%.2f x 20 folds (boosted mean + ALD GP)\n",
             TAU_LO, TAU_MID, TAU_HI))
 for (r in reps) {
+  t0 <- Sys.time()
   ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
   it <- model$CLUSTER_ID %in% ids_test
   tr <- model[!it, ]; te <- model[it, ]
-  qlo  <- predict_q(fit_qboost(tr, TAU_LO),  te)
-  qmid <- predict_q(fit_qboost(tr, TAU_MID), te)
-  qhi  <- predict_q(fit_qboost(tr, TAU_HI),  te)
+  qlo  <- predict_q(fit_qboost(tr, "lo"),  te)
+  qmid <- predict_q(fit_qboost(tr, "mid"), te)
+  qhi  <- predict_q(fit_qboost(tr, "hi"),  te)
   yl <- te$y_log10
   pa <- rbind(pa, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
               observed_ppm = te$cu_ppm, observed_log10 = yl,
@@ -70,7 +133,11 @@ for (r in reps) {
               pinball_mid = pinball(yl, qmid, TAU_MID),
               pinball_hi  = pinball(yl, qhi,  TAU_HI),
               coverage    = mean(yl >= qlo & yl <= qhi)))
-  cat(sprintf("repeat %2d done\n", r))
+  dt <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
+  cat(sprintf("repeat %2d done (%.1fs)\n", r, dt))
+  if (r == reps[1])
+    cat(sprintf("  -> ~%.1f min projected for all %d folds + grid\n",
+                dt * (length(reps) + 1) / 60, length(reps)))
 }
 write.csv(pa, file.path(OUT_DIR, "quantile_gpboost_heldout_predictions.csv"), row.names = FALSE)
 write.csv(ev, file.path(OUT_DIR, "quantile_gpboost_cv_summary.csv"), row.names = FALSE)
@@ -90,7 +157,7 @@ g <- build_grid(GRID_M)
 cat(sprintf("\nGrid @ %g m (%d cells): fitting tau = %.2f/%.2f/%.2f on all data...\n",
             GRID_M, nrow(g), TAU_LO, TAU_MID, TAU_HI))
 for (nm in names(TAUS)) {
-  q <- predict_q(fit_qboost(model, TAUS[[nm]]), g)
+  q <- predict_q(fit_qboost(model, nm), g)
   g[[paste0(nm, "_log10")]] <- q
   g[[paste0(nm, "_ppm")]]   <- 10^q
 }
