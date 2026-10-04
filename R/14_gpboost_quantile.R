@@ -35,7 +35,9 @@ source("functions/build_grid.R")
 TAU_LO <- 0.25; TAU_MID <- 0.50; TAU_HI <- 0.75
 NOMINAL <- TAU_HI - TAU_LO
 TAUS <- c(lo = TAU_LO, mid = TAU_MID, hi = TAU_HI)
-NROUNDS <- 50L
+NROUNDS <- 30L                # boosting rounds (was 50; 30 is plenty for this exploratory model)
+CV_REPS <- 10L                # number of random folds to use here (of the 20); lower = faster.
+                              #   Pooled metrics still valid with fewer folds; raise to 20 to match.
 FREEZE_COV          <- TRUE   # don't re-estimate the GP cov each boosting round (key speed fix)
 ESTIMATE_SHAPE_ONCE <- TRUE   # find the Matern smoothness nu ONCE, then reuse it fixed
 SEED_COV_PARS       <- FALSE  # TRUE = also seed the frozen cov (variance,range) with a one-off
@@ -142,21 +144,32 @@ predict_q <- function(bst, df) {
                predict_var = FALSE, pred_latent = TRUE)
   as.numeric(p$fixed_effect + p$random_effect_mean)
 }
+## fit, predict, and IMMEDIATELY free the booster + GPModel. gpboost's C++ handles do
+## not release until collected; left to pile up across folds they make every later fit
+## progressively slower (fold times were exploding ~4.4x each). Freeing keeps it flat.
+qpred <- function(tr, df, nm) {
+  bst <- fit_qboost(tr, nm)
+  q   <- predict_q(bst, df)
+  try(bst$finalize(), silent = TRUE)   # release the C++ booster/GPModel handle
+  rm(bst); invisible(gc(FALSE))
+  q
+}
 
-## ---- CV on the same random folds ------------------------------------------
+## ---- CV on the random folds (first CV_REPS of them) -----------------------
 random_splits <- splits[splits$scheme == "random", ]
 reps <- sort(unique(random_splits$rep_id))
+reps <- head(reps, CV_REPS)
 ev <- data.frame(); pa <- data.frame()
-cat(sprintf("Quantile-GPBoost CV: tau = %.2f/%.2f/%.2f x 20 folds (boosted mean + ALD GP)\n",
-            TAU_LO, TAU_MID, TAU_HI))
+cat(sprintf("Quantile-GPBoost CV: tau = %.2f/%.2f/%.2f x %d folds (boosted mean + ALD GP)\n",
+            TAU_LO, TAU_MID, TAU_HI, length(reps)))
 for (r in reps) {
   t0 <- Sys.time()
   ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
   it <- model$CLUSTER_ID %in% ids_test
   tr <- model[!it, ]; te <- model[it, ]
-  qlo  <- predict_q(fit_qboost(tr, "lo"),  te)
-  qmid <- predict_q(fit_qboost(tr, "mid"), te)
-  qhi  <- predict_q(fit_qboost(tr, "hi"),  te)
+  qlo  <- qpred(tr, te, "lo")
+  qmid <- qpred(tr, te, "mid")
+  qhi  <- qpred(tr, te, "hi")
   yl <- te$y_log10
   pa <- rbind(pa, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
               observed_ppm = te$cu_ppm, observed_log10 = yl,
@@ -190,7 +203,7 @@ g <- build_grid(GRID_M)
 cat(sprintf("\nGrid @ %g m (%d cells): fitting tau = %.2f/%.2f/%.2f on all data...\n",
             GRID_M, nrow(g), TAU_LO, TAU_MID, TAU_HI))
 for (nm in names(TAUS)) {
-  q <- predict_q(fit_qboost(model, nm), g)
+  q <- qpred(model, g, nm)
   g[[paste0(nm, "_log10")]] <- q
   g[[paste0(nm, "_ppm")]]   <- 10^q
 }
