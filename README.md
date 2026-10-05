@@ -39,11 +39,13 @@ R/
   17_gp_kernelcov.R        # GP with covariates in mean + ARD kernel (regularisation toggles)
   18_plot.R                # GP prediction / uncertainty / GP−IDW difference maps
   19_diagnostics.R         # full figure suite (cross-model registry + per-model + comparison bars)
+  20_spatial_cv.R          # second evaluation: spatially buffered block CV vs random CV
 functions/
-  gp_helpers.R             # metrics() (matching the demo), fit_gp(), make_X()
+  gp_helpers.R             # metrics(), fit_gp(), make_X(), resolve_matern_shape()
   build_grid.R             # regular prediction grid at GRID_M metres, masked to the quadrangle
   idw.R                    # native inverse-distance-weighting predictor
   covariates.R             # load/merge terrain+Sentinel covariates, standardise, design matrices
+  spatial_folds.R          # spatially buffered block cross-validation folds
 data/
   raw/                     # raw case-study CSV (source of the target)
   processed/               # reproduced copper_model.csv + folds, grid, IDW baseline, covariates

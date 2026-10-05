@@ -41,6 +41,8 @@
 ##     18_plot               GP prediction / uncertainty / GP-IDW difference maps
 ##     19_diagnostics        full figure suite: cross-model registry figures (fig01-07),
 ##                           per-model diagnostics, and the RMSE / MAE / pinball comparison bars
+##     20_spatial_cv         second evaluation: spatially buffered block CV vs random CV
+##                           (fairer test of prediction into un-sampled ground)
 ##
 ## NB on results so far: terrain + Sentinel covariates carry ~no signal for Cu (they neither
 ## beat nor, once regularised, hurt the ~0.62 location-only floor, which is nugget-dominated).
@@ -54,6 +56,7 @@ RUN_EXTRA      <- TRUE    # FALSE -> skip 08/09/10/11 (Matern-shape, quantile GP
                           #   quantile GPBoost); the quantile/boosted ones are the slow steps
 RUN_COV_MODELS <- TRUE    # FALSE -> skip 12 + 13/14/15/16/17 (the covariate models).
                           #   12_extract_covariates needs 'terra' and re-extracts if GRID_M changed.
+RUN_SPATIAL_CV <- TRUE    # FALSE -> skip 20_spatial_cv (random vs spatial-block CV comparison)
 
 ## --- sanity: are we at the project root? -----------------------------------
 if (!file.exists("R/00_setup.R"))
@@ -107,6 +110,8 @@ if (RUN_FIGURES) {
   run_step("R/18_plot.R",        "18  GP maps + GP-IDW difference")
   run_step("R/19_diagnostics.R", "19  Full figure suite (cross-model + per-model + bars)")
 }
+if (RUN_SPATIAL_CV)
+  run_step("R/20_spatial_cv.R",  "20  Spatial block CV vs random CV")
 
 cat("\n", strrep("=", 70), "\n",
     sprintf("  PIPELINE COMPLETE in %.1f s. Outputs in %s\n",
