@@ -3,11 +3,13 @@
 ## Nava & Sigrist 2026, arXiv:2605.21197 -- what GPBoost's likelihood="quantile_regression"
 ## implements). Intercept mean, same 20 random folds.
 ##
-## KERNEL: fixed Matern 3/2 (cov_function="matern", cov_fct_shape = MATERN_SHAPE = 1.5).
-## The smoothness nu is NOT estimated here -- it is held at 3/2 for a like-for-like
-## comparison with the Gaussian GP (03/04) and IDW. (Estimating nu is done separately in
-## 08_matern_shape for the Gaussian GP, and once-then-frozen in the quantile GPBoost models
-## 11/16; see those scripts.)
+## KERNEL: fixed Matern (cov_function="matern"), smoothness set by SHAPE_SOURCE below.
+##   "fixed_32"          -> nu = 3/2 (MATERN_SHAPE); like-for-like with the Gaussian GP + IDW.
+##   "gaussian_estimate" -> nu estimated ONCE on the stable Gaussian GP, clamped + snapped to
+##                          the nearest {0.5,1.5,2.5} (see resolve_matern_shape in gp_helpers).
+## nu is NOT estimated inside the quantile fit itself (weakly identified under the ALD
+## likelihood -> degenerate/unstable); the same toggle is used in the quantile GPBoost
+## models 11/16. Report both to show the quantile results are insensitive to the smoothness.
 ##
 ## Quantiles: tau = 0.25, 0.5, 0.75.  IQR = Q0.75 - Q0.25 is the predictive-uncertainty
 ## measure (spread of the RESPONSE). Separately, each quantile surface carries a posterior
@@ -32,12 +34,17 @@ source("functions/gp_helpers.R")
 TAU_LO <- 0.25; TAU_MID <- 0.50; TAU_HI <- 0.75
 NOMINAL <- TAU_HI - TAU_LO                       # 0.50 central-interval coverage
 TAUS <- c(lo = TAU_LO, mid = TAU_MID, hi = TAU_HI)
+SHAPE_SOURCE <- "fixed_32"   # "fixed_32" (nu = 3/2) | "gaussian_estimate" (see gp_helpers)
 
 pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
 
+## resolve the (fixed) Matern smoothness ONCE on all localities, then reuse for every tau/fold
+SHAPE <- resolve_matern_shape(as.matrix(model[, c("X_km", "Y_km")]), model$y_log10, SHAPE_SOURCE)
+cat(sprintf("Quantile GP: using Matern nu = %.2f (SHAPE_SOURCE = %s)\n", SHAPE, SHAPE_SOURCE))
+
 fit_qgp <- function(tr, tau) {
   fitGPModel(gp_coords = as.matrix(tr[, c("X_km", "Y_km")]),
-             cov_function = "matern", cov_fct_shape = MATERN_SHAPE,   # FIXED nu = 3/2 (not estimated)
+             cov_function = "matern", cov_fct_shape = SHAPE,   # fixed nu (SHAPE_SOURCE above)
              X = make_X(tr), y = tr$y_log10,
              likelihood = "quantile_regression", likelihood_additional_param = tau)
 }

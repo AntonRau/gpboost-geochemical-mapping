@@ -18,13 +18,12 @@ NOMINAL <- TAU_HI - TAU_LO
 TAUS <- c(lo = TAU_LO, mid = TAU_MID, hi = TAU_HI)
 NROUNDS <- 30L                # boosting rounds (was 50)
 CV_REPS <- 10L                # number of random folds to use here (of the 20); raise to 20 to match
-FREEZE_COV          <- TRUE   # don't re-estimate the GP cov each boosting round (key speed fix)
-ESTIMATE_SHAPE_ONCE <- TRUE   # find the Matern smoothness nu ONCE, then reuse it fixed
-SEED_COV_PARS       <- FALSE  # TRUE = also seed frozen cov (variance,range) via set_optim_params;
+FREEZE_COV    <- TRUE         # don't re-estimate the GP cov each boosting round (key speed fix)
+SEED_COV_PARS <- FALSE        # TRUE = also seed frozen cov (variance,range) via set_optim_params;
                               #   default FALSE uses GPBoost's auto-init, held fixed (most robust)
-SHAPE_RANGE <- c(0.5, 3.0)    # guardrail: a tiny nu makes Matern unstable and can CRASH gpboost
-SNAP_SHAPE_HALF_INT <- TRUE   # speed: GPBoost Matern is fast only at nu in {0.5,1.5,2.5}
-                              #   (other nu -> slow Bessel kernel). Snap the estimate to nearest.
+SHAPE_SOURCE  <- "fixed_32"   # Matern smoothness: "fixed_32" (nu = 3/2) or "gaussian_estimate"
+                              #   (estimate once on the Gaussian GP, clamp + snap to {0.5,1.5,2.5};
+                              #   non-half-integer nu uses a slow Bessel kernel). See resolve_matern_shape.
 pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
 
 mc <- add_cov_localities(model)
@@ -35,35 +34,11 @@ qparams <- list(learning_rate = 0.05, max_depth = 3L,
                 min_data_in_leaf = 20L, num_leaves = 7L, verbose = -1L,
                 train_gp_model_cov_pars = !FREEZE_COV)
 
-## step 1: find the Matern shape nu ONCE on the STABLE Gaussian GP, then clamp + reuse it.
-## (Estimating it on the ALD/quantile fit gave a degenerate nu ~ 0.07 that crashed gpboost.)
-SHAPE <- MATERN_SHAPE
-if (ESTIMATE_SHAPE_ONCE) SHAPE <- tryCatch({
-  cat("Estimating the Matern shape once (matern_estimate_shape, Gaussian GP)...\n")
-  gS <- fitGPModel(gp_coords = coords(mc), cov_function = "matern_estimate_shape",
-                   X = matrix(1, nrow(mc), 1), y = mc$y_log10, likelihood = "gaussian")
-  cp <- gS$get_cov_pars(); if (is.matrix(cp)) cp <- cp[1, ]
-  sh <- as.numeric(cp[grepl("shape|smooth", names(cp), ignore.case = TRUE)][1])
-  if (!is.finite(sh)) stop("no shape parameter in get_cov_pars()")
-  cat(sprintf("  estimated Matern shape nu = %.3f (3/2 = 1.5)\n", sh))
-  if (sh < SHAPE_RANGE[1] || sh > SHAPE_RANGE[2]) {
-    sh <- min(max(sh, SHAPE_RANGE[1]), SHAPE_RANGE[2])
-    cat(sprintf("  -> clamped to nu = %.3f (outside [%.2f, %.2f])\n",
-                sh, SHAPE_RANGE[1], SHAPE_RANGE[2]))
-  }
-  sh
-}, error = function(e) {
-  cat(sprintf("  shape estimation failed (%s) -> using nu = %.2f\n",
-              conditionMessage(e), MATERN_SHAPE)); MATERN_SHAPE })
-
-## snap to the nearest fast (closed-form) smoothness -- the key speed lever
-if (SNAP_SHAPE_HALF_INT) {
-  grid_sh <- c(0.5, 1.5, 2.5)
-  snapped <- grid_sh[which.min(abs(grid_sh - SHAPE))]
-  if (!isTRUE(all.equal(snapped, SHAPE)))
-    cat(sprintf("  snapping nu %.3f -> %.1f (fast closed-form Matern)\n", SHAPE, snapped))
-  SHAPE <- snapped
-}
+## resolve the (fixed) Matern smoothness ONCE; see gp_helpers::resolve_matern_shape.
+## nu is NOT estimated inside the ALD/boosted fit (there it collapsed to a degenerate ~0.07
+## that crashed gpboost); "gaussian_estimate" estimates once on the Gaussian GP, clamped+snapped.
+SHAPE <- resolve_matern_shape(coords(mc), mc$y_log10, SHAPE_SOURCE)
+cat(sprintf("Quantile-GPBoost+cov: using Matern nu = %.2f (SHAPE_SOURCE = %s)\n", SHAPE, SHAPE_SOURCE))
 
 ## build a quantile GPModel with the FIXED shape; optionally seed frozen cov pars
 .cov_warned <- FALSE

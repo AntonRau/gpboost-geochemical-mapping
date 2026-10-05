@@ -38,3 +38,35 @@ make_X <- function(df, cols = character(0)) {
   storage.mode(X) <- "double"
   X
 }
+
+## Resolve the Matern smoothness nu to use for a model, consistently across scripts.
+##   source = "fixed_32"          -> MATERN_SHAPE (1.5); no fitting, fully comparable.
+##   source = "gaussian_estimate" -> estimate nu ONCE on the STABLE Gaussian GP
+##            (cov_function="matern_estimate_shape", likelihood="gaussian", intercept mean),
+##            clamp to `range`, and (snap) round to the nearest FAST half-integer {0.5,1.5,2.5}.
+## Why not estimate nu inside a quantile / boosted fit directly: under the asymmetric-Laplace
+## likelihood nu is weakly identified and collapsed to a degenerate ~0.07 (which then crashed
+## gpboost); non-half-integer nu also forces a slow Bessel kernel. Estimating once on the
+## Gaussian GP, clamping and snapping avoids all three issues. Robust: any failure -> MATERN_SHAPE.
+## Returns a single numeric nu.
+resolve_matern_shape <- function(coords, y, source = "fixed_32",
+                                 range = c(0.5, 3.0), snap = TRUE) {
+  if (!identical(source, "gaussian_estimate")) return(MATERN_SHAPE)
+  cat("Estimating Matern shape once on the Gaussian GP (matern_estimate_shape)...\n")
+  nu <- tryCatch({
+    g  <- fitGPModel(gp_coords = coords, cov_function = "matern_estimate_shape",
+                     X = matrix(1, length(y), 1), y = y, likelihood = "gaussian")
+    cp <- g$get_cov_pars(); if (is.matrix(cp)) cp <- cp[1, ]
+    s  <- as.numeric(cp[grepl("shape|smooth", names(cp), ignore.case = TRUE)][1])
+    if (!is.finite(s)) stop("no shape parameter in get_cov_pars()")
+    s
+  }, error = function(e) {
+    message("  shape estimation failed (", conditionMessage(e), ") -> nu = ", MATERN_SHAPE)
+    NA_real_ })
+  if (!is.finite(nu)) return(MATERN_SHAPE)
+  cat(sprintf("  estimated nu = %.3f", nu))
+  nu <- min(max(nu, range[1]), range[2])
+  if (snap) { gr <- c(0.5, 1.5, 2.5); nu <- gr[which.min(abs(gr - nu))] }
+  cat(sprintf(" -> using nu = %.2f (clamped%s)\n", nu, if (snap) " + snapped to {0.5,1.5,2.5}" else ""))
+  nu
+}

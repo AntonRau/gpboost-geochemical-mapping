@@ -13,11 +13,11 @@
 ## AND the GP covariance was re-fit on EVERY boosting round (train_gp_model_cov_pars
 ## defaults TRUE) -- each such re-fit a full Laplace optimisation, ~50x per booster.
 ## Fix (both the smoothness and the covariance are found ONCE, then held fixed):
-##   1) ESTIMATE_SHAPE_ONCE: one matern_estimate_shape fit on the STABLE Gaussian GP gives
-##      the smoothness nu (clamped to SHAPE_RANGE as a safety net). We do NOT fix nu at 3/2
-##      -- we estimate it, once -- and reuse that value as a FIXED cov_fct_shape (plain
-##      "matern"). NB: estimating nu on the ALD/quantile fit gave a degenerate nu ~ 0.07
-##      that CRASHED gpboost when held fixed -- hence the Gaussian GP + clamp.
+##   1) SHAPE_SOURCE: the Matern smoothness nu, resolved ONCE by gp_helpers::resolve_matern_shape
+##      and then held FIXED. "fixed_32" uses nu = 3/2; "gaussian_estimate" estimates nu once on
+##      the STABLE Gaussian GP, clamps it, and snaps to a fast half-integer {0.5,1.5,2.5}.
+##      nu is NOT estimated inside the ALD/boosted fit (there it collapsed to a degenerate
+##      ~0.07 that CRASHED gpboost when held fixed).
 ##   2) FREEZE_COV: with that fixed nu, estimate the GP (variance, range) once per tau
 ##      on all data, pass as init_cov_pars, and set train_gp_model_cov_pars = FALSE so
 ##      the GP is held fixed while only the trees are boosted. The random effect is a
@@ -38,16 +38,14 @@ TAUS <- c(lo = TAU_LO, mid = TAU_MID, hi = TAU_HI)
 NROUNDS <- 30L                # boosting rounds (was 50; 30 is plenty for this exploratory model)
 CV_REPS <- 10L                # number of random folds to use here (of the 20); lower = faster.
                               #   Pooled metrics still valid with fewer folds; raise to 20 to match.
-FREEZE_COV          <- TRUE   # don't re-estimate the GP cov each boosting round (key speed fix)
-ESTIMATE_SHAPE_ONCE <- TRUE   # find the Matern smoothness nu ONCE, then reuse it fixed
-SEED_COV_PARS       <- FALSE  # TRUE = also seed the frozen cov (variance,range) with a one-off
+FREEZE_COV    <- TRUE         # don't re-estimate the GP cov each boosting round (key speed fix)
+SEED_COV_PARS <- FALSE        # TRUE = also seed the frozen cov (variance,range) with a one-off
                               #   per-tau estimate via set_optim_params. Default FALSE uses
                               #   GPBoost's data-driven auto-init, held fixed -- most robust.
-SHAPE_RANGE <- c(0.5, 3.0)    # guardrail: a tiny nu makes Matern numerically unstable and can
-                              #   CRASH gpboost (a fixed nu ~ 0.07 segfaulted). Clamp into this band.
-SNAP_SHAPE_HALF_INT <- TRUE   # THE speed fix: GPBoost's Matern is fast (closed-form) ONLY at
-                              #   nu in {0.5, 1.5, 2.5}; any other nu uses a slow Bessel kernel
-                              #   rebuilt every boosting round. Snap the estimate to the nearest.
+SHAPE_SOURCE  <- "fixed_32"   # Matern smoothness: "fixed_32" (nu = 3/2) or "gaussian_estimate"
+                              #   (estimate once on the Gaussian GP, clamp + snap to {0.5,1.5,2.5}).
+                              #   Snapping matters here: a non-half-integer nu uses a slow Bessel
+                              #   kernel rebuilt every boosting round. See resolve_matern_shape.
 
 feat <- function(df) as.matrix(df[, c("X_km", "Y_km")])
 pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
@@ -58,39 +56,12 @@ qparams <- list(learning_rate = 0.05, max_depth = 3L,
                 min_data_in_leaf = 20L, num_leaves = 7L, verbose = -1L,
                 train_gp_model_cov_pars = !FREEZE_COV)
 
-## ---- step 1: find the Matern shape nu ONCE, on the STABLE Gaussian GP ------
-## The smoothness is well-identified under the Gaussian likelihood. Estimating it on the
-## ALD/quantile intercept fit instead gave a degenerate nu ~ 0.07 that crashed gpboost
-## when held fixed, so we estimate on the Gaussian GP and clamp into SHAPE_RANGE as a
-## safety net. Fall back to 3/2 on any failure.
-SHAPE <- MATERN_SHAPE
-if (ESTIMATE_SHAPE_ONCE) SHAPE <- tryCatch({
-  cat("Estimating the Matern shape once (matern_estimate_shape, Gaussian GP)...\n")
-  gS <- fitGPModel(gp_coords = feat(model), cov_function = "matern_estimate_shape",
-                   X = matrix(1, nrow(model), 1), y = model$y_log10, likelihood = "gaussian")
-  cp <- gS$get_cov_pars(); if (is.matrix(cp)) cp <- cp[1, ]
-  sh <- as.numeric(cp[grepl("shape|smooth", names(cp), ignore.case = TRUE)][1])
-  if (!is.finite(sh)) stop("no shape parameter in get_cov_pars(): ",
-                           paste(names(cp), collapse = ", "))
-  cat(sprintf("  estimated Matern shape nu = %.3f (3/2 = 1.5)\n", sh))
-  if (sh < SHAPE_RANGE[1] || sh > SHAPE_RANGE[2]) {
-    sh <- min(max(sh, SHAPE_RANGE[1]), SHAPE_RANGE[2])
-    cat(sprintf("  -> clamped to nu = %.3f (outside [%.2f, %.2f])\n",
-                sh, SHAPE_RANGE[1], SHAPE_RANGE[2]))
-  }
-  sh
-}, error = function(e) {
-  cat(sprintf("  shape estimation failed (%s) -> using nu = %.2f\n",
-              conditionMessage(e), MATERN_SHAPE)); MATERN_SHAPE })
-
-## snap to the nearest fast (closed-form) smoothness -- the key speed lever
-if (SNAP_SHAPE_HALF_INT) {
-  grid_sh <- c(0.5, 1.5, 2.5)
-  snapped <- grid_sh[which.min(abs(grid_sh - SHAPE))]
-  if (!isTRUE(all.equal(snapped, SHAPE)))
-    cat(sprintf("  snapping nu %.3f -> %.1f (fast closed-form Matern)\n", SHAPE, snapped))
-  SHAPE <- snapped
-}
+## resolve the (fixed) Matern smoothness ONCE; see gp_helpers::resolve_matern_shape.
+## nu is NOT estimated inside the boosted/ALD fit (there it collapsed to a degenerate ~0.07
+## that crashed gpboost). "gaussian_estimate" estimates once on the Gaussian GP, clamped and
+## snapped to a fast half-integer; "fixed_32" uses 3/2. Reused for every tau/fold.
+SHAPE <- resolve_matern_shape(feat(model), model$y_log10, SHAPE_SOURCE)
+cat(sprintf("Quantile-GPBoost: using Matern nu = %.2f (SHAPE_SOURCE = %s)\n", SHAPE, SHAPE_SOURCE))
 
 ## build a quantile GPModel with the FIXED shape; optionally seed frozen cov pars
 .cov_warned <- FALSE
