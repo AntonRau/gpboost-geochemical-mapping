@@ -28,7 +28,7 @@ R/
   06_cv_covariates.R       # (optional) same CV with the 12 Sentinel indices in the mean
   07_idw.R                 # native IDW baseline (reproduces the demo), + grid
   08_matern_shape.R        # GP with estimated Matérn smoothness ν
-  09_quantile_gp.R         # quantile-regression GP (τ 0.25/0.5/0.75, IQR + posterior SE)
+  09_quantile_gp.R         # quantile-regression GP (τ 0.25/0.75, IQR + posterior SE)
   10_gpboost.R             # GPBoost: boosted trees on coordinates + Matérn GP
   11_gpboost_quantile.R    # quantile GPBoost (boosted mean × asymmetric-Laplace GP)
   12_extract_covariates.R  # terrain (DEM) + Sentinel indices at localities + grid (needs terra)

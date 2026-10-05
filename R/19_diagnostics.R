@@ -71,9 +71,7 @@ reg_shapekey <- c(GP="gp32", `GP+cov`="gpcov", IDW="idw", GPBoost="gpboost",
                   `GPBoost+cov`="gpboostcov", `GP cov m+k`="gpkernelcov")
 bar_shapekey <- c("GP (Matern 3/2)"="gp32", "GP (est. shape)"="gpest", "GP + cov"="gpcov",
                   "GPBoost"="gpboost", "GPBoost + cov"="gpboostcov",
-                  "GP (cov mean+kernel)"="gpkernelcov", "IDW"="idw",
-                  "Quantile GP (median)"="qgp", "Quantile GP + cov (median)"="qgpcov",
-                  "Quantile GPBoost (median)"="qgpboost", "Quantile GPBoost + cov (med.)"="qgpboostcov")
+                  "GP (cov mean+kernel)"="gpkernelcov", "IDW"="idw")
 shp_row <- function(key) { r <- shp_tbl[shp_tbl$key == key, ]; if (nrow(r)) r[1, ] else NULL }
 shp_cat <- function(key) {                                   # legend category
   r <- shp_row(key); if (is.null(r)) return("fixed nu")
@@ -359,7 +357,7 @@ quantile_block <- function(gridf, heldf, cvf, tag, title) {
   if (have(gridf)) {
     g <- read.csv(file.path(OUT_DIR, gridf))
     if (is.null(g$iqr_log10)) g$iqr_log10 <- g$hi_log10 - g$lo_log10
-    lim <- range(c(g$lo_ppm, g$mid_ppm, g$hi_ppm))
+    lim <- range(c(g$lo_ppm, g$hi_ppm))
     qmap <- function(col, ttl) ggplot(g, aes(X / 1000, Y / 1000, fill = .data[[col]])) +
       geom_raster() + coord_equal() +
       scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)", limits = lim) +
@@ -368,41 +366,41 @@ quantile_block <- function(gridf, heldf, cvf, tag, title) {
       scale_fill_viridis_c(option = "magma", name = "log10") +
       labs(title = "IQR width (Q75-Q25)", x = NULL, y = NULL) + map_theme
     ggsave(file.path(FIG, sprintf("fig11_quantile_surfaces%s.png", tag)),
-           (qmap("lo_ppm", "Lower (Q25)") | qmap("mid_ppm", "Median (Q50)") |
-            qmap("hi_ppm", "Upper (Q75)") | bmap) + patchwork::plot_layout(guides = "collect") +
+           (qmap("lo_ppm", "Lower (Q25)") | qmap("hi_ppm", "Upper (Q75)") | bmap) +
+             patchwork::plot_layout(guides = "collect") +
              patchwork::plot_annotation(title = title,
                theme = theme(plot.title = element_text(face = "bold", size = 11))),
-           width = 18, height = 5, dpi = 150)
+           width = 14, height = 5, dpi = 150)
     cat(sprintf("fig11_quantile_surfaces%s.png written\n", tag))
-    if (!is.null(g$mid_se)) {
-      se_lim <- range(c(g$lo_se, g$mid_se, g$hi_se), na.rm = TRUE)
+    if (!is.null(g$hi_se)) {
+      se_lim <- range(c(g$lo_se, g$hi_se), na.rm = TRUE)
       smap <- function(col, ttl) ggplot(g, aes(X / 1000, Y / 1000, fill = .data[[col]])) +
         geom_raster() + coord_equal() +
         scale_fill_viridis_c(option = "magma", name = "SE (log10)", limits = se_lim) +
         labs(title = ttl, x = NULL, y = NULL) + map_theme
       ggsave(file.path(FIG, sprintf("fig11_quantile_se%s.png", tag)),
-             (smap("lo_se", "SE of Q25") | smap("mid_se", "SE of Q50") | smap("hi_se", "SE of Q75")) +
+             (smap("lo_se", "SE of Q25") | smap("hi_se", "SE of Q75")) +
                patchwork::plot_layout(guides = "collect") + patchwork::plot_annotation(
                  title = paste(title, "- posterior SE of each quantile (how well we know the line)"),
                  theme = theme(plot.title = element_text(face = "bold", size = 10))),
-             width = 15, height = 5, dpi = 150)
+             width = 11, height = 5, dpi = 150)
       cat(sprintf("fig11_quantile_se%s.png written\n", tag))
     }
   }
   if (have(heldf)) {
     h <- read.csv(file.path(OUT_DIR, heldf))
-    ho <- aggregate(cbind(observed_log10, qlo_log10, qmid_log10, qhi_log10) ~ CLUSTER_ID, h, mean)
-    ho <- ho[order(ho$qmid_log10), ]; ho$rank <- seq_len(nrow(ho))
+    ho <- aggregate(cbind(observed_log10, qlo_log10, qhi_log10) ~ CLUSTER_ID, h, mean)
+    ho$mid <- (ho$qlo_log10 + ho$qhi_log10) / 2          # interval midpoint, only to order the x-axis
+    ho <- ho[order(ho$mid), ]; ho$rank <- seq_len(nrow(ho))
     ho$inside <- ho$observed_log10 >= ho$qlo_log10 & ho$observed_log10 <= ho$qhi_log10
     cov <- mean(ho$inside)
     iv <- ggplot(ho, aes(rank)) +
       geom_ribbon(aes(ymin = qlo_log10, ymax = qhi_log10), fill = "#9bb0d6", alpha = .5) +
-      geom_line(aes(y = qmid_log10), colour = "#3b3b6d", linewidth = .3) +
       geom_point(aes(y = observed_log10, colour = inside), size = .5) +
       scale_colour_manual(values = c("TRUE" = "grey30", "FALSE" = "#D55E00"),
                           name = NULL, labels = c("outside", "inside")) +
       labs(title = sprintf("Held-out IQR [Q25,Q75] (coverage %.0f%%, nominal 50%%)", 100 * cov),
-           x = "Locality (sorted by predicted median)", y = "log10 Cu") + base_theme
+           x = "Locality (sorted by interval midpoint)", y = "log10 Cu") + base_theme
     if (have(cvf)) {
       cv <- read.csv(file.path(OUT_DIR, cvf))
       cvp <- ggplot(cv, aes(repeat_id, 100 * coverage)) +
@@ -424,16 +422,14 @@ quantile_block("quantile_gp_prediction_grid.csv", "quantile_gp_heldout_predictio
 quantile_block("quantile_gp_cov_prediction_grid.csv", "quantile_gp_cov_heldout_predictions.csv",
                "quantile_gp_cov_cv_summary.csv", "_cov", "Quantile GP + terrain + Sentinel")
 
-## ---- pooled comparison: RMSE (mean-models), MAE (all), pinball (quantile) --
-## RMSE rewards the MEAN, MAE the MEDIAN; the quantile models target the median, so they
-## go in the MAE/pinball bars, not RMSE.
-rows <- list(); is_quant <- character(0)
+## ---- pooled comparison: RMSE + MAE (mean-prediction models), pinball (quantile) --
+## The quantile models produce only an interval (Q25/Q75), no point prediction, so they are
+## NOT in the point-accuracy bars -- their score is the pinball loss below.
+rows <- list()
 add2 <- function(name, obs, predlog) {
   d <- predlog - log10(obs); rows[[name]] <<- c(rmse = sqrt(mean(d^2)), mae = mean(abs(d))) }
 addf <- function(name, f) if (have(f)) { hh <- read.csv(file.path(OUT_DIR, f))
   add2(name, hh$observed_ppm, log10(hh$predicted_ppm)) }
-addq <- function(name, f) if (have(f)) { hh <- read.csv(file.path(OUT_DIR, f))
-  add2(name, hh$observed_ppm, hh$qmid_log10); is_quant <<- c(is_quant, name) }
 addf("GP (Matern 3/2)",      "gp_random_heldout_predictions.csv")
 addf("GP (est. shape)",      "gp_maternshape_heldout_predictions.csv")
 addf("GP + cov",             "gp_cov_heldout_predictions.csv")
@@ -441,10 +437,6 @@ addf("GPBoost",              "gpboost_heldout_predictions.csv")
 addf("GPBoost + cov",        "gpboost_cov_heldout_predictions.csv")
 addf("GP (cov mean+kernel)", "gp_kernelcov_heldout_predictions.csv")
 addf("IDW",                  "idw_random_heldout_predictions.csv")
-addq("Quantile GP (median)",          "quantile_gp_heldout_predictions.csv")
-addq("Quantile GP + cov (median)",    "quantile_gp_cov_heldout_predictions.csv")
-addq("Quantile GPBoost (median)",     "quantile_gpboost_heldout_predictions.csv")
-addq("Quantile GPBoost + cov (med.)", "quantile_gpboost_cov_heldout_predictions.csv")
 
 ## generic horizontal bar: lowest value highlighted, direct labels
 bar <- function(d, metric, ttl, xlab) {
@@ -476,14 +468,13 @@ if (length(rows)) {
   ## attach each model's Matern shape source (for the bar fill)
   skey   <- function(nm) { k <- bar_shapekey[nm]; if (is.na(k)) "gp32" else unname(k) }
   df$shp <- vapply(df$model, function(nm) shp_cat(skey(nm)), character(1))
-  df_rmse <- df[!(df$model %in% is_quant), ]
   ggsave(file.path(FIG, "fig_all_models_rmse.png"),
-         bar_shape(df_rmse, "rmse", "Pooled RMSE(log10), mean-prediction models - rewards the MEAN (lower is better)",
-             "RMSE (log10)"), width = 9, height = 0.5 * nrow(df_rmse) + 1.7, dpi = 150)
+         bar_shape(df, "rmse", "Pooled RMSE(log10), mean-prediction models - rewards the MEAN (lower is better)",
+             "RMSE (log10)"), width = 9, height = 0.5 * nrow(df) + 1.7, dpi = 150)
   ggsave(file.path(FIG, "fig_all_models_mae.png"),
-         bar_shape(df, "mae", "Pooled MAE(log10), all models - rewards the MEDIAN (lower is better)",
+         bar_shape(df, "mae", "Pooled MAE(log10), mean-prediction models - rewards the MEDIAN (lower is better)",
              "MAE (log10)"), width = 9, height = 0.5 * nrow(df) + 1.7, dpi = 150)
-  cat("fig_all_models_rmse.png (mean-models) + fig_all_models_mae.png (all) written\n")
+  cat("fig_all_models_rmse.png + fig_all_models_mae.png (mean-prediction models) written\n")
   cat("\n== pooled error summary (log10) ==\n")
   print(round(df[order(df$rmse), c("rmse", "mae")], 3))
 }
@@ -492,7 +483,7 @@ if (length(rows)) {
 pb <- list()
 addpb <- function(name, f) if (have(f)) {
   cv <- read.csv(file.path(OUT_DIR, f))
-  cols <- intersect(c("pinball_lo", "pinball_mid", "pinball_hi"), names(cv))
+  cols <- intersect(c("pinball_lo", "pinball_hi"), names(cv))
   if (length(cols)) pb[[name]] <<- mean(rowMeans(cv[, cols, drop = FALSE]))
 }
 addpb("Quantile GP",            "quantile_gp_cv_summary.csv")
@@ -502,7 +493,7 @@ addpb("Quantile GPBoost + cov", "quantile_gpboost_cov_cv_summary.csv")
 if (length(pb)) {
   dpb <- data.frame(model = names(pb), pinball = unlist(pb))
   ggsave(file.path(FIG, "fig_quantile_pinball.png"),
-         bar(dpb, "pinball", "Mean pinball loss (tau 0.25/0.5/0.75) - quantile models (lower is better)",
+         bar(dpb, "pinball", "Mean pinball loss (tau 0.25/0.75) - quantile models (lower is better)",
              "Pinball loss (log10 scale)"), width = 8.5, height = 0.5 * nrow(dpb) + 1.5, dpi = 150)
   cat("fig_quantile_pinball.png written\n")
   cat("\n== mean pinball loss (quantile models) ==\n")

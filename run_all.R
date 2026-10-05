@@ -94,7 +94,7 @@ if (RUN_COVARIATES)
 run_step("R/07_idw.R",          "07  IDW (native baseline)")
 if (RUN_EXTRA) {
   run_step("R/08_matern_shape.R",     "08  GP with estimated Matern shape")
-  run_step("R/09_quantile_gp.R",      "09  Quantile-regression GP (tau 0.25/0.5/0.75, IQR)")
+  run_step("R/09_quantile_gp.R",      "09  Quantile-regression GP (tau 0.25/0.75, IQR)")
   run_step("R/10_gpboost.R",          "10  GPBoost: trees on coordinates + Matern GP")
   run_step("R/11_gpboost_quantile.R", "11  Quantile GPBoost (boosted mean + ALD GP)")
 }

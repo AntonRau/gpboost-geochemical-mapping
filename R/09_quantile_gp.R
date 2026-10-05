@@ -11,7 +11,8 @@
 ## likelihood -> degenerate/unstable); the same toggle is used in the quantile GPBoost
 ## models 11/16. Report both to show the quantile results are insensitive to the smoothness.
 ##
-## Quantiles: tau = 0.25, 0.5, 0.75.  IQR = Q0.75 - Q0.25 is the predictive-uncertainty
+## Quantiles: tau = 0.25, 0.75 (median tau=0.5 dropped -- no insight, fewer fits).
+##            IQR = Q0.75 - Q0.25 is the predictive-uncertainty
 ## measure (spread of the RESPONSE). Separately, each quantile surface carries a posterior
 ## STANDARD ERROR (how well we know that quantile line -- epistemic, about the ESTIMATE),
 ## from the latent GP posterior variance.
@@ -31,9 +32,9 @@
 source("R/02_load_data.R")
 source("functions/gp_helpers.R")
 
-TAU_LO <- 0.25; TAU_MID <- 0.50; TAU_HI <- 0.75
+TAU_LO <- 0.25; TAU_HI <- 0.75                   # median (tau = 0.5) dropped
 NOMINAL <- TAU_HI - TAU_LO                       # 0.50 central-interval coverage
-TAUS <- c(lo = TAU_LO, mid = TAU_MID, hi = TAU_HI)
+TAUS <- c(lo = TAU_LO, hi = TAU_HI)
 SHAPE_SOURCE <- "fixed_32"   # "fixed_32" (nu = 3/2) | "gaussian_estimate" (see gp_helpers)
 
 pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
@@ -60,22 +61,21 @@ predict_q <- function(gp, df) {
 random_splits <- splits[splits$scheme == "random", ]
 reps <- sort(unique(random_splits$rep_id))
 ev <- data.frame(); pa <- data.frame()
-cat(sprintf("Quantile-GP CV: tau = %.2f / %.2f / %.2f x 20 folds (Laplace approx -> slow)\n",
-            TAU_LO, TAU_MID, TAU_HI))
+cat(sprintf("Quantile-GP CV: tau = %.2f / %.2f x 20 folds (Laplace approx -> slow)\n",
+            TAU_LO, TAU_HI))
 for (r in reps) {
   ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
   it <- model$CLUSTER_ID %in% ids_test
   tr <- model[!it, ]; te <- model[it, ]
   pr <- lapply(TAUS, function(tau) predict_q(fit_qgp(tr, tau), te))
   yl <- te$y_log10
-  qlo <- pr$lo$q; qmid <- pr$mid$q; qhi <- pr$hi$q
+  qlo <- pr$lo$q; qhi <- pr$hi$q
   pa <- rbind(pa, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
               observed_ppm = te$cu_ppm, observed_log10 = yl,
-              qlo_log10 = qlo, qmid_log10 = qmid, qhi_log10 = qhi,
-              se_lo = pr$lo$se, se_mid = pr$mid$se, se_hi = pr$hi$se))
+              qlo_log10 = qlo, qhi_log10 = qhi,
+              se_lo = pr$lo$se, se_hi = pr$hi$se))
   ev <- rbind(ev, data.frame(repeat_id = r,
               pinball_lo  = pinball(yl, qlo,  TAU_LO),
-              pinball_mid = pinball(yl, qmid, TAU_MID),
               pinball_hi  = pinball(yl, qhi,  TAU_HI),
               coverage    = mean(yl >= qlo & yl <= qhi),
               iqr_log10   = mean(qhi - qlo)))
@@ -84,21 +84,14 @@ for (r in reps) {
 write.csv(pa, file.path(OUT_DIR, "quantile_gp_heldout_predictions.csv"), row.names = FALSE)
 write.csv(ev, file.path(OUT_DIR, "quantile_gp_cv_summary.csv"), row.names = FALSE)
 
-## ---- median accuracy vs Gaussian GP ---------------------------------------
-med <- metrics(pa$observed_ppm, 10^pa$qmid_log10)
-cat("\n== Quantile GP, tau=0.5 (median): POOLED accuracy ==\n")
-print(round(med[, c("n", "rmse_log10", "rmse_ppm", "mae_ppm", "r2")], 3))
-cat("   reference Gaussian-GP pooled RMSE(log10) = 0.627\n")
-
 ## ---- TABLE 1: coverage error (empirical vs nominal) -----------------------
 n_ev <- nrow(pa)
 emp <- c(mean(pa$observed_log10 <= pa$qlo_log10),
-         mean(pa$observed_log10 <= pa$qmid_log10),
          mean(pa$observed_log10 <= pa$qhi_log10),
          mean(pa$observed_log10 >= pa$qlo_log10 & pa$observed_log10 <= pa$qhi_log10))
-nom <- c(TAU_LO, TAU_MID, TAU_HI, NOMINAL)
+nom <- c(TAU_LO, TAU_HI, NOMINAL)
 cov_tbl <- data.frame(
-  quantity  = c("P(y <= Q0.25)", "P(y <= Q0.50)", "P(y <= Q0.75)", "interval [Q0.25,Q0.75]"),
+  quantity  = c("P(y <= Q0.25)", "P(y <= Q0.75)", "interval [Q0.25,Q0.75]"),
   nominal   = nom, empirical = round(emp, 3),
   coverage_error = round(emp - nom, 3),
   mc_se = round(sqrt(emp * (1 - emp) / n_ev), 3))          # rough (held-out events overlap)
@@ -111,8 +104,8 @@ cat("  binomial guide only (repeated localities across folds are not independent
 ## ---- grid surfaces: quantiles + posterior SE + IQR ------------------------
 source("functions/build_grid.R")
 g <- build_grid(GRID_M)
-cat(sprintf("\nQuantile-GP grid @ %g m (%d cells): fitting tau = %.2f / %.2f / %.2f on all data...\n",
-            GRID_M, nrow(g), TAU_LO, TAU_MID, TAU_HI))
+cat(sprintf("\nQuantile-GP grid @ %g m (%d cells): fitting tau = %.2f / %.2f on all data...\n",
+            GRID_M, nrow(g), TAU_LO, TAU_HI))
 for (nm in names(TAUS)) {
   pr <- predict_q(fit_qgp(model, TAUS[[nm]]), g)
   g[[paste0(nm, "_log10")]] <- pr$q
@@ -121,23 +114,23 @@ for (nm in names(TAUS)) {
 }
 g$iqr_log10     <- g$hi_log10 - g$lo_log10
 g$iqr_ppm_ratio <- g$hi_ppm / g$lo_ppm
-out <- g[, c("X", "Y", "lo_ppm", "mid_ppm", "hi_ppm",
-             "lo_log10", "mid_log10", "hi_log10",
-             "lo_se", "mid_se", "hi_se", "iqr_log10", "iqr_ppm_ratio")]
+out <- g[, c("X", "Y", "lo_ppm", "hi_ppm", "lo_log10", "hi_log10",
+             "lo_se", "hi_se", "iqr_log10", "iqr_ppm_ratio")]
 write.csv(out, file.path(OUT_DIR, "quantile_gp_prediction_grid.csv"), row.names = FALSE)
 
-## sanity: median surface should sit near the ~44 ppm background, not ~1 ppm
-if (median(g$mid_ppm) < 5 || median(g$mid_ppm) > 500)
-  warning("Median quantile surface looks off (", round(median(g$mid_ppm), 1),
+## sanity: the interval midpoint should sit near the ~44 ppm background, not ~1 ppm
+mid_chk <- 10^((g$lo_log10 + g$hi_log10) / 2)
+if (median(mid_chk) < 5 || median(mid_chk) > 500)
+  warning("Quantile interval looks off (midpoint ", round(median(mid_chk), 1),
           " ppm). Check predict_response/link.")
 
 ## ---- TABLE 2: posterior standard error per quantile -----------------------
 se_tbl <- data.frame(
-  quantile = c(TAU_LO, TAU_MID, TAU_HI),
-  se_heldout_median = round(c(median(pa$se_lo), median(pa$se_mid), median(pa$se_hi)), 3),
-  se_heldout_mean   = round(c(mean(pa$se_lo),   mean(pa$se_mid),   mean(pa$se_hi)),   3),
-  se_grid_median    = round(c(median(g$lo_se),  median(g$mid_se),  median(g$hi_se)),  3),
-  se_grid_max       = round(c(max(g$lo_se),     max(g$mid_se),     max(g$hi_se)),     3))
+  quantile = c(TAU_LO, TAU_HI),
+  se_heldout_median = round(c(median(pa$se_lo), median(pa$se_hi)), 3),
+  se_heldout_mean   = round(c(mean(pa$se_lo),   mean(pa$se_hi)),   3),
+  se_grid_median    = round(c(median(g$lo_se),  median(g$hi_se)),  3),
+  se_grid_max       = round(c(max(g$lo_se),     max(g$hi_se)),     3))
 write.csv(se_tbl, file.path(OUT_DIR, "quantile_gp_se_summary.csv"), row.names = FALSE)
 cat("\n== TABLE: posterior SE of each quantile estimate (log10 scale) ==\n")
 print(se_tbl, row.names = FALSE)
@@ -145,7 +138,5 @@ cat("  SE = how well we KNOW the quantile line (epistemic); small at data, large
 cat("  Distinct from the IQR, which is the spread of the RESPONSE.\n")
 
 cat(sprintf("\nSaved grid -> %s\n", file.path(OUT_DIR, "quantile_gp_prediction_grid.csv")))
-cat(sprintf("  median ppm : min=%.1f median=%.1f max=%.1f\n",
-            min(g$mid_ppm), median(g$mid_ppm), max(g$mid_ppm)))
-cat(sprintf("  IQR (log10): median=%.3f | median-quantile SE (log10): median=%.3f\n",
-            median(g$iqr_log10), median(g$mid_se)))
+cat(sprintf("  IQR (log10): median=%.3f | Q75 ppm: median=%.1f\n",
+            median(g$iqr_log10), median(g$hi_ppm)))

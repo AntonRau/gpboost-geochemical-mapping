@@ -1,6 +1,6 @@
 ## 15_quantile_gp_cov.R -- quantile-regression GP WITH the full covariate set in the
 ## linear mean, alongside the location-only quantile GP (11, untouched).
-## Asymmetric-Laplace likelihood (Fisher-Laplace, Nava & Sigrist 2026); tau = 0.25/0.5/0.75;
+## Asymmetric-Laplace likelihood (Fisher-Laplace, Nava & Sigrist 2026); tau = 0.25/0.75;
 ## IQR = Q0.75 - Q0.25 (response spread); each quantile also carries a posterior SE
 ## (epistemic, about the estimate). Same Matern 3/2 and same 20 random folds as 11.
 ## The tau-quantile is the latent location -> predict_response = FALSE.
@@ -15,9 +15,9 @@ source("functions/gp_helpers.R")
 source("functions/covariates.R")
 source("functions/build_grid.R")
 
-TAU_LO <- 0.25; TAU_MID <- 0.50; TAU_HI <- 0.75
+TAU_LO <- 0.25; TAU_HI <- 0.75   # median (tau = 0.5) dropped
 NOMINAL <- TAU_HI - TAU_LO
-TAUS <- c(lo = TAU_LO, mid = TAU_MID, hi = TAU_HI)
+TAUS <- c(lo = TAU_LO, hi = TAU_HI)
 pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
 
 mc <- add_cov_localities(model)
@@ -38,8 +38,8 @@ predict_q <- function(gp, df, st) {
 random_splits <- splits[splits$scheme == "random", ]
 reps <- sort(unique(random_splits$rep_id))
 ev <- data.frame(); pa <- data.frame()
-cat(sprintf("Quantile-GP+cov CV: tau = %.2f/%.2f/%.2f x 20 folds (Laplace approx -> slow)\n",
-            TAU_LO, TAU_MID, TAU_HI))
+cat(sprintf("Quantile-GP+cov CV: tau = %.2f/%.2f x 20 folds (Laplace approx -> slow)\n",
+            TAU_LO, TAU_HI))
 for (r in reps) {
   ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
   it <- mc$CLUSTER_ID %in% ids_test
@@ -47,13 +47,13 @@ for (r in reps) {
   st <- cov_stats(tr)
   pr <- lapply(TAUS, function(tau) predict_q(fit_qgp(tr, tau, st), te, st))
   yl <- te$y_log10
-  qlo <- pr$lo$q; qmid <- pr$mid$q; qhi <- pr$hi$q
+  qlo <- pr$lo$q; qhi <- pr$hi$q
   pa <- rbind(pa, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
               observed_ppm = te$cu_ppm, observed_log10 = yl,
-              qlo_log10 = qlo, qmid_log10 = qmid, qhi_log10 = qhi,
-              se_lo = pr$lo$se, se_mid = pr$mid$se, se_hi = pr$hi$se))
+              qlo_log10 = qlo, qhi_log10 = qhi,
+              se_lo = pr$lo$se, se_hi = pr$hi$se))
   ev <- rbind(ev, data.frame(repeat_id = r,
-              pinball_lo = pinball(yl, qlo, TAU_LO), pinball_mid = pinball(yl, qmid, TAU_MID),
+              pinball_lo = pinball(yl, qlo, TAU_LO),
               pinball_hi = pinball(yl, qhi, TAU_HI),
               coverage = mean(yl >= qlo & yl <= qhi), iqr_log10 = mean(qhi - qlo)))
   cat(sprintf("repeat %2d done\n", r))
@@ -61,19 +61,14 @@ for (r in reps) {
 write.csv(pa, file.path(OUT_DIR, "quantile_gp_cov_heldout_predictions.csv"), row.names = FALSE)
 write.csv(ev, file.path(OUT_DIR, "quantile_gp_cov_cv_summary.csv"), row.names = FALSE)
 
-med <- metrics(pa$observed_ppm, 10^pa$qmid_log10)
-cat("\n== Quantile GP + cov, tau=0.5 (median): POOLED accuracy ==\n")
-print(round(med[, c("n", "rmse_log10", "rmse_ppm", "mae_ppm", "r2")], 3))
-cat("   reference location-only quantile GP median RMSE(log10) ~ 0.663; Gaussian GP 0.627\n")
-
 ## ---- TABLE 1: coverage error ----------------------------------------------
 n_ev <- nrow(pa)
-emp <- c(mean(pa$observed_log10 <= pa$qlo_log10), mean(pa$observed_log10 <= pa$qmid_log10),
+emp <- c(mean(pa$observed_log10 <= pa$qlo_log10),
          mean(pa$observed_log10 <= pa$qhi_log10),
          mean(pa$observed_log10 >= pa$qlo_log10 & pa$observed_log10 <= pa$qhi_log10))
-nom <- c(TAU_LO, TAU_MID, TAU_HI, NOMINAL)
+nom <- c(TAU_LO, TAU_HI, NOMINAL)
 cov_tbl <- data.frame(
-  quantity = c("P(y <= Q0.25)", "P(y <= Q0.50)", "P(y <= Q0.75)", "interval [Q0.25,Q0.75]"),
+  quantity = c("P(y <= Q0.25)", "P(y <= Q0.75)", "interval [Q0.25,Q0.75]"),
   nominal = nom, empirical = round(emp, 3), coverage_error = round(emp - nom, 3),
   mc_se = round(sqrt(emp * (1 - emp) / n_ev), 3))
 write.csv(cov_tbl, file.path(OUT_DIR, "quantile_gp_cov_coverage.csv"), row.names = FALSE)
@@ -83,8 +78,8 @@ print(cov_tbl, row.names = FALSE)
 ## ---- grid surfaces: quantiles + SE + IQR ----------------------------------
 st <- cov_stats(mc)
 g  <- add_cov_grid(build_grid(GRID_M))
-cat(sprintf("\nGrid @ %g m (%d cells): fitting tau = %.2f/%.2f/%.2f on all data...\n",
-            GRID_M, nrow(g), TAU_LO, TAU_MID, TAU_HI))
+cat(sprintf("\nGrid @ %g m (%d cells): fitting tau = %.2f/%.2f on all data...\n",
+            GRID_M, nrow(g), TAU_LO, TAU_HI))
 for (nm in names(TAUS)) {
   pr <- predict_q(fit_qgp(mc, TAUS[[nm]], st), g, st)
   g[[paste0(nm, "_log10")]] <- pr$q
@@ -92,19 +87,19 @@ for (nm in names(TAUS)) {
   g[[paste0(nm, "_se")]]    <- pr$se
 }
 g$iqr_log10 <- g$hi_log10 - g$lo_log10
-write.csv(g[, c("X", "Y", "lo_ppm", "mid_ppm", "hi_ppm", "lo_log10", "mid_log10", "hi_log10",
-                "lo_se", "mid_se", "hi_se", "iqr_log10")],
+write.csv(g[, c("X", "Y", "lo_ppm", "hi_ppm", "lo_log10", "hi_log10",
+                "lo_se", "hi_se", "iqr_log10")],
           file.path(OUT_DIR, "quantile_gp_cov_prediction_grid.csv"), row.names = FALSE)
 
 ## ---- TABLE 2: posterior SE per quantile -----------------------------------
 se_tbl <- data.frame(
-  quantile = c(TAU_LO, TAU_MID, TAU_HI),
-  se_heldout_median = round(c(median(pa$se_lo), median(pa$se_mid), median(pa$se_hi)), 3),
-  se_heldout_mean   = round(c(mean(pa$se_lo),   mean(pa$se_mid),   mean(pa$se_hi)),   3),
-  se_grid_median    = round(c(median(g$lo_se),  median(g$mid_se),  median(g$hi_se)),  3),
-  se_grid_max       = round(c(max(g$lo_se),     max(g$mid_se),     max(g$hi_se)),     3))
+  quantile = c(TAU_LO, TAU_HI),
+  se_heldout_median = round(c(median(pa$se_lo), median(pa$se_hi)), 3),
+  se_heldout_mean   = round(c(mean(pa$se_lo),   mean(pa$se_hi)),   3),
+  se_grid_median    = round(c(median(g$lo_se),  median(g$hi_se)),  3),
+  se_grid_max       = round(c(max(g$lo_se),     max(g$hi_se)),     3))
 write.csv(se_tbl, file.path(OUT_DIR, "quantile_gp_cov_se_summary.csv"), row.names = FALSE)
 cat("\n== TABLE: posterior SE of each quantile estimate (log10 scale) ==\n")
 print(se_tbl, row.names = FALSE)
-cat(sprintf("\nSaved grid (median ppm: min=%.1f median=%.1f max=%.1f)\n",
-            min(g$mid_ppm), median(g$mid_ppm), max(g$mid_ppm)))
+cat(sprintf("\nSaved grid (IQR log10: median=%.3f | Q75 ppm median=%.1f)\n",
+            median(g$iqr_log10), median(g$hi_ppm)))
