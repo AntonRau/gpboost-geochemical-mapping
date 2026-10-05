@@ -1,7 +1,13 @@
-## 11_quantile_gp.R -- quantile-regression GP ALONGSIDE the Gaussian GP.
+## 09_quantile_gp.R -- quantile-regression GP ALONGSIDE the Gaussian GP.
 ## Spatial GP with the asymmetric-Laplace likelihood (Fisher-Laplace inference of
 ## Nava & Sigrist 2026, arXiv:2605.21197 -- what GPBoost's likelihood="quantile_regression"
-## implements). Same Matern 3/2 kernel and intercept mean, same 20 random folds.
+## implements). Intercept mean, same 20 random folds.
+##
+## KERNEL: fixed Matern 3/2 (cov_function="matern", cov_fct_shape = MATERN_SHAPE = 1.5).
+## The smoothness nu is NOT estimated here -- it is held at 3/2 for a like-for-like
+## comparison with the Gaussian GP (03/04) and IDW. (Estimating nu is done separately in
+## 08_matern_shape for the Gaussian GP, and once-then-frozen in the quantile GPBoost models
+## 11/16; see those scripts.)
 ##
 ## Quantiles: tau = 0.25, 0.5, 0.75.  IQR = Q0.75 - Q0.25 is the predictive-uncertainty
 ## measure (spread of the RESPONSE). Separately, each quantile surface carries a posterior
@@ -31,7 +37,7 @@ pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q
 
 fit_qgp <- function(tr, tau) {
   fitGPModel(gp_coords = as.matrix(tr[, c("X_km", "Y_km")]),
-             cov_function = "matern", cov_fct_shape = MATERN_SHAPE,
+             cov_function = "matern", cov_fct_shape = MATERN_SHAPE,   # FIXED nu = 3/2 (not estimated)
              X = make_X(tr), y = tr$y_log10,
              likelihood = "quantile_regression", likelihood_additional_param = tau)
 }
