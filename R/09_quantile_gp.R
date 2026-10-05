@@ -35,6 +35,8 @@ source("functions/gp_helpers.R")
 TAU_LO <- 0.25; TAU_HI <- 0.75                   # median (tau = 0.5) dropped
 NOMINAL <- TAU_HI - TAU_LO                       # 0.50 central-interval coverage
 TAUS <- c(lo = TAU_LO, hi = TAU_HI)
+CV_REPS <- 10L               # random-holdout repeats to use (of 20); matched to the quantile
+                             #   GPBoost (11/16) so the pinball comparison is on the SAME folds.
 SHAPE_SOURCE <- "fixed_32"   # "fixed_32" (nu = 3/2) | "gaussian_estimate" (see gp_helpers)
 
 pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
@@ -59,10 +61,10 @@ predict_q <- function(gp, df) {
 
 ## ---- CV on the same random folds ------------------------------------------
 random_splits <- splits[splits$scheme == "random", ]
-reps <- sort(unique(random_splits$rep_id))
+reps <- head(sort(unique(random_splits$rep_id)), CV_REPS)
 ev <- data.frame(); pa <- data.frame()
-cat(sprintf("Quantile-GP CV: tau = %.2f / %.2f x 20 folds (Laplace approx -> slow)\n",
-            TAU_LO, TAU_HI))
+cat(sprintf("Quantile-GP CV: tau = %.2f / %.2f x %d folds (Laplace approx -> slow)\n",
+            TAU_LO, TAU_HI, length(reps)))
 for (r in reps) {
   ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
   it <- model$CLUSTER_ID %in% ids_test
