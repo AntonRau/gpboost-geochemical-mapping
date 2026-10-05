@@ -450,7 +450,7 @@ bar <- function(d, metric, ttl, xlab) {
 }
 
 ## same bar, but COLOURED BY MATERN SHAPE SOURCE (fixed nu / estimated nu / no GP); best labelled.
-bar_shape <- function(d, metric, ttl, xlab) {
+bar_shape <- function(d, metric, ttl, xlab, sub2 = "") {
   d <- d[order(d[[metric]]), ]; d$model <- factor(d$model, levels = d$model)
   d$shp <- factor(d$shp, levels = names(SHP_FILL))
   d$lab <- sprintf("%.3f", d[[metric]]); d$lab[1] <- paste0(d$lab[1], "   (best)")
@@ -458,22 +458,29 @@ bar_shape <- function(d, metric, ttl, xlab) {
     geom_text(aes(label = lab), hjust = -0.1, size = 3, colour = INK) +
     scale_fill_manual(values = SHP_FILL, name = "Matern shape", drop = FALSE) +
     coord_flip(clip = "off") + ylim(0, max(d[[metric]]) * 1.18) +
-    labs(title = ttl, subtitle = "bar colour = Matern smoothness source (fixed nu / estimated nu / no GP)",
+    labs(title = ttl,
+         subtitle = paste0("bar colour = Matern smoothness source (fixed nu / estimated nu / no GP)", sub2),
          x = NULL, y = xlab) +
     base_theme + theme(panel.grid.major.y = element_blank())
 }
+
+## fold count actually used by a model (distinct repeat_id in its held-out / cv file),
+## so the figures state the comparison basis -- mean models use 20 repeats, quantile models 10.
+nfold <- function(f) if (have(f)) length(unique(read.csv(file.path(OUT_DIR, f))$repeat_id)) else NA_integer_
+foldnote <- function(n) if (is.na(n)) "" else sprintf("  (%d random-holdout repeats)", n)
 if (length(rows)) {
   M <- do.call(rbind, rows)
   df <- data.frame(model = rownames(M), rmse = M[, "rmse"], mae = M[, "mae"])
   ## attach each model's Matern shape source (for the bar fill)
   skey   <- function(nm) { k <- bar_shapekey[nm]; if (is.na(k)) "gp32" else unname(k) }
   df$shp <- vapply(df$model, function(nm) shp_cat(skey(nm)), character(1))
+  mean_note <- foldnote(nfold("gp_random_heldout_predictions.csv"))
   ggsave(file.path(FIG, "fig_all_models_rmse.png"),
          bar_shape(df, "rmse", "Pooled RMSE(log10), mean-prediction models - rewards the MEAN (lower is better)",
-             "RMSE (log10)"), width = 9, height = 0.5 * nrow(df) + 1.7, dpi = 150)
+             "RMSE (log10)", sub2 = mean_note), width = 9, height = 0.5 * nrow(df) + 1.7, dpi = 150)
   ggsave(file.path(FIG, "fig_all_models_mae.png"),
          bar_shape(df, "mae", "Pooled MAE(log10), mean-prediction models - rewards the MEDIAN (lower is better)",
-             "MAE (log10)"), width = 9, height = 0.5 * nrow(df) + 1.7, dpi = 150)
+             "MAE (log10)", sub2 = mean_note), width = 9, height = 0.5 * nrow(df) + 1.7, dpi = 150)
   cat("fig_all_models_rmse.png + fig_all_models_mae.png (mean-prediction models) written\n")
   cat("\n== pooled error summary (log10) ==\n")
   print(round(df[order(df$rmse), c("rmse", "mae")], 3))
@@ -492,8 +499,9 @@ addpb("Quantile GPBoost",       "quantile_gpboost_cv_summary.csv")
 addpb("Quantile GPBoost + cov", "quantile_gpboost_cov_cv_summary.csv")
 if (length(pb)) {
   dpb <- data.frame(model = names(pb), pinball = unlist(pb))
+  q_note <- foldnote(nfold("quantile_gp_cv_summary.csv"))
   ggsave(file.path(FIG, "fig_quantile_pinball.png"),
-         bar(dpb, "pinball", "Mean pinball loss (tau 0.25/0.75) - quantile models (lower is better)",
+         bar(dpb, "pinball", paste0("Mean pinball loss (tau 0.25/0.75) - quantile models (lower is better)", q_note),
              "Pinball loss (log10 scale)"), width = 8.5, height = 0.5 * nrow(dpb) + 1.5, dpi = 150)
   cat("fig_quantile_pinball.png written\n")
   cat("\n== mean pinball loss (quantile models) ==\n")
