@@ -70,3 +70,20 @@ resolve_matern_shape <- function(coords, y, source = "fixed_32",
   cat(sprintf(" -> using nu = %.2f (clamped%s)\n", nu, if (snap) " + snapped to {0.5,1.5,2.5}" else ""))
   nu
 }
+
+## Record which Matern smoothness a model ACTUALLY used, so the diagnostics figures can
+## label each model "fixed nu" vs "estimated nu" truthfully -- including when a GP_COV /
+## SHAPE_SOURCE toggle was flipped. Upserts one row (keyed by `key`) into
+## output/model_shape_sources.csv. source in {"fixed","estimated","none"}; nu the value used
+## (NA for "none"/IDW or when nu is estimated inside the fit). Called by the model scripts.
+record_shape <- function(key, source, nu = NA_real_) {
+  f   <- file.path(OUT_DIR, "model_shape_sources.csv")
+  row <- data.frame(key = key, shape_source = source, nu = as.numeric(nu),
+                    stringsAsFactors = FALSE)
+  if (file.exists(f)) {
+    old <- tryCatch(read.csv(f, stringsAsFactors = FALSE), error = function(e) NULL)
+    if (!is.null(old) && "key" %in% names(old)) row <- rbind(old[old$key != key, ], row)
+  }
+  write.csv(row, f, row.names = FALSE)
+  invisible(row)
+}
