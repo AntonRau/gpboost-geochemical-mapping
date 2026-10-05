@@ -11,7 +11,9 @@
 ##   fig12_gpboost_perf[_cov].png          held-out scatter + error map + RMSE/fold
 ##   fig12_gpboost_surface[_cov].png       GPBoost prediction surface (+ SD)
 ##   fig12_gpboost_importance[_cov].png    feature gain (coords only vs +covariates)
-##   fig_all_models_rmse.png / _mae.png    pooled RMSE / MAE (log10) across ALL models
+##   fig_all_models_rmse.png               pooled RMSE (log10), MEAN-prediction models only
+##   fig_all_models_mae.png                pooled MAE  (log10), all models (incl. quantile medians)
+##   fig_quantile_pinball.png              mean pinball loss, quantile models only
 
 source("R/01_load_data.R")
 source("functions/gp_helpers.R")
@@ -187,16 +189,20 @@ quantile_block("quantile_gp_prediction_grid.csv", "quantile_gp_heldout_predictio
 quantile_block("quantile_gp_cov_prediction_grid.csv", "quantile_gp_cov_heldout_predictions.csv",
                "quantile_gp_cov_cv_summary.csv", "_cov", "Quantile GP + terrain + Sentinel")
 
-## ---- combined: pooled RMSE AND MAE (log10) across EVERY model that has run -
-## RMSE is minimised by the conditional MEAN, MAE by the MEDIAN -- the two metrics
-## rank mean-models (GP/GPBoost/IDW, +cov) and median-models (quantile GPs) differently.
-rows <- list()
+## ---- combined cross-model comparison --------------------------------------
+## RMSE is minimised by the conditional MEAN, MAE by the MEDIAN. The quantile models
+## target the MEDIAN (and the quantiles), so judging them by RMSE is unfair (and RMSE
+## is dominated by a few tail predictions). So:
+##   - RMSE bar: MEAN-prediction models only (GP / GPBoost / IDW, +cov).
+##   - MAE  bar: all models, incl. the quantile medians (MAE rewards the median).
+##   - Pinball bar: the quantile models only (their proper scoring rule).
+rows <- list(); is_quant <- character(0)
 add2 <- function(name, obs, predlog) {
   d <- predlog - log10(obs); rows[[name]] <<- c(rmse = sqrt(mean(d^2)), mae = mean(abs(d))) }
 addf <- function(name, f) if (have(f)) { h <- read.csv(file.path(OUT_DIR, f))
   add2(name, h$observed_ppm, log10(h$predicted_ppm)) }
 addq <- function(name, f) if (have(f)) { h <- read.csv(file.path(OUT_DIR, f))
-  add2(name, h$observed_ppm, h$qmid_log10) }
+  add2(name, h$observed_ppm, h$qmid_log10); is_quant <<- c(is_quant, name) }
 addf("GP (Matern 3/2)",      "gp_random_heldout_predictions.csv")
 addf("GP (est. shape)",      "gp_maternshape_heldout_predictions.csv")
 addf("GP + cov",             "gp_cov_heldout_predictions.csv")
@@ -208,27 +214,55 @@ addq("Quantile GP + cov (median)",    "quantile_gp_cov_heldout_predictions.csv")
 addq("Quantile GPBoost (median)",     "quantile_gpboost_heldout_predictions.csv")
 addq("Quantile GPBoost + cov (med.)", "quantile_gpboost_cov_heldout_predictions.csv")
 
+## generic horizontal bar: lowest value highlighted, direct labels
+bar <- function(d, metric, ttl, xlab) {
+  d <- d[order(d[[metric]]), ]; d$model <- factor(d$model, levels = d$model)
+  d$hl <- c("best", rep("rest", nrow(d) - 1))
+  ggplot(d, aes(model, .data[[metric]], fill = hl)) + geom_col(width = .72) +
+    geom_text(aes(label = sprintf("%.3f", .data[[metric]])), hjust = -0.15, size = 3, colour = INK) +
+    scale_fill_manual(values = c(best = BEST, rest = MUTEDBAR), guide = "none") +
+    coord_flip(clip = "off") + ylim(0, max(d[[metric]]) * 1.12) +
+    labs(title = ttl, x = NULL, y = xlab) + base_theme +
+    theme(panel.grid.major.y = element_blank())
+}
+
 if (length(rows)) {
   M <- do.call(rbind, rows)
   df <- data.frame(model = rownames(M), rmse = M[, "rmse"], mae = M[, "mae"])
-  bar <- function(metric, ttl, xlab) {
-    d <- df[order(df[[metric]]), ]; d$model <- factor(d$model, levels = d$model)
-    d$hl <- c("best", rep("rest", nrow(d) - 1))      # highlight the leader
-    ggplot(d, aes(model, .data[[metric]], fill = hl)) + geom_col(width = .72) +
-      geom_text(aes(label = sprintf("%.3f", .data[[metric]])), hjust = -0.15, size = 3, colour = INK) +
-      scale_fill_manual(values = c(best = BEST, rest = MUTEDBAR), guide = "none") +
-      coord_flip(clip = "off") + ylim(0, max(d[[metric]]) * 1.12) +
-      labs(title = ttl, x = NULL, y = xlab) + base_theme +
-      theme(panel.grid.major.y = element_blank())
-  }
+  df_rmse <- df[!(df$model %in% is_quant), ]          # MEAN-models only in the RMSE bar
   ggsave(file.path(FIG, "fig_all_models_rmse.png"),
-         bar("rmse", "Pooled RMSE(log10) - rewards the MEAN (lower is better)", "RMSE (log10)"),
-         width = 8.5, height = 0.5 * nrow(df) + 1.5, dpi = 150)
+         bar(df_rmse, "rmse", "Pooled RMSE(log10), mean-prediction models - rewards the MEAN (lower is better)",
+             "RMSE (log10)"),
+         width = 8.5, height = 0.5 * nrow(df_rmse) + 1.5, dpi = 150)
   ggsave(file.path(FIG, "fig_all_models_mae.png"),
-         bar("mae", "Pooled MAE(log10) - rewards the MEDIAN (lower is better)", "MAE (log10)"),
+         bar(df, "mae", "Pooled MAE(log10), all models - rewards the MEDIAN (lower is better)",
+             "MAE (log10)"),
          width = 8.5, height = 0.5 * nrow(df) + 1.5, dpi = 150)
-  cat("fig_all_models_rmse.png + fig_all_models_mae.png written\n")
+  cat("fig_all_models_rmse.png (mean-models) + fig_all_models_mae.png (all) written\n")
   cat("\n== pooled error summary (log10) ==\n")
   print(round(df[order(df$rmse), c("rmse", "mae")], 3))
+}
+
+## ---- pinball loss: the proper scoring rule for the quantile models ---------
+## mean over folds of the average pinball across tau = 0.25/0.5/0.75 (lower is better).
+pb <- list()
+addpb <- function(name, f) if (have(f)) {
+  cv <- read.csv(file.path(OUT_DIR, f))
+  cols <- intersect(c("pinball_lo", "pinball_mid", "pinball_hi"), names(cv))
+  if (length(cols)) pb[[name]] <<- mean(rowMeans(cv[, cols, drop = FALSE]))
+}
+addpb("Quantile GP",              "quantile_gp_cv_summary.csv")
+addpb("Quantile GP + cov",        "quantile_gp_cov_cv_summary.csv")
+addpb("Quantile GPBoost",         "quantile_gpboost_cv_summary.csv")
+addpb("Quantile GPBoost + cov",   "quantile_gpboost_cov_cv_summary.csv")
+if (length(pb)) {
+  dpb <- data.frame(model = names(pb), pinball = unlist(pb))
+  ggsave(file.path(FIG, "fig_quantile_pinball.png"),
+         bar(dpb, "pinball", "Mean pinball loss (tau 0.25/0.5/0.75) - quantile models (lower is better)",
+             "Pinball loss (log10 scale)"),
+         width = 8.5, height = 0.5 * nrow(dpb) + 1.5, dpi = 150)
+  cat("fig_quantile_pinball.png written\n")
+  cat("\n== mean pinball loss (quantile models) ==\n")
+  print(round(dpb[order(dpb$pinball), "pinball", drop = FALSE], 4))
 }
 cat("\nExtra diagnostics done ->", FIG, "\n")
