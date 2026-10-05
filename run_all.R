@@ -67,6 +67,7 @@ if (RUN_COV_MODELS) {
   run_step("R/16_gpboost_cov.R",         "16  GPBoost + terrain + Sentinel (tuned)")
   run_step("R/17_quantile_gp_cov.R",     "17  Quantile GP + covariates")
   run_step("R/18_gpboost_quantile_cov.R","18  Quantile GPBoost + covariates")
+  run_step("R/19_gp_kernelcov.R",        "19  GP: covariates in mean + kernel (ARD)")
 }
 if (RUN_FIGURES) {
   run_step("R/06_plot.R",        "06  GP maps + GP-IDW difference")
