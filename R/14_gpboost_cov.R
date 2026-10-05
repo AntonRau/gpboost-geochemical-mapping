@@ -1,4 +1,4 @@
-## 16_gpboost_cov.R -- GPBoost WITH covariates, alongside the location-only GPBoost (12).
+## 14_gpboost_cov.R -- GPBoost WITH covariates, alongside the location-only GPBoost (10).
 ##   fixed effect  F(X) : boosted trees on (X_km, Y_km, 7 terrain, 12 Sentinel)
 ##   random effect f(s) : Matern GP on the coordinates
 ## This is where boosting has the best chance to beat the GP: the trees can exploit the
@@ -11,7 +11,7 @@
 ##   "all"       : coords + all 19 covariates (original GPBoost+cov)
 ##   "pca"       : coords + first N_PC covariate PCs  (fewer, de-noised -> less overfit)
 ##   "elevation" : coords + elevation only (the one covariate that mildly correlates)
-##   "coords"    : coords only (= location-only GPBoost, model 12)
+##   "coords"    : coords only (= location-only GPBoost, model 10)
 ## The covariates carry ~no signal, so trimming them brings this model back toward the
 ## 0.623 location baseline rather than beating it.
 ##

@@ -1,15 +1,15 @@
-## 01_load_data.R -- read data, rescale to km, prepare folds.
-## All inputs from data/processed/ (see 00_prepare.R for copper_model.csv).
+## 02_load_data.R -- read data, rescale to km, prepare folds.
+## All inputs from data/processed/ (see 01_prepare.R for copper_model.csv).
 
 source("R/00_setup.R")
 
 read_csv <- function(p) utils::read.csv(p, check.names = FALSE,
                                         stringsAsFactors = FALSE)
 
-## Target + coordinates: our file reproduced from the raw data (R/00_prepare.R).
+## Target + coordinates: our file reproduced from the raw data (R/01_prepare.R).
 prepared <- file.path(PROC_DIR, "copper_model.csv")
 if (!file.exists(prepared))
-  stop("Run R/00_prepare.R first (reproduces data/processed/copper_model.csv).")
+  stop("Run R/01_prepare.R first (reproduces data/processed/copper_model.csv).")
 model <- read_csv(prepared)
 model$X_km    <- model$X / COORD_SCALE
 model$Y_km    <- model$Y / COORD_SCALE

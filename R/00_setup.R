@@ -11,11 +11,11 @@ suppressPackageStartupMessages({
 PROJECT_ROOT <- getwd()
 
 RAW_DIR  <- file.path(PROJECT_ROOT, "data", "raw")        # raw case-study data
-RAW_CSV  <- file.path(RAW_DIR, "golconda_espec_locality_25m.csv")# processed demo data
+RAW_CSV  <- file.path(RAW_DIR, "golconda_espec_locality_25m.csv")
 PROC_DIR <- file.path(PROJECT_ROOT, "data", "processed")  # processed inputs
 OUT_DIR  <- file.path(PROJECT_ROOT, "output")             # generated results
 
-## Only for the one-off verification in 00_prepare.R (original demo file, external).
+## Only for the one-off verification in 01_prepare.R (original demo file, external).
 DEMO_DIR <- normalizePath(
   file.path(PROJECT_ROOT, "..", "..", "2_data", "golconda_idw_demo"),
   mustWork = FALSE)
@@ -27,6 +27,6 @@ dir.create(OUT_DIR,  showWarnings = FALSE, recursive = TRUE)
 SEED         <- 42L      # same seed as the demo
 MATERN_SHAPE <- 1.5      # Matern 3/2; alternatives: 0.5 (exponential), 2.5
 COORD_SCALE  <- 1000     # metres -> kilometres (better-conditioned range params)
-GRID_M       <- 100      # prediction-grid resolution in metres (04_predict_grid.R)
+GRID_M       <- 100      # prediction-grid resolution in metres (05_predict_grid.R)
 
 set.seed(SEED)

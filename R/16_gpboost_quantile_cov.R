@@ -1,5 +1,5 @@
-## 18_gpboost_quantile_cov.R -- quantile GPBoost WITH covariates, alongside the
-## location-only quantile GPBoost (14). Boosted trees on (coords + 7 terrain + 12 Sentinel)
+## 16_gpboost_quantile_cov.R -- quantile GPBoost WITH covariates, alongside the
+## location-only quantile GPBoost (11). Boosted trees on (coords + 7 terrain + 12 Sentinel)
 ## x the asymmetric-Laplace likelihood. tau = 0.25/0.5/0.75; same 20 random folds.
 ## Loss is taken from the gp_model likelihood (quantile_regression) -> no `objective` in
 ## params. The tau-quantile is the LATENT predictor (trees + GP), obtained with
@@ -89,7 +89,7 @@ predict_q <- function(bst, df) {
                predict_var = FALSE, pred_latent = TRUE)
   as.numeric(p$fixed_effect + p$random_effect_mean)
 }
-## fit, predict, then IMMEDIATELY free the booster (see 14): gpboost C++ handles left to
+## fit, predict, then IMMEDIATELY free the booster (see 11): gpboost C++ handles left to
 ## accumulate across folds make every later fit progressively slower.
 qpred <- function(tr, df, nm) {
   bst <- fit_qboost(tr, nm)
@@ -134,7 +134,7 @@ mae_log10  <- mean(abs(pa$qmid_log10 - pa$observed_log10))
 rmse_log10 <- sqrt(mean((pa$qmid_log10 - pa$observed_log10)^2))
 cat(sprintf("\n== Quantile-GPBoost + cov, tau=0.5 (median): RMSE(log10)=%.3f | MAE(log10)=%.3f ==\n",
             rmse_log10, mae_log10))
-cat("   compare 14 (location-only quantile GPBoost) and the Gaussian GP (RMSE 0.627).\n")
+cat("   compare 11 (location-only quantile GPBoost) and the Gaussian GP (RMSE 0.627).\n")
 cat(sprintf("Mean pinball: lo=%.4f mid=%.4f hi=%.4f | IQR coverage=%.1f%% (nominal %.0f%%)\n",
             mean(ev$pinball_lo), mean(ev$pinball_mid), mean(ev$pinball_hi),
             100 * mean(ev$coverage), 100 * NOMINAL))

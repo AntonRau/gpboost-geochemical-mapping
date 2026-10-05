@@ -1,4 +1,4 @@
-## 03_cv_evaluate.R -- CV on the SAME random folds as IDW; GP vs. baseline.
+## 04_cv_evaluate.R -- CV on the SAME random folds as IDW; GP vs. baseline.
 ## Per repeat: fit GP on training localities, predict held-out localities,
 ## back-transform to ppm, compute the demo's metrics.
 

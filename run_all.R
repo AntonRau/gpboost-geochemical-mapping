@@ -2,33 +2,57 @@
 ## Open the RStudio project first (so the working directory is the project root),
 ## then either  source("run_all.R")  or click "Source".
 ##
-## Scripts are numbered 00-19 in run order (no gaps). 00_setup + 02_load_data are
-## infrastructure sourced by the others; the rest are the steps below.
-##   01_prepare           raw CSV -> data/processed/copper_model.csv, verify = demo
-##   03_fit_gp            single GP fit on all 902 localities -> covariance params + beta
-##   04_cv_evaluate       GP on the 20 random folds -> gp_random_* (metrics + held-out preds)
-##   05_predict_grid      GP on all data -> gp_prediction_grid.csv (surface + predictive SD)
-##   06_cv_covariates     (optional) GP with the 12 Sentinel indices in the mean
-##   07_idw               native IDW baseline -> idw_* (metrics + held-out preds + grid)
-##   08_matern_shape      GP with estimated Matern smoothness
-##   09_quantile_gp       quantile-regression GP (tau 0.25/0.5/0.75, IQR)
-##   10_gpboost           GPBoost: trees on coordinates + Matern GP
-##   11_gpboost_quantile  quantile GPBoost (boosted mean + ALD GP)
-##   12_extract_covariates terrain + Sentinel covariates (needs 'terra') for the cov models
-##   13_gp_cov            GP + covariates (linear mean)
-##   14_gpboost_cov       GPBoost + covariates (FEATURES toggle)
-##   15_quantile_gp_cov   quantile GP + covariates
-##   16_gpboost_quantile_cov quantile GPBoost + covariates
-##   17_gp_kernelcov      GP: covariates in mean + ARD kernel (regularisation toggles)
-##   18_plot              GP maps + GP-IDW difference
-##   19_diagnostics       full figure suite (cross-model + per-model + comparison bars)
+## Goal: predict copper (Cu, ppm) in the Golconda quadrangle and ask whether GPBoost
+## (tree-boosted mean + Matern GP) beats a plain GP / IDW. Every model reuses the SAME
+## 20 random 80/20 folds, so held-out RMSE(log10) is directly comparable across them.
 ##
-## Toggles:
-RUN_COVARIATES <- TRUE    # set FALSE to skip 06_cv_covariates.R (the Sentinel-only GP check)
-RUN_FIGURES    <- TRUE    # set FALSE to skip 18_plot.R and 19_diagnostics.R (plotting)
-RUN_EXTRA      <- TRUE    # set FALSE to skip 08/09/10/11 (Matern-shape, quantile GP, GPBoost,
-                          #   quantile GPBoost); some are slow (Laplace-approx / boosting)
-RUN_COV_MODELS <- TRUE    # set FALSE to skip 12 + 13/14/15/16/17 (the covariate models).
+## Scripts are numbered 00-19 in run order (no gaps). 00_setup + 02_load_data are
+## infrastructure sourced by every script; the rest are the steps below, in families.
+##
+##   DATA
+##     01_prepare            raw CSV -> data/processed/copper_model.csv (verified = IDW demo)
+##     12_extract_covariates terrain (DEM) + 12 Sentinel indices at localities + grid (needs terra)
+##
+##   BASELINE GP + IDW (location only)
+##     03_fit_gp             one GP fit on all 902 localities -> covariance params + beta
+##     04_cv_evaluate        GP over the 20 folds -> gp_random_* (pooled metrics + held-out preds)
+##     05_predict_grid       GP on all data -> gp_prediction_grid.csv (surface + predictive SD)
+##     06_cv_covariates      (optional) GP with the 12 Sentinel indices in the linear mean
+##     07_idw                native IDW baseline (reproduces the demo) + grid
+##     08_matern_shape       GP that ESTIMATES the Matern smoothness nu (best so far, ~0.622)
+##
+##   QUANTILE GP (predictive intervals)
+##     09_quantile_gp        quantile-regression GP, tau 0.25/0.5/0.75 (IQR + posterior SE).
+##                           SHAPE_SOURCE toggle: fixed 3/2 or nu estimated on the Gaussian GP.
+##
+##   GPBOOST (the thesis model: boosted trees + Matern GP)
+##     10_gpboost            trees on (X,Y) + Matern GP, booster tuned by grid-search CV
+##     11_gpboost_quantile   quantile GPBoost (boosted mean x asymmetric-Laplace GP); SHAPE_SOURCE
+##
+##   COVARIATE MODELS (terrain + Sentinel added; baselines above left untouched)
+##     13_gp_cov             GP + covariates in the linear mean
+##     14_gpboost_cov        GPBoost + covariates; FEATURES toggle (all / pca / elevation / coords)
+##     15_quantile_gp_cov    quantile GP + covariates
+##     16_gpboost_quantile_cov quantile GPBoost + covariates; SHAPE_SOURCE toggle
+##     17_gp_kernelcov       GP with covariates in mean AND ARD kernel; regularisation toggles
+##                           (KERNEL_MODE / MEAN_MODE / ANCHOR_NUGGET) to curb overfitting
+##
+##   OUTPUTS
+##     18_plot               GP prediction / uncertainty / GP-IDW difference maps
+##     19_diagnostics        full figure suite: cross-model registry figures (fig01-07),
+##                           per-model diagnostics, and the RMSE / MAE / pinball comparison bars
+##
+## NB on results so far: terrain + Sentinel covariates carry ~no signal for Cu (they neither
+## beat nor, once regularised, hurt the ~0.62 location-only floor, which is nugget-dominated).
+## The strong predictors are the OTHER geochemical elements in the raw table, usable in the
+## held-out-CV sense -- see the project notes / supervisor discussion.
+##
+## Toggles (groups of steps):
+RUN_COVARIATES <- TRUE    # FALSE -> skip 06_cv_covariates (the Sentinel-only-in-mean GP check)
+RUN_FIGURES    <- TRUE    # FALSE -> skip 18_plot + 19_diagnostics (all plotting)
+RUN_EXTRA      <- TRUE    # FALSE -> skip 08/09/10/11 (Matern-shape, quantile GP, GPBoost,
+                          #   quantile GPBoost); the quantile/boosted ones are the slow steps
+RUN_COV_MODELS <- TRUE    # FALSE -> skip 12 + 13/14/15/16/17 (the covariate models).
                           #   12_extract_covariates needs 'terra' and re-extracts if GRID_M changed.
 
 ## --- sanity: are we at the project root? -----------------------------------

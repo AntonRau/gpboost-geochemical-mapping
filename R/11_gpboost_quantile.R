@@ -1,4 +1,4 @@
-## 14_gpboost_quantile.R -- QUANTILE regression with GPBoost: boosted trees on the
+## 11_gpboost_quantile.R -- QUANTILE regression with GPBoost: boosted trees on the
 ## coordinates (nonlinear spatial trend) + Matern GP, with the asymmetric-Laplace
 ## likelihood. A BOOSTED mean (like 12) x a QUANTILE likelihood (like 11).
 ## Location-only, same 20 random folds.
@@ -164,7 +164,7 @@ mae_log10  <- mean(abs(pa$qmid_log10 - pa$observed_log10))
 rmse_log10 <- sqrt(mean((pa$qmid_log10 - pa$observed_log10)^2))
 cat(sprintf("\n== Quantile-GPBoost, tau=0.5 (median): RMSE(log10)=%.3f | MAE(log10)=%.3f ==\n",
             rmse_log10, mae_log10))
-cat("   compare 11 (linear-mean quantile GP) and the Gaussian GP (RMSE 0.627).\n")
+cat("   compare 09 (linear-mean quantile GP) and the Gaussian GP (RMSE 0.627).\n")
 cat(sprintf("Mean pinball: lo=%.4f mid=%.4f hi=%.4f | IQR coverage=%.1f%% (nominal %.0f%%)\n",
             mean(ev$pinball_lo), mean(ev$pinball_mid), mean(ev$pinball_hi),
             100 * mean(ev$coverage), 100 * NOMINAL))

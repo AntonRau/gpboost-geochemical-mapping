@@ -1,4 +1,4 @@
-## 15_gp_cov.R -- GP with a linear mean that now carries the FULL covariate set
+## 13_gp_cov.R -- GP with a linear mean that now carries the FULL covariate set
 ## (7 terrain + 12 Sentinel = 19), ALONGSIDE the location-only GP (03/04, untouched).
 ##   y = X beta + f(coords) + eps,  X = intercept + standardised covariates
 ## Same Matern 3/2 kernel and same 20 random folds -> directly comparable to GP 3/2 (0.627).

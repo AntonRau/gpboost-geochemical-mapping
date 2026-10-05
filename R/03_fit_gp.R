@@ -1,4 +1,4 @@
-## 02_fit_gp.R -- one GP on ALL eligible localities (parameter estimation).
+## 03_fit_gp.R -- one GP on ALL eligible localities (parameter estimation).
 ## Shows the estimated covariance parameters (variance, range, nugget) and beta.
 
 source("R/02_load_data.R")

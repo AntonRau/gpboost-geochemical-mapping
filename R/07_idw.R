@@ -1,4 +1,4 @@
-## 09_idw.R -- IDW as a self-contained model (not just a copied baseline).
+## 07_idw.R -- IDW as a self-contained model (not just a copied baseline).
 ##   log10 Cu, 12 nearest neighbours, inverse-square weights, geometric back-
 ##   transform. SAME random folds as the GP -> directly comparable; own GRID_M
 ##   grid -> same resolution as the GP surface. IDW gives no predictive

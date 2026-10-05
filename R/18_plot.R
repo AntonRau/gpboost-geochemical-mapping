@@ -1,4 +1,4 @@
-## 06_plot.R -- maps from the GP prediction surface (AFTER R/04_predict_grid.R).
+## 18_plot.R -- maps from the GP prediction surface (AFTER R/05_predict_grid.R).
 ## PNGs in output/figures/: GP prediction (ppm), GP uncertainty (SD), GP-IDW difference.
 
 source("R/00_setup.R")
@@ -7,7 +7,7 @@ if (!requireNamespace("ggplot2", quietly = TRUE))
 library(ggplot2)
 
 grid_file <- file.path(OUT_DIR, "gp_prediction_grid.csv")
-if (!file.exists(grid_file)) stop("Run R/04_predict_grid.R first.")
+if (!file.exists(grid_file)) stop("Run R/05_predict_grid.R first.")
 g   <- read.csv(grid_file)
 pts <- read.csv(file.path(PROC_DIR, "copper_model.csv"))
 

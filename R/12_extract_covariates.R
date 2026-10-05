@@ -1,4 +1,4 @@
-## 00b_extract_covariates.R -- build the COVARIATE tables used by the *_cov.R models.
+## 12_extract_covariates.R -- build the COVARIATE tables used by the *_cov.R models.
 ## Two deliverables, both keyed so the model scripts can merge them without any
 ## raster code of their own (terra is needed ONLY here):
 ##   data/processed/covariates_at_localities.csv   (one row per CLUSTER_ID, 902 localities)

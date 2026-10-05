@@ -1,4 +1,4 @@
-## 05_cv_covariates.R -- like 03, but linear mean WITH Sentinel covariates.
+## 06_cv_covariates.R -- like 04, but linear mean WITH Sentinel covariates.
 ## Standardisation + NA imputation are estimated per fold from the TRAINING set
 ## only (no leakage). Same random folds as IDW/03 -> directly comparable.
 

@@ -1,4 +1,4 @@
-## 19_gp_kernelcov.R -- GP with covariates in the mean and/or the kernel, now with
+## 17_gp_kernelcov.R -- GP with covariates in the mean and/or the kernel, now with
 ## REGULARISATION toggles to curb the ARD overfitting we diagnosed (nugget Error_var
 ## collapsed to ~0.009 and all 19 covariate ranges went short -> the kernel interpolated
 ## training noise -> worst held-out RMSE, 0.677).
@@ -11,7 +11,7 @@
 ##   KERNEL_MODE   shrink the kernel's flexibility (fewer length-scales)
 ##   MEAN_MODE     prune / ridge-penalise the covariate mean
 ##   ANCHOR_NUGGET fix the GP nugget so the kernel cannot interpolate noise away
-## (The 4th lever discussed -- tightening the boosters -- applies to models 16/18, which
+## (The 4th lever discussed -- tightening the boosters -- applies to models 14/16, which
 ##  have trees; it has no meaning for this GP, so it is not here.)
 ##
 ## Honest expectation: the covariates carry ~no signal (covariate-only CV-RMSE 0.684 ~=

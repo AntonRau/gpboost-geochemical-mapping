@@ -1,4 +1,4 @@
-## 00_prepare.R -- reproduce the target FROM THE RAW CSV (data/raw/), write a full
+## 01_prepare.R -- reproduce the target FROM THE RAW CSV (data/raw/), write a full
 ## audit of all 956 localities (with cu_status + exclusion_reason) and the eligible
 ## model file, and verify the model against the demo bit-for-bit.
 

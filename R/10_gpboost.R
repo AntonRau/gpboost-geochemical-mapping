@@ -1,4 +1,4 @@
-## 12_gpboost.R -- GPBoost (location-only), with the BOOSTER PROPERLY TUNED.
+## 10_gpboost.R -- GPBoost (location-only), with the BOOSTER PROPERLY TUNED.
 ##   fixed effect  F(coords) : boosted trees on (X_km, Y_km) -- hyperparameters
 ##                             tuned by gpb.grid.search.tune.parameters()
 ##   random effect f(coords) : Matern GP on the coordinates

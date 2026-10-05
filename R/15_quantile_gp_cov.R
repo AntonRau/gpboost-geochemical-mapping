@@ -1,4 +1,4 @@
-## 17_quantile_gp_cov.R -- quantile-regression GP WITH the full covariate set in the
+## 15_quantile_gp_cov.R -- quantile-regression GP WITH the full covariate set in the
 ## linear mean, alongside the location-only quantile GP (11, untouched).
 ## Asymmetric-Laplace likelihood (Fisher-Laplace, Nava & Sigrist 2026); tau = 0.25/0.5/0.75;
 ## IQR = Q0.75 - Q0.25 (response spread); each quantile also carries a posterior SE
