@@ -5,15 +5,26 @@
 ## terrain/spectral covariates that a location-only model cannot see. Booster tuned by
 ## gpb.grid.search.tune.parameters(); same 20 random folds as everything else.
 ## LightGBM handles covariate scale and missing values natively, so the raw covariates
-## go straight into the feature matrix (see functions/covariates.R :: feat_cov).
+## go straight into the feature matrix.
 ##
-## Same honesty caveat as 12: hyperparameters are tuned by the tuner's own 5-fold CV on
+## FEATURES toggle (which covariates the TREES see; the GP stays on coordinates):
+##   "all"       : coords + all 19 covariates (original GPBoost+cov)
+##   "pca"       : coords + first N_PC covariate PCs  (fewer, de-noised -> less overfit)
+##   "elevation" : coords + elevation only (the one covariate that mildly correlates)
+##   "coords"    : coords only (= location-only GPBoost, model 12)
+## The covariates carry ~no signal, so trimming them brings this model back toward the
+## 0.623 location baseline rather than beating it.
+##
+## Honesty caveat (unchanged): hyperparameters are tuned by the tuner's own 5-fold CV on
 ## all localities, then re-scored on our 20 folds -> a mild optimistic bias.
 
 source("R/01_load_data.R")
 source("functions/gp_helpers.R")
 source("functions/covariates.R")
 source("functions/build_grid.R")
+
+FEATURES <- "all"      # "all" | "pca" | "elevation" | "coords"
+N_PC     <- 3L         # covariate PCs when FEATURES = "pca"
 
 mc <- add_cov_localities(model)
 
@@ -26,6 +37,32 @@ make_gpm <- function(coords) {
             cov_fct_shape = MATERN_SHAPE, likelihood = "gaussian")
 }
 coords <- function(df) as.matrix(df[, c("X_km", "Y_km")])
+
+## ---- tree features per FEATURES mode --------------------------------------
+## standardised covariates (train stats) -> PCA input; trees themselves need no scaling.
+Zcov <- function(df, st) {
+  Z <- as.matrix(df[, COV_ALL, drop = FALSE])
+  Z <- sweep(Z, 2, st$center[COV_ALL], "-"); Z <- sweep(Z, 2, st$scale[COV_ALL], "/")
+  Z[is.na(Z)] <- 0; Z
+}
+feat_ctx <- function(tr) {               # training context (only PCA needs one)
+  if (FEATURES == "pca") {
+    st  <- cov_stats(tr)
+    rot <- prcomp(Zcov(tr, st), center = FALSE, scale. = FALSE)$rotation[
+             , seq_len(min(N_PC, length(COV_ALL))), drop = FALSE]
+    list(st = st, rot = rot)
+  } else list()
+}
+feat_sel <- function(df, ctx = list()) {
+  co <- as.matrix(df[, c("X_km", "Y_km")])
+  if (FEATURES == "coords")    return(co)
+  if (FEATURES == "all")       return(as.matrix(df[, c("X_km", "Y_km", COV_ALL)]))
+  if (FEATURES == "elevation") return(cbind(co, elevation = df$elevation))
+  cbind(co, Zcov(df, ctx$st) %*% ctx$rot)                      # pca
+}
+cat(sprintf("FEATURES = %s%s\n", FEATURES,
+            if (FEATURES == "pca") sprintf(" (N_PC=%d)", N_PC) else ""))
+ctx_all <- feat_ctx(mc)
 
 ## ---- tune the booster -----------------------------------------------------
 param_grid <- list(
@@ -41,7 +78,7 @@ cat("Tuning the booster (with covariates) via gpb.grid.search.tune.parameters...
 best_params  <- list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L, min_data_in_leaf = 20L)
 best_nrounds <- 50L
 tune <- try({
-  dall <- gpb.Dataset(data = feat_cov(mc), label = mc$y_log10)
+  dall <- gpb.Dataset(data = feat_sel(mc, ctx_all), label = mc$y_log10)
   gpb.grid.search.tune.parameters(param_grid = param_grid, num_try_random = NUM_TRY,
     data = dall, gp_model = make_gpm(coords(mc)),
     nrounds = 500L, early_stopping_rounds = 20L, nfold = 5L,
@@ -66,9 +103,10 @@ for (r in reps) {
   ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
   it <- mc$CLUSTER_ID %in% ids_test
   tr <- mc[!it, ]; te <- mc[it, ]
-  bst <- gpboost(data = feat_cov(tr), label = tr$y_log10, gp_model = make_gpm(coords(tr)),
+  ctx <- feat_ctx(tr)
+  bst <- gpboost(data = feat_sel(tr, ctx), label = tr$y_log10, gp_model = make_gpm(coords(tr)),
                  nrounds = best_nrounds, params = params, verbose = 0)
-  pr <- predict(bst, data = feat_cov(te), gp_coords_pred = coords(te),
+  pr <- predict(bst, data = feat_sel(te, ctx), gp_coords_pred = coords(te),
                 predict_var = FALSE, pred_latent = FALSE)
   pred_all <- rbind(pred_all, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
                     observed_ppm = te$cu_ppm, predicted_ppm = 10^pr$response_mean))
@@ -82,10 +120,10 @@ print(round(m[, c("n", "rmse_log10", "rmse_ppm", "mae_ppm", "r2")], 3))
 cat("Reference (pooled RMSE log10): GPBoost location-only 0.624 | GP 3/2 0.627 | IDW 0.662\n")
 
 ## ---- full-data fit -> grid surface + importance ---------------------------
-bst_full <- gpboost(data = feat_cov(mc), label = mc$y_log10, gp_model = make_gpm(coords(mc)),
+bst_full <- gpboost(data = feat_sel(mc, ctx_all), label = mc$y_log10, gp_model = make_gpm(coords(mc)),
                     nrounds = best_nrounds, params = params, verbose = 0)
 g  <- add_cov_grid(build_grid(GRID_M))
-pg <- predict(bst_full, data = feat_cov(g), gp_coords_pred = coords(g),
+pg <- predict(bst_full, data = feat_sel(g, ctx_all), gp_coords_pred = coords(g),
               predict_var = TRUE, pred_latent = FALSE)
 g$gpboost_cov_log10    <- pg$response_mean
 g$gpboost_cov_ppm      <- 10^pg$response_mean
