@@ -6,8 +6,8 @@
 ## To keep the comparison controlled, EVERY model is scored here with the SAME simple
 ## configuration under BOTH schemes (no per-fold tuning), so the honest quantity is the
 ## random->spatial *gap*. (The main pipeline's bars use the tuned configs; absolute numbers
-## here may differ slightly.) Mean-prediction models only: GP, GP+cov, IDW, GPBoost,
-## GPBoost+cov (+ the covariate ones only if 12_extract_covariates has run).
+## here may differ slightly.) Mean-prediction models only: GP, GP (est. shape), IDW,
+## GPBoost, GP+cov, GPBoost+cov (+ the covariate ones only if 12_extract_covariates has run).
 ##
 ## Spatial-fold parameters (NB: the fitted GP range is ~0.3 km, so blocks a few x that are
 ## quasi-independent; the buffer removes near-duplicate pairs across block edges).
@@ -39,6 +39,17 @@ pred_gp <- function(tr, te) {
   10^as.numeric(predict(gp, gp_coords_pred = feat(te), X_pred = make_X(te),
                         predict_var = FALSE, predict_response = TRUE)$mu)
 }
+## GP with ESTIMATED Matern shape (model 08). One stable marginal-likelihood fit per
+## fold -- not the unstable interleaved/tuned case -- so nu is well-identified here.
+## Robust: if a holed spatial fold makes the estimate fail, fall back to fixed 3/2.
+pred_gp_est <- function(tr, te) {
+  gp <- tryCatch(
+    fitGPModel(gp_coords = feat(tr), cov_function = "matern_estimate_shape",
+               X = make_X(tr), y = tr$y_log10, likelihood = "gaussian"),
+    error = function(e) fit_gp(feat(tr), tr$y_log10, make_X(tr)))
+  10^as.numeric(predict(gp, gp_coords_pred = feat(te), X_pred = make_X(te),
+                        predict_var = FALSE, predict_response = TRUE)$mu)
+}
 pred_idw <- function(tr, te) idw_predict(feat(tr), tr$cu_ppm, feat(te))$pred
 pred_gpboost <- function(tr, te) {
   bst <- gpboost(data = feat(tr), label = tr$y_log10, gp_model = make_gpm(feat(tr)),
@@ -61,9 +72,10 @@ pred_gpboost_cov <- function(tr, te) {
                         predict_var = FALSE, pred_latent = FALSE)$response_mean)
 }
 MODELS <- list(
-  list(name = "GP",          dat = model, fn = pred_gp),
-  list(name = "IDW",         dat = model, fn = pred_idw),
-  list(name = "GPBoost",     dat = model, fn = pred_gpboost))
+  list(name = "GP",             dat = model, fn = pred_gp),
+  list(name = "GP (est. shape)", dat = model, fn = pred_gp_est),
+  list(name = "IDW",            dat = model, fn = pred_idw),
+  list(name = "GPBoost",        dat = model, fn = pred_gpboost))
 if (have_cov) MODELS <- c(MODELS, list(
   list(name = "GP + cov",      dat = mc, fn = pred_gp_cov),
   list(name = "GPBoost + cov", dat = mc, fn = pred_gpboost_cov)))
