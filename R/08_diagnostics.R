@@ -27,9 +27,9 @@ XLAB <- "Easting (km; NAD83 / UTM 11N)"; YLAB <- "Northing (km)"
 ## ---- shared visual language ------------------------------------------------
 ## Categorical palette (Okabe-Ito-derived, CVD-validated) + a point shape per model
 ## as the required secondary channel. Colour follows the MODEL, never its rank.
-PAL <- c(GP = "#0072B2", `GP+cov` = "#D55E00", IDW = "#8C6D1F",
-         GPBoost = "#009E73", `GPBoost+cov` = "#CC79A7")
-SHP <- c(GP = 16, `GP+cov` = 17, IDW = 15, GPBoost = 18, `GPBoost+cov` = 8)
+PAL <- c(GP = "#0072B2", `GP+cov` = "#56B4E9", IDW = "#E69F00",
+         GPBoost = "#009E73", `GPBoost+cov` = "#CC79A7", `GP cov m+k` = "#882255")
+SHP <- c(GP = 16, `GP+cov` = 17, IDW = 15, GPBoost = 18, `GPBoost+cov` = 8, `GP cov m+k` = 4)
 INK <- "#222222"; MUTED <- "#6b6b6b"; GRIDC <- "#e6e6e6"
 base_theme <- theme_minimal(base_size = 10.5) + theme(
   plot.title      = element_text(face = "bold", size = 11, colour = INK),
@@ -61,7 +61,10 @@ REG_ALL <- list(
        title = "GPBoost (coords + Matern GP)"),
   list(key = "GPBoost+cov", grid = "gpboost_cov_prediction_grid.csv", ppm = "gpboost_cov_ppm",
        sd = "gpboost_cov_sd_log10", heldout = "gpboost_cov_heldout_predictions.csv",
-       title = "GPBoost + terrain + Sentinel"))
+       title = "GPBoost + terrain + Sentinel"),
+  list(key = "GP cov m+k", grid = "gp_kernelcov_prediction_grid.csv", ppm = "gp_kernelcov_ppm",
+       sd = "gp_kernelcov_sd_log10", heldout = "gp_kernelcov_heldout_predictions.csv",
+       title = "GP + cov (mean + ARD kernel)"))
 ## keep only models whose grid AND held-out files are present
 present <- function(m) file.exists(file.path(OUT_DIR, m$grid)) &&
                        file.exists(file.path(OUT_DIR, m$heldout))
