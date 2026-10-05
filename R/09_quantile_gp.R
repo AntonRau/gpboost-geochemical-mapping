@@ -20,7 +20,7 @@
 ##   quantile_gp_se_summary.csv           TABLE: posterior SE per quantile (held-out + grid)
 ##   quantile_gp_prediction_grid.csv      Q25/Q50/Q75 surfaces + SEs + IQR
 
-source("R/01_load_data.R")
+source("R/02_load_data.R")
 source("functions/gp_helpers.R")
 
 TAU_LO <- 0.25; TAU_MID <- 0.50; TAU_HI <- 0.75

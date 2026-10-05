@@ -2,7 +2,7 @@
 ## Standardisation + NA imputation are estimated per fold from the TRAINING set
 ## only (no leakage). Same random folds as IDW/03 -> directly comparable.
 
-source("R/01_load_data.R")
+source("R/02_load_data.R")
 source("functions/gp_helpers.R")
 
 SENTINEL_COLS <- sprintf("s2_%02d", 1:12)

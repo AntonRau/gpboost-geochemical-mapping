@@ -11,7 +11,7 @@
 ## saw the test localities). For a fully unbiased figure one would tune inside each
 ## outer fold (nested CV) -- heavier; we can add it if the gain looks worth it.
 
-source("R/01_load_data.R")
+source("R/02_load_data.R")
 source("functions/gp_helpers.R")
 source("functions/build_grid.R")
 

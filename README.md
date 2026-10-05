@@ -14,23 +14,41 @@ variance**, which IDW cannot.
 
 ## Layout
 
+Scripts are numbered 00–19 in run order (no gaps). `00_setup` and `02_load_data`
+are infrastructure sourced by the others; the rest are pipeline steps.
+
 ```
 R/
-  00_setup.R         # packages, paths, constants (seed 42, Matérn shape, km scaling)
-  00_prepare.R       # reproduce target from data/raw/ -> data/processed/ (verified = demo)
-  01_load_data.R     # read processed inputs; scale to km
-  02_fit_gp.R        # single GP fit on all localities -> covariance params + β
-  03_cv_evaluate.R   # GP on the 20 random folds -> pooled metrics vs. IDW_log10
-  05_cv_covariates.R # same CV with the 12 Sentinel indices in the mean
-  04_predict_grid.R  # GP on the 100 m grid -> prediction + SD, written to output/
-  06_plot.R          # prediction, uncertainty and GP-IDW difference maps
-  07_bayes_linreg.R  # textbook weight-space model: Bayesian linear regression (trend + RFF)
+  00_setup.R               # packages, paths, constants (seed 42, Matérn shape, km scaling)
+  01_prepare.R             # reproduce target from data/raw/ -> data/processed/ (verified = demo)
+  02_load_data.R           # read processed inputs; scale to km (sourced by every model script)
+  03_fit_gp.R              # single GP fit on all localities -> covariance params + β
+  04_cv_evaluate.R         # GP on the 20 random folds -> pooled metrics vs. IDW_log10
+  05_predict_grid.R        # GP on the 100 m grid -> prediction + SD, written to output/
+  06_cv_covariates.R       # (optional) same CV with the 12 Sentinel indices in the mean
+  07_idw.R                 # native IDW baseline (reproduces the demo), + grid
+  08_matern_shape.R        # GP with estimated Matérn smoothness ν
+  09_quantile_gp.R         # quantile-regression GP (τ 0.25/0.5/0.75, IQR + posterior SE)
+  10_gpboost.R             # GPBoost: boosted trees on coordinates + Matérn GP
+  11_gpboost_quantile.R    # quantile GPBoost (boosted mean × asymmetric-Laplace GP)
+  12_extract_covariates.R  # terrain (DEM) + Sentinel indices at localities + grid (needs terra)
+  13_gp_cov.R              # GP + covariates in the linear mean
+  14_gpboost_cov.R         # GPBoost + covariates (FEATURES toggle: all/pca/elevation/coords)
+  15_quantile_gp_cov.R     # quantile GP + covariates
+  16_gpboost_quantile_cov.R# quantile GPBoost + covariates
+  17_gp_kernelcov.R        # GP with covariates in mean + ARD kernel (regularisation toggles)
+  18_plot.R                # GP prediction / uncertainty / GP−IDW difference maps
+  19_diagnostics.R         # full figure suite (cross-model registry + per-model + comparison bars)
 functions/
-  gp_helpers.R       # metrics() (matching the demo), fit_gp(), make_X()
+  gp_helpers.R             # metrics() (matching the demo), fit_gp(), make_X()
+  build_grid.R             # regular prediction grid at GRID_M metres, masked to the quadrangle
+  idw.R                    # native inverse-distance-weighting predictor
+  covariates.R             # load/merge terrain+Sentinel covariates, standardise, design matrices
 data/
-  raw/               # raw case-study CSV (source of the target)
-  processed/         # reproduced copper_model.csv + folds, grid, IDW baseline, Sentinel
-output/              # generated results (git-ignored)
+  raw/                     # raw case-study CSV (source of the target)
+  processed/               # reproduced copper_model.csv + folds, grid, IDW baseline, covariates
+output/                    # generated results incl. output/figures/ (git-ignored)
+run_all.R                  # one entry point that runs the whole pipeline in order
 ```
 
 ## Data (in-repo)
@@ -38,7 +56,7 @@ output/              # generated results (git-ignored)
 All inputs live in `data/` (see `data/README.md`):
 
 - `data/raw/golconda_espec_locality_25m.csv` — raw E-spec table (956 localities), source of the target.
-- `data/processed/copper_model.csv` — 902 eligible localities, reproduced from raw by `00_prepare.R` and verified bit-for-bit against the demo.
+- `data/processed/copper_model.csv` — 902 eligible localities, reproduced from raw by `01_prepare.R` and verified bit-for-bit against the demo.
 - `data/processed/split_membership.csv` — the same train/test folds as IDW (`scheme`, `repeat`, `role`).
 - `data/processed/prediction_grid.csv` — the 100 m query grid (with IDW predictions).
 - `data/processed/pooled_metrics.csv` — the IDW baseline metrics.
@@ -46,21 +64,22 @@ All inputs live in `data/` (see `data/README.md`):
 
 Paths resolve relative to the project root, so open the project via its `.Rproj` file
 (RStudio then sets the working directory correctly). The one-time verification in
-`00_prepare.R` also reads the original demo file from `../../2_data/golconda_idw_demo/`.
+`01_prepare.R` also reads the original demo file from `../../2_data/golconda_idw_demo/`.
 
 ## Run order
 
+Open the project via its `.Rproj` file, then run the whole pipeline with one call:
+
 ```r
-# in RStudio, project opened via the .Rproj file:
-source("R/00_prepare.R")      # reproduce + verify target from raw (needs sf)
-source("R/02_fit_gp.R")       # inspect estimated range / nugget / variance
-source("R/03_cv_evaluate.R")  # GP vs. IDW on identical folds
-source("R/04_predict_grid.R") # prediction surface + uncertainty
-source("R/06_plot.R")         # maps (needs ggplot2)
-source("R/05_cv_covariates.R")# optional: Sentinel covariates (no gain here)
-source("R/07_bayes_linreg.R") # optional: weight-space model (BLR trend + RFF ~ GP)
+source("run_all.R")   # runs 01 -> 19 in order; toggles at the top switch groups on/off
 ```
 
-Requires `gpboost` (`install.packages("gpboost")`); `00_prepare.R` needs `sf`, `06_plot.R`
-needs `ggplot2`. CRS is EPSG:26911 (NAD83 / UTM 11N), coordinates scaled to km inside the
-code for better-conditioned range parameters.
+`run_all.R` has four toggles: `RUN_COVARIATES` (the Sentinel-mean check, step 06),
+`RUN_EXTRA` (Matérn-shape / quantile / GPBoost, steps 08–11), `RUN_COV_MODELS` (the
+covariate models, steps 12–17), and `RUN_FIGURES` (plots, steps 18–19). Individual
+scripts can also be `source()`d on their own — each one re-sources `02_load_data.R`.
+
+Requires `gpboost` (`install.packages("gpboost")`); `01_prepare.R` and the grid need `sf`,
+the figures need `ggplot2` + `patchwork`, and `12_extract_covariates.R` needs `terra`. CRS
+is EPSG:26911 (NAD83 / UTM 11N), coordinates scaled to km inside the code for
+better-conditioned range parameters.

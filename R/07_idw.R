@@ -4,7 +4,7 @@
 ##   grid -> same resolution as the GP surface. IDW gives no predictive
 ##   variance by design (that is precisely what the GP adds).
 
-source("R/01_load_data.R")
+source("R/02_load_data.R")
 source("functions/gp_helpers.R")     # metrics()
 source("functions/idw.R")            # idw_predict()
 source("functions/build_grid.R")     # build_grid()

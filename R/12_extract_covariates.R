@@ -27,7 +27,7 @@
 ##   COV_DEM_PATH, COV_IND_PATH  -> explicit raster files
 ##   COV_WRITE (default TRUE)     -> set FALSE to return tables without writing CSVs
 
-source("R/01_load_data.R")           # -> model (902 localities), PROC_DIR, GRID_M, COORD_SCALE
+source("R/02_load_data.R")           # -> model (902 localities), PROC_DIR, GRID_M, COORD_SCALE
 source("functions/build_grid.R")     # -> build_grid()
 
 if (!requireNamespace("terra", quietly = TRUE))

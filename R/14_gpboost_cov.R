@@ -18,12 +18,12 @@
 ## Honesty caveat (unchanged): hyperparameters are tuned by the tuner's own 5-fold CV on
 ## all localities, then re-scored on our 20 folds -> a mild optimistic bias.
 
-source("R/01_load_data.R")
+source("R/02_load_data.R")
 source("functions/gp_helpers.R")
 source("functions/covariates.R")
 source("functions/build_grid.R")
 
-FEATURES <- "all"      # "all" | "pca" | "elevation" | "coords"
+FEATURES <- "pca"      # "all" | "pca" | "elevation" | "coords"
 N_PC     <- 3L         # covariate PCs when FEATURES = "pca"
 
 mc <- add_cov_localities(model)

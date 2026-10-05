@@ -2,7 +2,7 @@
 ## Per repeat: fit GP on training localities, predict held-out localities,
 ## back-transform to ppm, compute the demo's metrics.
 
-source("R/01_load_data.R")
+source("R/02_load_data.R")
 source("functions/gp_helpers.R")
 
 random_splits <- splits[splits$scheme == "random", ]

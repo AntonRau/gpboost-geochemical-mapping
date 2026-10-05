@@ -1,0 +1,451 @@
+## 19_diagnostics.R -- the complete figure suite (merge of the old 08_diagnostics and
+## 13_diagnostics_extra). Two parts:
+##   PART A: a model registry drives the cross-model figures, so every point-prediction
+##           model flows into every comparison figure automatically (included only if its
+##           output CSVs exist -> degrades gracefully when some models have not run).
+##   PART B: per-model diagnostics for the Matern-shape GP, the GPBoost models and the
+##           quantile models, plus the pooled RMSE / MAE / pinball comparison bars.
+##
+## Figures in output/figures/:
+##   fig01_copper_overview.png        fig02_holdout_design.png      fig03_support.png
+##   fig04_heldout_perf_<key>.png     fig05_error_by_distance.png   fig06_surfaces_compare.png
+##   fig07_uncertainty_compare.png
+##   fig10_maternshape_perf.png
+##   fig11_quantile_surfaces[_cov].png   fig11_quantile_se[_cov].png  fig11_quantile_calibration[_cov].png
+##   fig12_gpboost_perf[_cov].png        fig12_gpboost_surface[_cov].png  fig12_gpboost_importance[_cov].png
+##   fig_all_models_rmse.png (mean-models)  fig_all_models_mae.png (all)  fig_quantile_pinball.png
+
+source("R/02_load_data.R")
+source("functions/gp_helpers.R")
+for (pkg in c("ggplot2", "patchwork", "sf", "FNN"))
+  if (!requireNamespace(pkg, quietly = TRUE))
+    stop(pkg, " missing -> install.packages('", pkg, "')")
+library(ggplot2); library(patchwork)
+
+FIG  <- file.path(OUT_DIR, "figures"); dir.create(FIG, showWarnings = FALSE, recursive = TRUE)
+XLAB <- "Easting (km; NAD83 / UTM 11N)"; YLAB <- "Northing (km)"
+have <- function(f) file.exists(file.path(OUT_DIR, f))
+
+## ---- shared visual language ------------------------------------------------
+## Categorical palette (Okabe-Ito-derived, CVD-validated) + a point shape per model as the
+## required secondary channel. Colour follows the MODEL, never its rank.
+PAL <- c(GP = "#0072B2", `GP+cov` = "#56B4E9", IDW = "#E69F00",
+         GPBoost = "#009E73", `GPBoost+cov` = "#CC79A7", `GP cov m+k` = "#882255")
+SHP <- c(GP = 16, `GP+cov` = 17, IDW = 15, GPBoost = 18, `GPBoost+cov` = 8, `GP cov m+k` = 4)
+INK <- "#222222"; MUTED <- "#6b6b6b"; GRIDC <- "#e6e6e6"
+ACCENT <- "#0072B2"; BEST <- "#009E73"; MUTEDBAR <- "#bcd0e8"   # bar highlight / rest
+base_theme <- theme_minimal(base_size = 10.5) + theme(
+  plot.title      = element_text(face = "bold", size = 11, colour = INK),
+  plot.subtitle   = element_text(size = 9, colour = MUTED),
+  axis.title      = element_text(size = 9, colour = MUTED),
+  axis.text       = element_text(colour = MUTED),
+  panel.grid.minor = element_blank(),
+  panel.grid.major = element_line(colour = GRIDC, linewidth = .3),
+  legend.position = "bottom", legend.title = element_text(size = 9, colour = MUTED),
+  plot.title.position = "plot")
+map_theme <- base_theme + theme(panel.grid.major = element_blank())  # maps: no grid
+
+loc   <- model[, c("CLUSTER_ID", "X", "Y", "cu_ppm")]
+locxy <- as.matrix(loc[, c("X", "Y")])
+
+## ===========================================================================
+## PART A -- model registry + cross-model figures (fig01-07)
+## ===========================================================================
+REG_ALL <- list(
+  list(key = "GP",          grid = "gp_prediction_grid.csv",          ppm = "gp_ppm",
+       sd = "gp_sd_log10",          heldout = "gp_random_heldout_predictions.csv",
+       title = "GP (Matern 3/2, intercept)"),
+  list(key = "GP+cov",      grid = "gp_cov_prediction_grid.csv",      ppm = "gp_cov_ppm",
+       sd = "gp_cov_sd_log10",      heldout = "gp_cov_heldout_predictions.csv",
+       title = "GP + terrain + Sentinel"),
+  list(key = "IDW",         grid = "idw_prediction_grid.csv",         ppm = "idw_ppm",
+       sd = NA,                     heldout = "idw_random_heldout_predictions.csv",
+       title = "IDW (log10, 12 NN)"),
+  list(key = "GPBoost",     grid = "gpboost_prediction_grid.csv",     ppm = "gpboost_ppm",
+       sd = "gpboost_sd_log10",     heldout = "gpboost_heldout_predictions.csv",
+       title = "GPBoost (coords + Matern GP)"),
+  list(key = "GPBoost+cov", grid = "gpboost_cov_prediction_grid.csv", ppm = "gpboost_cov_ppm",
+       sd = "gpboost_cov_sd_log10", heldout = "gpboost_cov_heldout_predictions.csv",
+       title = "GPBoost + terrain + Sentinel"),
+  list(key = "GP cov m+k", grid = "gp_kernelcov_prediction_grid.csv", ppm = "gp_kernelcov_ppm",
+       sd = "gp_kernelcov_sd_log10", heldout = "gp_kernelcov_heldout_predictions.csv",
+       title = "GP + cov (mean + ARD kernel)"))
+present <- function(m) file.exists(file.path(OUT_DIR, m$grid)) &&
+                       file.exists(file.path(OUT_DIR, m$heldout))
+REG <- Filter(present, REG_ALL)
+if (!length(REG)) stop("No model outputs found in ", OUT_DIR, " -- run the models first.")
+KEYS <- vapply(REG, `[[`, "", "key")
+cat("Cross-model figures will include:", paste(KEYS, collapse = ", "), "\n")
+
+hull <- sf::st_convex_hull(sf::st_union(
+  sf::st_as_sf(loc, coords = c("X", "Y"), crs = 26911)))
+add_support <- function(df) {
+  df$dist_m <- FNN::knnx.dist(locxy, as.matrix(df[, c("X", "Y")]), k = 1)[, 1]
+  df$inside_hull <- as.integer(sf::st_intersects(
+    sf::st_as_sf(df, coords = c("X", "Y"), crs = 26911, remove = FALSE),
+    hull, sparse = FALSE)[, 1])
+  df
+}
+GRID <- setNames(lapply(REG, function(m) add_support(read.csv(file.path(OUT_DIR, m$grid)))), KEYS)
+ppm_lims <- range(unlist(Map(function(m, g) g[[m$ppm]], REG, GRID)), na.rm = TRUE)
+
+## ---- fig 01: copper overview (shared) -------------------------------------
+h <- ggplot(loc, aes(cu_ppm)) +
+  geom_histogram(bins = 40, fill = PAL["GP"], colour = "white", linewidth = .15) +
+  scale_x_log10() + labs(title = "Copper distribution", subtitle = "902 eligible localities",
+                         x = "Cu (ppm, log scale)", y = "Localities") + base_theme
+mp <- ggplot(loc, aes(X / 1000, Y / 1000, colour = cu_ppm)) +
+  geom_point(size = .8) + coord_equal() +
+  scale_colour_viridis_c(trans = "log10", name = "Cu (ppm)") +
+  labs(title = "Sampled localities", x = XLAB, y = YLAB) + map_theme
+ec <- ggplot(loc, aes(cu_ppm)) + stat_ecdf(geom = "step", colour = PAL["GP"], linewidth = .6) +
+  scale_x_log10() + labs(title = "Empirical CDF", x = "Cu (ppm, log scale)",
+                         y = "Fraction <= x") + base_theme
+ggsave(file.path(FIG, "fig01_copper_overview.png"), (h | mp | ec), width = 15, height = 5, dpi = 150)
+
+## ---- fig 02: hold-out design (shared) -------------------------------------
+design_panel <- function(scheme, rep, title) {
+  ids <- splits$CLUSTER_ID[splits$scheme == scheme & splits$rep_id == rep & splits$role == "test"]
+  d <- model; d$Role <- ifelse(d$CLUSTER_ID %in% ids, "Held out", "Training")
+  ggplot(d, aes(X / 1000, Y / 1000, colour = Role)) +
+    geom_point(size = .5) + coord_equal() +
+    scale_colour_manual(values = c("Training" = "#9bb0d6", "Held out" = "#D55E00"), name = NULL) +
+    labs(title = title, x = XLAB, y = YLAB) + map_theme
+}
+gap_scheme <- if ("spatial_gap" %in% splits$scheme) "spatial_gap" else "random"
+ggsave(file.path(FIG, "fig02_holdout_design.png"),
+       design_panel("random", 0, "Random 80/20 hold-out (repeat 0)") |
+       design_panel(gap_scheme, 0, sprintf("%s hold-out (repeat 0)", gap_scheme)),
+       width = 11, height = 5.5, dpi = 150)
+
+## ---- fig 03: support of the prediction (data property, shown ONCE) ---------
+support_df <- GRID[[1]]
+d_panel <- ggplot(support_df, aes(X / 1000, Y / 1000, fill = dist_m)) + geom_raster() +
+  coord_equal() + scale_fill_viridis_c(option = "magma", name = "Metres") +
+  labs(title = "Distance to nearest locality", x = XLAB, y = YLAB) + map_theme
+h_panel <- ggplot(support_df, aes(X / 1000, Y / 1000, fill = factor(inside_hull))) + geom_raster() +
+  coord_equal() + scale_fill_manual(values = c("0" = "grey85", "1" = "grey25"),
+                    name = NULL, labels = c("outside", "inside")) +
+  labs(title = "Inside sample convex hull", x = XLAB, y = YLAB) + map_theme
+ggsave(file.path(FIG, "fig03_support.png"), (d_panel | h_panel), width = 10, height = 5, dpi = 150)
+
+## ---- fig 04: held-out performance, per registry model ---------------------
+perf_fig <- function(m) {
+  col <- PAL[[m$key]]
+  h <- read.csv(file.path(OUT_DIR, m$heldout))
+  h$le <- log10(h$predicted_ppm / h$observed_ppm)
+  rmse <- sqrt(mean(h$le^2)); mae <- mean(abs(h$le))
+  lims <- range(c(h$observed_ppm, h$predicted_ppm))
+  sc <- ggplot(h, aes(observed_ppm, predicted_ppm)) +
+    geom_point(size = .5, alpha = .12, colour = col) + geom_abline(linetype = "dashed", colour = MUTED) +
+    annotate("text", x = lims[1], y = lims[2], hjust = 0, vjust = 1, size = 3, colour = INK,
+             label = sprintf("RMSE %.3f\nMAE  %.3f", rmse, mae)) +
+    scale_x_log10(limits = lims) + scale_y_log10(limits = lims) + coord_equal() +
+    labs(title = "Held-out: observed vs predicted",
+         x = "Observed Cu (ppm)", y = "Held-out prediction (ppm)") + base_theme
+  agg <- aggregate(le ~ CLUSTER_ID, h, mean)
+  agg <- merge(agg, model[, c("CLUSTER_ID", "X", "Y")], by = "CLUSTER_ID")
+  lim <- max(abs(agg$le))
+  em <- ggplot(agg, aes(X / 1000, Y / 1000, colour = le)) + geom_point(size = .9) +
+    coord_equal() + scale_colour_gradient2(name = "log10(pred / obs)", limits = c(-lim, lim),
+      low = "#2166AC", mid = "grey92", high = "#B2182B") +
+    labs(title = "Where does the model miss? (red = overprediction)", x = XLAB, y = YLAB) + map_theme
+  fold <- aggregate(le ~ repeat_id, h, function(e) sqrt(mean(e^2)))
+  names(fold)[2] <- "rmse_log10"
+  fr <- ggplot(fold, aes(repeat_id, rmse_log10)) +
+    geom_line(colour = col, linewidth = .6) + geom_point(size = 1.4, colour = col) +
+    labs(title = "RMSE by fold", x = "Random split repeat", y = "RMSE (log10)") + base_theme
+  (sc | em | fr) + patchwork::plot_annotation(
+    title = m$title, theme = theme(plot.title = element_text(face = "bold")))
+}
+for (m in REG)
+  ggsave(file.path(FIG, sprintf("fig04_heldout_perf_%s.png", gsub("[^A-Za-z0-9]", "", m$key))),
+         perf_fig(m), width = 15, height = 5, dpi = 150)
+
+## ---- fig 05: error by distance to nearest TRAINING locality (ALL models) --
+rs <- splits[splits$scheme == "random", ]
+nt <- data.frame()
+for (r in sort(unique(rs$rep_id))) {
+  idt <- rs$CLUSTER_ID[rs$rep_id == r & rs$role == "test"]
+  it  <- model$CLUSTER_ID %in% idt
+  te  <- model[it, ]; tr <- model[!it, ]
+  d   <- FNN::knnx.dist(as.matrix(tr[, c("X", "Y")]), as.matrix(te[, c("X", "Y")]), k = 1)[, 1]
+  nt  <- rbind(nt, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID, nearest_train_m = d))
+}
+brks <- c(0, 50, 100, 150, 200, 300, 500, Inf); labs_mid <- c(25, 75, 125, 175, 250, 400, 700)
+ed <- data.frame()
+for (m in REG) {
+  h <- read.csv(file.path(OUT_DIR, m$heldout))
+  h <- merge(h, nt, by = c("repeat_id", "CLUSTER_ID"))
+  h$le  <- log10(h$predicted_ppm / h$observed_ppm)
+  h$bin <- cut(h$nearest_train_m, breaks = brks, include.lowest = TRUE, labels = FALSE)
+  agg <- aggregate(le ~ bin, h, function(e) sqrt(mean(e^2)))
+  agg$model <- m$key; agg$dist_m <- labs_mid[agg$bin]; ed <- rbind(ed, agg)
+}
+names(ed)[names(ed) == "le"] <- "rmse_log10"; ed$model <- factor(ed$model, levels = KEYS)
+p_ed <- ggplot(ed, aes(dist_m, rmse_log10, colour = model, shape = model)) +
+  geom_line(linewidth = .8) + geom_point(size = 2.4) +
+  scale_colour_manual(values = PAL[KEYS], name = NULL) +
+  scale_shape_manual(values = SHP[KEYS], name = NULL) +
+  labs(title = "Held-out error vs. distance to nearest training locality",
+       subtitle = "Lower is better; large distances are where covariates could in principle help",
+       x = "Distance to nearest training locality (m)", y = "RMSE (log10)") + base_theme
+ggsave(file.path(FIG, "fig05_error_by_distance.png"), p_ed, width = 8.5, height = 5.2, dpi = 150)
+
+## ---- fig 06: all mean surfaces side by side (shared scale) -----------------
+surf_only <- function(m) {
+  df <- GRID[[m$key]]; df$ppm <- df[[m$ppm]]
+  ggplot(df, aes(X / 1000, Y / 1000, fill = ppm)) + geom_raster() +
+    geom_point(data = loc, aes(X / 1000, Y / 1000), size = .1,
+               colour = "white", alpha = .4, inherit.aes = FALSE) +
+    coord_equal() + scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)", limits = ppm_lims) +
+    labs(title = m$title, x = NULL, y = NULL) + map_theme
+}
+ncol6 <- min(length(REG), 3)
+ggsave(file.path(FIG, "fig06_surfaces_compare.png"),
+       patchwork::wrap_plots(lapply(REG, surf_only), ncol = ncol6, guides = "collect") +
+         patchwork::plot_annotation(title = "Predicted copper surface by model (shared colour scale)",
+           theme = theme(plot.title = element_text(face = "bold", size = 11))),
+       width = 5.4 * ncol6, height = 5 * ceiling(length(REG) / ncol6), dpi = 150)
+
+## ---- fig 07: predictive uncertainty, all models that yield an SD -----------
+REG_SD <- Filter(function(m) !is.na(m$sd) && any(is.finite(GRID[[m$key]][[m$sd]])), REG)
+if (length(REG_SD)) {
+  sd_lims <- range(unlist(Map(function(m) GRID[[m$key]][[m$sd]], REG_SD)), na.rm = TRUE, finite = TRUE)
+  sd_panel <- function(m) {
+    df <- GRID[[m$key]]; df$sdv <- df[[m$sd]]
+    ggplot(df, aes(X / 1000, Y / 1000, fill = sdv)) + geom_raster() + coord_equal() +
+      scale_fill_viridis_c(option = "magma", name = "SD (log10)", limits = sd_lims) +
+      labs(title = m$title, x = NULL, y = NULL) + map_theme
+  }
+  ncol7 <- min(length(REG_SD), 3)
+  ggsave(file.path(FIG, "fig07_uncertainty_compare.png"),
+         patchwork::wrap_plots(lapply(REG_SD, sd_panel), ncol = ncol7, guides = "collect") +
+           patchwork::plot_annotation(
+             title = "Predictive uncertainty by model (the value over IDW, which yields no SD)",
+             theme = theme(plot.title = element_text(face = "bold", size = 11))),
+         width = 5.4 * ncol7, height = 5 * ceiling(length(REG_SD) / ncol7), dpi = 150)
+}
+
+## ===========================================================================
+## PART B -- per-model diagnostics + pooled comparison bars
+## ===========================================================================
+
+## shared 3-panel held-out performance figure (file-based; used by Matern-shape + GPBoost)
+perf_panel <- function(pred_file, title, col = ACCENT) {
+  h <- read.csv(file.path(OUT_DIR, pred_file))
+  h$le <- log10(h$predicted_ppm / h$observed_ppm)
+  rmse <- sqrt(mean(h$le^2)); mae <- mean(abs(h$le))
+  lims <- range(c(h$observed_ppm, h$predicted_ppm))
+  sc <- ggplot(h, aes(observed_ppm, predicted_ppm)) +
+    geom_point(size = .5, alpha = .12, colour = col) + geom_abline(linetype = "dashed", colour = MUTED) +
+    annotate("text", x = lims[1], y = lims[2], hjust = 0, vjust = 1, size = 3, colour = INK,
+             label = sprintf("RMSE %.3f\nMAE  %.3f", rmse, mae)) +
+    scale_x_log10(limits = lims) + scale_y_log10(limits = lims) + coord_equal() +
+    labs(title = "Held-out: observed vs predicted", x = "Observed Cu (ppm)", y = "Prediction (ppm)") + base_theme
+  agg <- aggregate(le ~ CLUSTER_ID, h, mean)
+  agg <- merge(agg, model[, c("CLUSTER_ID", "X", "Y")], by = "CLUSTER_ID")
+  lim <- max(abs(agg$le))
+  em <- ggplot(agg, aes(X / 1000, Y / 1000, colour = le)) + geom_point(size = .9) +
+    coord_equal() + scale_colour_gradient2(name = "log10(pred/obs)", limits = c(-lim, lim),
+      low = "#2166AC", mid = "grey92", high = "#B2182B") +
+    labs(title = "Where does it miss? (red = over)", x = XLAB, y = YLAB) + map_theme
+  fold <- aggregate(le ~ repeat_id, h, function(e) sqrt(mean(e^2)))
+  names(fold)[2] <- "rmse_log10"
+  fr <- ggplot(fold, aes(repeat_id, rmse_log10)) +
+    geom_line(colour = col, linewidth = .6) + geom_point(size = 1.4, colour = col) +
+    labs(title = "RMSE by fold", x = "Random split repeat", y = "RMSE (log10)") + base_theme
+  (sc | em | fr) + patchwork::plot_annotation(
+    title = title, theme = theme(plot.title = element_text(face = "bold")))
+}
+
+## ---- Matern-estimate-shape GP (fig10) -------------------------------------
+if (have("gp_maternshape_heldout_predictions.csv")) {
+  ggsave(file.path(FIG, "fig10_maternshape_perf.png"),
+         perf_panel("gp_maternshape_heldout_predictions.csv", "GP (Matern, estimated shape)"),
+         width = 15, height = 5, dpi = 150)
+  cat("fig10_maternshape_perf.png written\n")
+}
+
+## ---- GPBoost perf + surface + importance, location-only and +cov (fig12) --
+gpboost_block <- function(suffix, title, col) {
+  predf <- sprintf("gpboost%s_heldout_predictions.csv", suffix)
+  gridf <- sprintf("gpboost%s_prediction_grid.csv", suffix)
+  impf  <- sprintf("gpboost%s_feature_importance.csv", suffix)
+  ppmc  <- sprintf("gpboost%s_ppm", suffix); sdc <- sprintf("gpboost%s_sd_log10", suffix)
+  tag   <- if (suffix == "_cov") "_cov" else ""
+  if (have(predf)) {
+    ggsave(file.path(FIG, sprintf("fig12_gpboost_perf%s.png", tag)),
+           perf_panel(predf, title, col), width = 15, height = 5, dpi = 150)
+    cat(sprintf("fig12_gpboost_perf%s.png written\n", tag))
+  }
+  if (have(gridf)) {
+    gb <- read.csv(file.path(OUT_DIR, gridf))
+    s <- ggplot(gb, aes(X / 1000, Y / 1000, fill = .data[[ppmc]])) + geom_raster() +
+      geom_point(data = model, aes(X / 1000, Y / 1000), size = .1,
+                 colour = "white", alpha = .4, inherit.aes = FALSE) +
+      coord_equal() + scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)") +
+      labs(title = paste(title, "- prediction"), x = XLAB, y = YLAB) + map_theme
+    panels <- s
+    if (!is.null(gb[[sdc]]) && any(is.finite(gb[[sdc]]))) {
+      u <- ggplot(gb, aes(X / 1000, Y / 1000, fill = .data[[sdc]])) + geom_raster() +
+        coord_equal() + scale_fill_viridis_c(option = "magma", name = "SD (log10)") +
+        labs(title = "predictive uncertainty", x = XLAB, y = YLAB) + map_theme
+      panels <- s | u
+    }
+    ggsave(file.path(FIG, sprintf("fig12_gpboost_surface%s.png", tag)), panels,
+           width = 11, height = 5, dpi = 150)
+    cat(sprintf("fig12_gpboost_surface%s.png written\n", tag))
+  }
+  if (have(impf)) {
+    imp <- read.csv(file.path(OUT_DIR, impf))
+    gcol <- intersect(c("Gain", "gain"), names(imp))[1]
+    imp <- imp[order(imp[[gcol]]), ]; imp$Feature <- factor(imp$Feature, levels = imp$Feature)
+    p <- ggplot(imp, aes(Feature, .data[[gcol]])) + geom_col(fill = col, width = .7) + coord_flip() +
+      labs(title = paste(title, "- feature gain"), x = NULL, y = "Gain (%)") + base_theme
+    ggsave(file.path(FIG, sprintf("fig12_gpboost_importance%s.png", tag)), p,
+           width = 6.5, height = max(3, 0.32 * nrow(imp)), dpi = 150)
+    cat(sprintf("fig12_gpboost_importance%s.png written\n", tag))
+  }
+}
+gpboost_block("",     "GPBoost (coords + Matern GP)", "#009E73")
+gpboost_block("_cov", "GPBoost + terrain + Sentinel", "#CC79A7")
+
+## ---- quantile GP surfaces + SE + calibration, location-only and +cov (fig11)
+quantile_block <- function(gridf, heldf, cvf, tag, title) {
+  if (have(gridf)) {
+    g <- read.csv(file.path(OUT_DIR, gridf))
+    if (is.null(g$iqr_log10)) g$iqr_log10 <- g$hi_log10 - g$lo_log10
+    lim <- range(c(g$lo_ppm, g$mid_ppm, g$hi_ppm))
+    qmap <- function(col, ttl) ggplot(g, aes(X / 1000, Y / 1000, fill = .data[[col]])) +
+      geom_raster() + coord_equal() +
+      scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)", limits = lim) +
+      labs(title = ttl, x = NULL, y = NULL) + map_theme
+    bmap <- ggplot(g, aes(X / 1000, Y / 1000, fill = iqr_log10)) + geom_raster() + coord_equal() +
+      scale_fill_viridis_c(option = "magma", name = "log10") +
+      labs(title = "IQR width (Q75-Q25)", x = NULL, y = NULL) + map_theme
+    ggsave(file.path(FIG, sprintf("fig11_quantile_surfaces%s.png", tag)),
+           (qmap("lo_ppm", "Lower (Q25)") | qmap("mid_ppm", "Median (Q50)") |
+            qmap("hi_ppm", "Upper (Q75)") | bmap) + patchwork::plot_layout(guides = "collect") +
+             patchwork::plot_annotation(title = title,
+               theme = theme(plot.title = element_text(face = "bold", size = 11))),
+           width = 18, height = 5, dpi = 150)
+    cat(sprintf("fig11_quantile_surfaces%s.png written\n", tag))
+    if (!is.null(g$mid_se)) {
+      se_lim <- range(c(g$lo_se, g$mid_se, g$hi_se), na.rm = TRUE)
+      smap <- function(col, ttl) ggplot(g, aes(X / 1000, Y / 1000, fill = .data[[col]])) +
+        geom_raster() + coord_equal() +
+        scale_fill_viridis_c(option = "magma", name = "SE (log10)", limits = se_lim) +
+        labs(title = ttl, x = NULL, y = NULL) + map_theme
+      ggsave(file.path(FIG, sprintf("fig11_quantile_se%s.png", tag)),
+             (smap("lo_se", "SE of Q25") | smap("mid_se", "SE of Q50") | smap("hi_se", "SE of Q75")) +
+               patchwork::plot_layout(guides = "collect") + patchwork::plot_annotation(
+                 title = paste(title, "- posterior SE of each quantile (how well we know the line)"),
+                 theme = theme(plot.title = element_text(face = "bold", size = 10))),
+             width = 15, height = 5, dpi = 150)
+      cat(sprintf("fig11_quantile_se%s.png written\n", tag))
+    }
+  }
+  if (have(heldf)) {
+    h <- read.csv(file.path(OUT_DIR, heldf))
+    ho <- aggregate(cbind(observed_log10, qlo_log10, qmid_log10, qhi_log10) ~ CLUSTER_ID, h, mean)
+    ho <- ho[order(ho$qmid_log10), ]; ho$rank <- seq_len(nrow(ho))
+    ho$inside <- ho$observed_log10 >= ho$qlo_log10 & ho$observed_log10 <= ho$qhi_log10
+    cov <- mean(ho$inside)
+    iv <- ggplot(ho, aes(rank)) +
+      geom_ribbon(aes(ymin = qlo_log10, ymax = qhi_log10), fill = "#9bb0d6", alpha = .5) +
+      geom_line(aes(y = qmid_log10), colour = "#3b3b6d", linewidth = .3) +
+      geom_point(aes(y = observed_log10, colour = inside), size = .5) +
+      scale_colour_manual(values = c("TRUE" = "grey30", "FALSE" = "#D55E00"),
+                          name = NULL, labels = c("outside", "inside")) +
+      labs(title = sprintf("Held-out IQR [Q25,Q75] (coverage %.0f%%, nominal 50%%)", 100 * cov),
+           x = "Locality (sorted by predicted median)", y = "log10 Cu") + base_theme
+    if (have(cvf)) {
+      cv <- read.csv(file.path(OUT_DIR, cvf))
+      cvp <- ggplot(cv, aes(repeat_id, 100 * coverage)) +
+        geom_hline(yintercept = 50, linetype = "dashed", colour = "#D55E00") +
+        geom_line(colour = ACCENT) + geom_point(size = 1, colour = ACCENT) +
+        labs(title = "Per-fold IQR coverage (nominal 50%)", x = "Random split repeat",
+             y = "Coverage (%)") + base_theme
+      ggsave(file.path(FIG, sprintf("fig11_quantile_calibration%s.png", tag)), (iv | cvp),
+             width = 14, height = 5, dpi = 150)
+    } else {
+      ggsave(file.path(FIG, sprintf("fig11_quantile_calibration%s.png", tag)), iv,
+             width = 8, height = 5, dpi = 150)
+    }
+    cat(sprintf("fig11_quantile_calibration%s.png written\n", tag))
+  }
+}
+quantile_block("quantile_gp_prediction_grid.csv", "quantile_gp_heldout_predictions.csv",
+               "quantile_gp_cv_summary.csv", "", "Quantile GP (location-only)")
+quantile_block("quantile_gp_cov_prediction_grid.csv", "quantile_gp_cov_heldout_predictions.csv",
+               "quantile_gp_cov_cv_summary.csv", "_cov", "Quantile GP + terrain + Sentinel")
+
+## ---- pooled comparison: RMSE (mean-models), MAE (all), pinball (quantile) --
+## RMSE rewards the MEAN, MAE the MEDIAN; the quantile models target the median, so they
+## go in the MAE/pinball bars, not RMSE.
+rows <- list(); is_quant <- character(0)
+add2 <- function(name, obs, predlog) {
+  d <- predlog - log10(obs); rows[[name]] <<- c(rmse = sqrt(mean(d^2)), mae = mean(abs(d))) }
+addf <- function(name, f) if (have(f)) { hh <- read.csv(file.path(OUT_DIR, f))
+  add2(name, hh$observed_ppm, log10(hh$predicted_ppm)) }
+addq <- function(name, f) if (have(f)) { hh <- read.csv(file.path(OUT_DIR, f))
+  add2(name, hh$observed_ppm, hh$qmid_log10); is_quant <<- c(is_quant, name) }
+addf("GP (Matern 3/2)",      "gp_random_heldout_predictions.csv")
+addf("GP (est. shape)",      "gp_maternshape_heldout_predictions.csv")
+addf("GP + cov",             "gp_cov_heldout_predictions.csv")
+addf("GPBoost",              "gpboost_heldout_predictions.csv")
+addf("GPBoost + cov",        "gpboost_cov_heldout_predictions.csv")
+addf("GP (cov mean+kernel)", "gp_kernelcov_heldout_predictions.csv")
+addf("IDW",                  "idw_random_heldout_predictions.csv")
+addq("Quantile GP (median)",          "quantile_gp_heldout_predictions.csv")
+addq("Quantile GP + cov (median)",    "quantile_gp_cov_heldout_predictions.csv")
+addq("Quantile GPBoost (median)",     "quantile_gpboost_heldout_predictions.csv")
+addq("Quantile GPBoost + cov (med.)", "quantile_gpboost_cov_heldout_predictions.csv")
+
+## generic horizontal bar: lowest value highlighted, direct labels
+bar <- function(d, metric, ttl, xlab) {
+  d <- d[order(d[[metric]]), ]; d$model <- factor(d$model, levels = d$model)
+  d$hl <- c("best", rep("rest", nrow(d) - 1))
+  ggplot(d, aes(model, .data[[metric]], fill = hl)) + geom_col(width = .72) +
+    geom_text(aes(label = sprintf("%.3f", .data[[metric]])), hjust = -0.15, size = 3, colour = INK) +
+    scale_fill_manual(values = c(best = BEST, rest = MUTEDBAR), guide = "none") +
+    coord_flip(clip = "off") + ylim(0, max(d[[metric]]) * 1.12) +
+    labs(title = ttl, x = NULL, y = xlab) + base_theme + theme(panel.grid.major.y = element_blank())
+}
+if (length(rows)) {
+  M <- do.call(rbind, rows)
+  df <- data.frame(model = rownames(M), rmse = M[, "rmse"], mae = M[, "mae"])
+  df_rmse <- df[!(df$model %in% is_quant), ]
+  ggsave(file.path(FIG, "fig_all_models_rmse.png"),
+         bar(df_rmse, "rmse", "Pooled RMSE(log10), mean-prediction models - rewards the MEAN (lower is better)",
+             "RMSE (log10)"), width = 8.5, height = 0.5 * nrow(df_rmse) + 1.5, dpi = 150)
+  ggsave(file.path(FIG, "fig_all_models_mae.png"),
+         bar(df, "mae", "Pooled MAE(log10), all models - rewards the MEDIAN (lower is better)",
+             "MAE (log10)"), width = 8.5, height = 0.5 * nrow(df) + 1.5, dpi = 150)
+  cat("fig_all_models_rmse.png (mean-models) + fig_all_models_mae.png (all) written\n")
+  cat("\n== pooled error summary (log10) ==\n")
+  print(round(df[order(df$rmse), c("rmse", "mae")], 3))
+}
+
+## ---- pinball loss: the proper scoring rule for the quantile models ---------
+pb <- list()
+addpb <- function(name, f) if (have(f)) {
+  cv <- read.csv(file.path(OUT_DIR, f))
+  cols <- intersect(c("pinball_lo", "pinball_mid", "pinball_hi"), names(cv))
+  if (length(cols)) pb[[name]] <<- mean(rowMeans(cv[, cols, drop = FALSE]))
+}
+addpb("Quantile GP",            "quantile_gp_cv_summary.csv")
+addpb("Quantile GP + cov",      "quantile_gp_cov_cv_summary.csv")
+addpb("Quantile GPBoost",       "quantile_gpboost_cv_summary.csv")
+addpb("Quantile GPBoost + cov", "quantile_gpboost_cov_cv_summary.csv")
+if (length(pb)) {
+  dpb <- data.frame(model = names(pb), pinball = unlist(pb))
+  ggsave(file.path(FIG, "fig_quantile_pinball.png"),
+         bar(dpb, "pinball", "Mean pinball loss (tau 0.25/0.5/0.75) - quantile models (lower is better)",
+             "Pinball loss (log10 scale)"), width = 8.5, height = 0.5 * nrow(dpb) + 1.5, dpi = 150)
+  cat("fig_quantile_pinball.png written\n")
+  cat("\n== mean pinball loss (quantile models) ==\n")
+  print(round(dpb[order(dpb$pinball), "pinball", drop = FALSE], 4))
+}
+cat("\nFull diagnostics suite done ->", FIG, "\n")

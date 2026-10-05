@@ -1,7 +1,7 @@
 ## 02_fit_gp.R -- one GP on ALL eligible localities (parameter estimation).
 ## Shows the estimated covariance parameters (variance, range, nugget) and beta.
 
-source("R/01_load_data.R")
+source("R/02_load_data.R")
 source("functions/gp_helpers.R")
 
 coords <- as.matrix(model[, c("X_km", "Y_km")])

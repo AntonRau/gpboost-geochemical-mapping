@@ -1,7 +1,7 @@
 ## 04_predict_grid.R -- GP on all data, prediction on a SELF-BUILT grid of
 ## resolution GRID_M (m) + variance. Value over IDW: calibrated uncertainty.
 
-source("R/01_load_data.R")
+source("R/02_load_data.R")
 source("functions/gp_helpers.R")
 source("functions/build_grid.R")
 

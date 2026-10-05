@@ -8,7 +8,7 @@
 ## Outputs: quantile_gpboost_cov_heldout_predictions.csv, quantile_gpboost_cov_cv_summary.csv,
 ##          quantile_gpboost_cov_prediction_grid.csv
 
-source("R/01_load_data.R")
+source("R/02_load_data.R")
 source("functions/gp_helpers.R")
 source("functions/covariates.R")
 source("functions/build_grid.R")

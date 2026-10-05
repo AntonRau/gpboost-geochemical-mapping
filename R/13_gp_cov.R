@@ -8,7 +8,7 @@
 ## Outputs: gp_cov_random_split_metrics.csv, gp_cov_heldout_predictions.csv,
 ##          gp_cov_prediction_grid.csv, gp_cov_coefficients.csv
 
-source("R/01_load_data.R")
+source("R/02_load_data.R")
 source("functions/gp_helpers.R")
 source("functions/covariates.R")
 source("functions/build_grid.R")

@@ -23,7 +23,7 @@
 ##   gp_kernelcov_prediction_grid.csv, gp_kernelcov_coefficients.csv,
 ##   gp_kernelcov_ard_ranges.csv
 
-source("R/01_load_data.R")
+source("R/02_load_data.R")
 source("functions/gp_helpers.R")
 source("functions/covariates.R")
 source("functions/build_grid.R")

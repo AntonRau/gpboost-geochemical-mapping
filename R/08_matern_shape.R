@@ -3,7 +3,7 @@
 ## Reports the estimated shape + covariance parameters, and the pooled CV RMSE on the
 ## SAME 20 random folds, so it is directly comparable to the fixed-3/2 GP (0.627).
 
-source("R/01_load_data.R")
+source("R/02_load_data.R")
 source("functions/gp_helpers.R")
 
 coords <- as.matrix(model[, c("X_km", "Y_km")])

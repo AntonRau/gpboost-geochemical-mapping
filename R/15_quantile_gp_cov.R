@@ -10,7 +10,7 @@
 ##          quantile_gp_cov_coverage.csv, quantile_gp_cov_se_summary.csv,
 ##          quantile_gp_cov_prediction_grid.csv
 
-source("R/01_load_data.R")
+source("R/02_load_data.R")
 source("functions/gp_helpers.R")
 source("functions/covariates.R")
 source("functions/build_grid.R")
