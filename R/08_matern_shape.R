@@ -18,6 +18,11 @@ cp <- gp_es$get_cov_pars()
 cat("\nget_cov_pars():\n"); print(cp)
 cat("\nCompare: fixed model uses nu = 1.5 (Matern 3/2).\n")
 
+## record the estimated smoothness for the diagnostics figure labels
+cpv    <- if (is.matrix(cp)) cp[1, ] else cp
+nu_est <- as.numeric(cpv[grepl("shape|smooth", names(cpv), ignore.case = TRUE)][1])
+record_shape("gpest", "estimated", nu_est)
+
 ## ---- CV on the same random folds ------------------------------------------
 random_splits <- splits[splits$scheme == "random", ]
 reps <- sort(unique(random_splits$rep_id))

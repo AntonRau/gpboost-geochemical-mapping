@@ -62,6 +62,7 @@ qparams <- list(learning_rate = 0.05, max_depth = 3L,
 ## snapped to a fast half-integer; "fixed_32" uses 3/2. Reused for every tau/fold.
 SHAPE <- resolve_matern_shape(feat(model), model$y_log10, SHAPE_SOURCE)
 cat(sprintf("Quantile-GPBoost: using Matern nu = %.2f (SHAPE_SOURCE = %s)\n", SHAPE, SHAPE_SOURCE))
+record_shape("qgpboost", if (SHAPE_SOURCE == "fixed_32") "fixed" else "estimated", SHAPE)
 
 ## build a quantile GPModel with the FIXED shape; optionally seed frozen cov pars
 .cov_warned <- FALSE

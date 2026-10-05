@@ -29,6 +29,8 @@ N_PC     <- 3L         # covariate PCs when FEATURES = "pca"
 mc <- add_cov_localities(model)
 
 GP_COV <- "matern"     # "matern_estimate_shape" also possible (slower in the grid search)
+record_shape("gpboostcov", if (GP_COV == "matern") "fixed" else "estimated",
+             if (GP_COV == "matern") MATERN_SHAPE else NA_real_)
 make_gpm <- function(coords) {
   if (GP_COV == "matern_estimate_shape")
     GPModel(gp_coords = coords, cov_function = "matern_estimate_shape", likelihood = "gaussian")

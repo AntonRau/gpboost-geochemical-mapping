@@ -45,6 +45,48 @@ base_theme <- theme_minimal(base_size = 10.5) + theme(
   plot.title.position = "plot")
 map_theme <- base_theme + theme(panel.grid.major = element_blank())  # maps: no grid
 
+## ---- Matern shape source per model (fixed nu vs estimated nu) ---------------
+## Defaults reflect the pipeline config; each model script upserts what it ACTUALLY used into
+## output/model_shape_sources.csv (via gp_helpers::record_shape), so a flipped GP_COV /
+## SHAPE_SOURCE toggle shows up truthfully here. The figures are labelled from this table.
+shp_tbl <- data.frame(
+  key = c("gp32","gpest","gpcov","gpboost","gpboostcov","gpkernelcov","idw",
+          "qgp","qgpcov","qgpboost","qgpboostcov"),
+  shape_source = c("fixed","estimated","fixed","fixed","fixed","fixed","none",
+                   "fixed","fixed","fixed","fixed"),
+  nu = c(MATERN_SHAPE, NA, MATERN_SHAPE, MATERN_SHAPE, MATERN_SHAPE, MATERN_SHAPE, NA,
+         MATERN_SHAPE, MATERN_SHAPE, MATERN_SHAPE, MATERN_SHAPE), stringsAsFactors = FALSE)
+.scf <- file.path(OUT_DIR, "model_shape_sources.csv")
+if (file.exists(.scf)) {
+  .sc <- tryCatch(read.csv(.scf, stringsAsFactors = FALSE), error = function(e) NULL)
+  if (!is.null(.sc) && all(c("key","shape_source","nu") %in% names(.sc)))
+    for (i in seq_len(nrow(.sc))) {
+      j <- which(shp_tbl$key == .sc$key[i])
+      if (length(j)) { shp_tbl$shape_source[j] <- .sc$shape_source[i]; shp_tbl$nu[j] <- .sc$nu[i] }
+      else shp_tbl <- rbind(shp_tbl, .sc[i, c("key","shape_source","nu")])
+    }
+}
+## map the figure's model identifiers -> a shape key
+reg_shapekey <- c(GP="gp32", `GP+cov`="gpcov", IDW="idw", GPBoost="gpboost",
+                  `GPBoost+cov`="gpboostcov", `GP cov m+k`="gpkernelcov")
+bar_shapekey <- c("GP (Matern 3/2)"="gp32", "GP (est. shape)"="gpest", "GP + cov"="gpcov",
+                  "GPBoost"="gpboost", "GPBoost + cov"="gpboostcov",
+                  "GP (cov mean+kernel)"="gpkernelcov", "IDW"="idw",
+                  "Quantile GP (median)"="qgp", "Quantile GP + cov (median)"="qgpcov",
+                  "Quantile GPBoost (median)"="qgpboost", "Quantile GPBoost + cov (med.)"="qgpboostcov")
+shp_row <- function(key) { r <- shp_tbl[shp_tbl$key == key, ]; if (nrow(r)) r[1, ] else NULL }
+shp_cat <- function(key) {                                   # legend category
+  r <- shp_row(key); if (is.null(r)) return("fixed nu")
+  switch(r$shape_source, fixed = "fixed nu", estimated = "estimated nu", none = "no GP", "fixed nu") }
+shp_suffix <- function(key) {                                # title / label suffix
+  r <- shp_row(key); if (is.null(r)) return("")
+  nu <- suppressWarnings(as.numeric(r$nu))
+  switch(r$shape_source,
+    none      = "  (no GP kernel)",
+    estimated = if (is.finite(nu)) sprintf("  (nu~%.1f, estimated)", nu) else "  (nu estimated)",
+    sprintf("  (nu=%.1f, fixed)", if (is.finite(nu)) nu else MATERN_SHAPE)) }
+SHP_FILL <- c(`fixed nu` = "#0072B2", `estimated nu` = "#E69F00", `no GP` = "#BBBBBB")
+
 loc   <- model[, c("CLUSTER_ID", "X", "Y", "cu_ppm")]
 locxy <- as.matrix(loc[, c("X", "Y")])
 
@@ -156,7 +198,8 @@ perf_fig <- function(m) {
     geom_line(colour = col, linewidth = .6) + geom_point(size = 1.4, colour = col) +
     labs(title = "RMSE by fold", x = "Random split repeat", y = "RMSE (log10)") + base_theme
   (sc | em | fr) + patchwork::plot_annotation(
-    title = m$title, theme = theme(plot.title = element_text(face = "bold")))
+    title = paste0(m$title, shp_suffix(reg_shapekey[m$key])),
+    theme = theme(plot.title = element_text(face = "bold")))
 }
 for (m in REG)
   ggsave(file.path(FIG, sprintf("fig04_heldout_perf_%s.png", gsub("[^A-Za-z0-9]", "", m$key))),
@@ -199,7 +242,7 @@ surf_only <- function(m) {
     geom_point(data = loc, aes(X / 1000, Y / 1000), size = .1,
                colour = "white", alpha = .4, inherit.aes = FALSE) +
     coord_equal() + scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)", limits = ppm_lims) +
-    labs(title = m$title, x = NULL, y = NULL) + map_theme
+    labs(title = paste0(m$title, shp_suffix(reg_shapekey[m$key])), x = NULL, y = NULL) + map_theme
 }
 ncol6 <- min(length(REG), 3)
 ggsave(file.path(FIG, "fig06_surfaces_compare.png"),
@@ -216,7 +259,7 @@ if (length(REG_SD)) {
     df <- GRID[[m$key]]; df$sdv <- df[[m$sd]]
     ggplot(df, aes(X / 1000, Y / 1000, fill = sdv)) + geom_raster() + coord_equal() +
       scale_fill_viridis_c(option = "magma", name = "SD (log10)", limits = sd_lims) +
-      labs(title = m$title, x = NULL, y = NULL) + map_theme
+      labs(title = paste0(m$title, shp_suffix(reg_shapekey[m$key])), x = NULL, y = NULL) + map_theme
   }
   ncol7 <- min(length(REG_SD), 3)
   ggsave(file.path(FIG, "fig07_uncertainty_compare.png"),
@@ -413,16 +456,33 @@ bar <- function(d, metric, ttl, xlab) {
     coord_flip(clip = "off") + ylim(0, max(d[[metric]]) * 1.12) +
     labs(title = ttl, x = NULL, y = xlab) + base_theme + theme(panel.grid.major.y = element_blank())
 }
+
+## same bar, but COLOURED BY MATERN SHAPE SOURCE (fixed nu / estimated nu / no GP); best labelled.
+bar_shape <- function(d, metric, ttl, xlab) {
+  d <- d[order(d[[metric]]), ]; d$model <- factor(d$model, levels = d$model)
+  d$shp <- factor(d$shp, levels = names(SHP_FILL))
+  d$lab <- sprintf("%.3f", d[[metric]]); d$lab[1] <- paste0(d$lab[1], "   (best)")
+  ggplot(d, aes(model, .data[[metric]], fill = shp)) + geom_col(width = .72) +
+    geom_text(aes(label = lab), hjust = -0.1, size = 3, colour = INK) +
+    scale_fill_manual(values = SHP_FILL, name = "Matern shape", drop = FALSE) +
+    coord_flip(clip = "off") + ylim(0, max(d[[metric]]) * 1.18) +
+    labs(title = ttl, subtitle = "bar colour = Matern smoothness source (fixed nu / estimated nu / no GP)",
+         x = NULL, y = xlab) +
+    base_theme + theme(panel.grid.major.y = element_blank())
+}
 if (length(rows)) {
   M <- do.call(rbind, rows)
   df <- data.frame(model = rownames(M), rmse = M[, "rmse"], mae = M[, "mae"])
+  ## attach each model's Matern shape source (for the bar fill)
+  skey   <- function(nm) { k <- bar_shapekey[nm]; if (is.na(k)) "gp32" else unname(k) }
+  df$shp <- vapply(df$model, function(nm) shp_cat(skey(nm)), character(1))
   df_rmse <- df[!(df$model %in% is_quant), ]
   ggsave(file.path(FIG, "fig_all_models_rmse.png"),
-         bar(df_rmse, "rmse", "Pooled RMSE(log10), mean-prediction models - rewards the MEAN (lower is better)",
-             "RMSE (log10)"), width = 8.5, height = 0.5 * nrow(df_rmse) + 1.5, dpi = 150)
+         bar_shape(df_rmse, "rmse", "Pooled RMSE(log10), mean-prediction models - rewards the MEAN (lower is better)",
+             "RMSE (log10)"), width = 9, height = 0.5 * nrow(df_rmse) + 1.7, dpi = 150)
   ggsave(file.path(FIG, "fig_all_models_mae.png"),
-         bar(df, "mae", "Pooled MAE(log10), all models - rewards the MEDIAN (lower is better)",
-             "MAE (log10)"), width = 8.5, height = 0.5 * nrow(df) + 1.5, dpi = 150)
+         bar_shape(df, "mae", "Pooled MAE(log10), all models - rewards the MEDIAN (lower is better)",
+             "MAE (log10)"), width = 9, height = 0.5 * nrow(df) + 1.7, dpi = 150)
   cat("fig_all_models_rmse.png (mean-models) + fig_all_models_mae.png (all) written\n")
   cat("\n== pooled error summary (log10) ==\n")
   print(round(df[order(df$rmse), c("rmse", "mae")], 3))

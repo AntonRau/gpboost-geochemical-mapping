@@ -39,6 +39,7 @@ qparams <- list(learning_rate = 0.05, max_depth = 3L,
 ## that crashed gpboost); "gaussian_estimate" estimates once on the Gaussian GP, clamped+snapped.
 SHAPE <- resolve_matern_shape(coords(mc), mc$y_log10, SHAPE_SOURCE)
 cat(sprintf("Quantile-GPBoost+cov: using Matern nu = %.2f (SHAPE_SOURCE = %s)\n", SHAPE, SHAPE_SOURCE))
+record_shape("qgpboostcov", if (SHAPE_SOURCE == "fixed_32") "fixed" else "estimated", SHAPE)
 
 ## build a quantile GPModel with the FIXED shape; optionally seed frozen cov pars
 .cov_warned <- FALSE
