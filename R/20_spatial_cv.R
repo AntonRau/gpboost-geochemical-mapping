@@ -116,7 +116,10 @@ for (m in MODELS) for (sc in c("random", "spatial")) {
 write.csv(res, file.path(OUT_DIR, "spatial_cv_metrics.csv"), row.names = FALSE)
 
 ## ---- figures ---------------------------------------------------------------
-SC_PAL <- c(`random 80/20` = "#0072B2", `spatial block + buffer` = "#E69F00")
+## CV-scheme colours: a DISTINCT pair (teal / purple), NOT the blue/orange used in the
+## diagnostics bars for the Matern shape source -- so the same two colours never carry two
+## meanings across the figure suite. (The folds map keeps the conventional train=blue/test=orange.)
+SC_PAL <- c(`random 80/20` = "#44AA99", `spatial block + buffer` = "#AA4499")
 if (requireNamespace("ggplot2", quietly = TRUE)) {
   library(ggplot2)
   FIG <- file.path(OUT_DIR, "figures"); dir.create(FIG, showWarnings = FALSE, recursive = TRUE)
@@ -126,9 +129,11 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {
   relabel <- function(x) factor(x, levels = c("random", "spatial"),
                                 labels = c("random 80/20", "spatial block + buffer"))
 
-  ## (1 + 2) grouped bars: RMSE and MAE, random vs spatial per model
-  metric_bar <- function(metric, ttl, ylab, file) {
-    d <- res[, c("model", "scheme", metric)]
+  ## (1 + 2) grouped bars: RMSE and MAE, random vs spatial per model.
+  ## Split by data group so a bar never mixes location-only with covariate models.
+  metric_bar <- function(metric, ttl, ylab, file, models) {
+    d <- res[res$model %in% models, c("model", "scheme", metric)]
+    if (!nrow(d)) return(invisible())
     ord <- d$model[d$scheme == "random"][order(d[d$scheme == "random", metric])]
     d$model <- factor(d$model, levels = rev(ord)); d$scheme <- relabel(d$scheme)
     p <- ggplot(d, aes(model, .data[[metric]], fill = scheme)) +
@@ -145,10 +150,18 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {
     ggsave(file.path(FIG, file), p, width = 8.5, height = 4.8, dpi = 150)
     cat(file, "written\n")
   }
-  metric_bar("rmse_log10", "Random vs. spatial-block cross-validation (RMSE)",
-             "Pooled RMSE (log10, lower is better)", "fig_spatial_cv_rmse.png")
-  metric_bar("mae_log10",  "Random vs. spatial-block cross-validation (MAE)",
-             "Pooled MAE (log10, lower is better)",  "fig_spatial_cv_mae.png")
+  LOC_M <- c("GP", "GP (est. shape)", "IDW", "GPBoost")   # coordinates only
+  COV_M <- c("GP + cov", "GPBoost + cov")                 # terrain + Sentinel
+  metric_bar("rmse_log10", "Random vs. spatial-block CV (RMSE) -- location-only models",
+             "Pooled RMSE (log10, lower is better)", "fig_spatial_cv_rmse_loconly.png", LOC_M)
+  metric_bar("mae_log10",  "Random vs. spatial-block CV (MAE) -- location-only models",
+             "Pooled MAE (log10, lower is better)",  "fig_spatial_cv_mae_loconly.png",  LOC_M)
+  if (any(COV_M %in% res$model)) {
+    metric_bar("rmse_log10", "Random vs. spatial-block CV (RMSE) -- covariate models",
+               "Pooled RMSE (log10, lower is better)", "fig_spatial_cv_rmse_cov.png", COV_M)
+    metric_bar("mae_log10",  "Random vs. spatial-block CV (MAE) -- covariate models",
+               "Pooled MAE (log10, lower is better)",  "fig_spatial_cv_mae_cov.png",  COV_M)
+  }
 
   ## (3) map of one spatial fold -- shows the blocks and the buffer
   r0 <- folds_spatial[folds_spatial$rep_id == 0, ]

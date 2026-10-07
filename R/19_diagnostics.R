@@ -189,15 +189,16 @@ perf_fig <- function(m) {
   em <- ggplot(agg, aes(X / 1000, Y / 1000, colour = le)) + geom_point(size = .9) +
     coord_equal() + scale_colour_gradient2(name = "log10(pred / obs)", limits = c(-lim, lim),
       low = "#2166AC", mid = "grey92", high = "#B2182B") +
-    labs(title = "Where does the model miss? (red = overprediction)", x = XLAB, y = YLAB) + map_theme
+    labs(title = "Residuals (red = over-pred.)", x = XLAB, y = YLAB) + map_theme
   fold <- aggregate(le ~ repeat_id, h, function(e) sqrt(mean(e^2)))
   names(fold)[2] <- "rmse_log10"
   fr <- ggplot(fold, aes(repeat_id, rmse_log10)) +
     geom_line(colour = col, linewidth = .6) + geom_point(size = 1.4, colour = col) +
     labs(title = "RMSE by fold", x = "Random split repeat", y = "RMSE (log10)") + base_theme
-  (sc | em | fr) + patchwork::plot_annotation(
-    title = paste0(m$title, shp_suffix(reg_shapekey[m$key])),
-    theme = theme(plot.title = element_text(face = "bold")))
+  ((sc | em | fr) & theme(plot.title = element_text(size = 9.5))) +
+    patchwork::plot_annotation(
+      title = paste0(m$title, shp_suffix(reg_shapekey[m$key])),
+      theme = theme(plot.title = element_text(face = "bold", size = 12)))
 }
 for (m in REG)
   ggsave(file.path(FIG, sprintf("fig04_heldout_perf_%s.png", gsub("[^A-Za-z0-9]", "", m$key))),
@@ -239,7 +240,8 @@ surf_only <- function(m) {
   ggplot(df, aes(X / 1000, Y / 1000, fill = ppm)) + geom_raster() +
     geom_point(data = loc, aes(X / 1000, Y / 1000), size = .1,
                colour = "white", alpha = .4, inherit.aes = FALSE) +
-    coord_equal() + scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)", limits = ppm_lims) +
+    coord_equal() + scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)", limits = ppm_lims,
+      breaks = c(1, 10, 100, 1000, 10000), labels = c("1", "10", "100", "1k", "10k")) +
     labs(title = paste0(m$title, shp_suffix(reg_shapekey[m$key])), x = NULL, y = NULL) + map_theme
 }
 ncol6 <- min(length(REG), 3)
@@ -256,7 +258,7 @@ if (length(REG_SD)) {
   sd_panel <- function(m) {
     df <- GRID[[m$key]]; df$sdv <- df[[m$sd]]
     ggplot(df, aes(X / 1000, Y / 1000, fill = sdv)) + geom_raster() + coord_equal() +
-      scale_fill_viridis_c(option = "magma", name = "SD (log10)", limits = sd_lims) +
+      scale_fill_viridis_c(option = "magma", name = "SD (log10)", limits = sd_lims, n.breaks = 4) +
       labs(title = paste0(m$title, shp_suffix(reg_shapekey[m$key])), x = NULL, y = NULL) + map_theme
   }
   ncol7 <- min(length(REG_SD), 3)
@@ -296,8 +298,9 @@ perf_panel <- function(pred_file, title, col = ACCENT) {
   fr <- ggplot(fold, aes(repeat_id, rmse_log10)) +
     geom_line(colour = col, linewidth = .6) + geom_point(size = 1.4, colour = col) +
     labs(title = "RMSE by fold", x = "Random split repeat", y = "RMSE (log10)") + base_theme
-  (sc | em | fr) + patchwork::plot_annotation(
-    title = title, theme = theme(plot.title = element_text(face = "bold")))
+  ((sc | em | fr) & theme(plot.title = element_text(size = 9.5))) +
+    patchwork::plot_annotation(
+      title = title, theme = theme(plot.title = element_text(face = "bold", size = 12)))
 }
 
 ## ---- Matern-estimate-shape GP (fig10) -------------------------------------
@@ -325,22 +328,26 @@ gpboost_block <- function(suffix, title, col) {
     s <- ggplot(gb, aes(X / 1000, Y / 1000, fill = .data[[ppmc]])) + geom_raster() +
       geom_point(data = model, aes(X / 1000, Y / 1000), size = .1,
                  colour = "white", alpha = .4, inherit.aes = FALSE) +
-      coord_equal() + scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)") +
-      labs(title = paste(title, "- prediction"), x = XLAB, y = YLAB) + map_theme
+      coord_equal() + scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)",
+        breaks = c(1, 10, 100, 1000, 10000), labels = c("1", "10", "100", "1k", "10k")) +
+      labs(title = "Prediction (Cu ppm)", x = XLAB, y = YLAB) + map_theme
     panels <- s
     if (!is.null(gb[[sdc]]) && any(is.finite(gb[[sdc]]))) {
       u <- ggplot(gb, aes(X / 1000, Y / 1000, fill = .data[[sdc]])) + geom_raster() +
-        coord_equal() + scale_fill_viridis_c(option = "magma", name = "SD (log10)") +
-        labs(title = "predictive uncertainty", x = XLAB, y = YLAB) + map_theme
+        coord_equal() + scale_fill_viridis_c(option = "magma", name = "SD (log10)", n.breaks = 3) +
+        labs(title = "Predictive SD", x = XLAB, y = YLAB) + map_theme
       panels <- s | u
     }
-    ggsave(file.path(FIG, sprintf("fig12_gpboost_surface%s.png", tag)), panels,
-           width = 11, height = 5, dpi = 150)
+    ggsave(file.path(FIG, sprintf("fig12_gpboost_surface%s.png", tag)),
+           panels + patchwork::plot_annotation(title = title,
+             theme = theme(plot.title = element_text(face = "bold", size = 12))),
+           width = 11, height = 5.4, dpi = 150)
     cat(sprintf("fig12_gpboost_surface%s.png written\n", tag))
   }
   if (have(impf)) {
     imp <- read.csv(file.path(OUT_DIR, impf))
     gcol <- intersect(c("Gain", "gain"), names(imp))[1]
+    imp[[gcol]] <- 100 * imp[[gcol]]                 # gpb.importance returns a fraction -> percent
     imp <- imp[order(imp[[gcol]]), ]; imp$Feature <- factor(imp$Feature, levels = imp$Feature)
     p <- ggplot(imp, aes(Feature, .data[[gcol]])) + geom_col(fill = col, width = .7) + coord_flip() +
       labs(title = paste(title, "- feature gain"), x = NULL, y = "Gain (%)") + base_theme
