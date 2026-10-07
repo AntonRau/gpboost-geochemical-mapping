@@ -14,7 +14,7 @@ variance**, which IDW cannot.
 
 ## Layout
 
-Scripts are numbered 00–19 in run order (no gaps). `00_setup` and `02_load_data`
+Scripts are numbered 00–21 in run order (no gaps). `00_setup` and `02_load_data`
 are infrastructure sourced by the others; the rest are pipeline steps.
 
 ```
@@ -31,7 +31,9 @@ R/
   09_quantile_gp.R         # quantile-regression GP (τ 0.25/0.75, IQR + posterior SE)
   10_gpboost.R             # GPBoost: boosted trees on coordinates + Matérn GP
   11_gpboost_quantile.R    # quantile GPBoost (boosted mean × asymmetric-Laplace GP)
-  12_extract_covariates.R  # terrain (DEM) + Sentinel indices at localities + grid (needs terra)
+  12_extract_covariates.R  # terrain (DEM) + 12 Sentinel indices + 5 Sentinel PCA bands at
+                           #   localities + grid (needs terra); also the covariate/element-vs-Cu
+                           #   correlation tables + the predictor-contrast figure
   13_gp_cov.R              # GP + covariates in the linear mean
   14_gpboost_cov.R         # GPBoost + covariates (FEATURES toggle: all/pca/elevation/coords)
   15_quantile_gp_cov.R     # quantile GP + covariates
@@ -40,11 +42,12 @@ R/
   18_plot.R                # GP prediction / uncertainty / GP−IDW difference maps
   19_diagnostics.R         # full figure suite (cross-model registry + per-model + comparison bars)
   20_spatial_cv.R          # second evaluation: spatially buffered block CV vs random CV
+  21_geologic_validation.R # overlay predicted Cu with the independent interpretation shapefiles
 functions/
   gp_helpers.R             # metrics(), fit_gp(), make_X(), resolve_matern_shape()
   build_grid.R             # regular prediction grid at GRID_M metres, masked to the quadrangle
   idw.R                    # native inverse-distance-weighting predictor
-  covariates.R             # load/merge terrain+Sentinel covariates, standardise, design matrices
+  covariates.R             # terrain + Sentinel (+ PCA) covariates: load/merge, standardise, X
   spatial_folds.R          # spatially buffered block cross-validation folds
 data/
   raw/                     # raw case-study CSV (source of the target)
@@ -63,6 +66,15 @@ All inputs live in `data/` (see `data/README.md`):
 - `data/processed/prediction_grid.csv` — the 100 m query grid (with IDW predictions).
 - `data/processed/pooled_metrics.csv` — the IDW baseline metrics.
 - `data/processed/sentinel_indices_at_localities.csv` — optional covariates for `X`.
+- `data/processed/covariate_cu_correlations.csv` — Pearson/Spearman of each terrain + Sentinel
+  covariate vs log10(Cu), written by `12_extract_covariates.R`.
+- `data/processed/element_cu_correlations.csv` — Spearman (+ log-Pearson) of the co-located
+  geochemical elements vs log10(Cu), written by `12_extract_covariates.R`.
+
+Two figures accompany the covariate analysis (in `output/figures/`, written by `12`):
+`fig_covariate_cu_correlation.png` (terrain + Sentinel vs Cu, Sentinel bands labelled by what they
+measure, not `s2_01..s2_12`) and `fig_cu_predictor_contrast.png` (the strong co-located elements
+V/Ni/Fe/Ag… vs the near-zero terrain/Sentinel covariates, Spearman, one scale).
 
 Paths resolve relative to the project root, so open the project via its `.Rproj` file
 (RStudio then sets the working directory correctly). The one-time verification in

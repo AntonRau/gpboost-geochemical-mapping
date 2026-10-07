@@ -11,11 +11,27 @@
 ## reused on the held-out / grid rows -- no leakage.
 
 COV_TERRAIN  <- c("elevation", "slope", "northness", "eastness", "tpi", "tri", "roughness")
-COV_SENTINEL <- sprintf("s2_%02d", 1:12)
-COV_ALL      <- c(COV_TERRAIN, COV_SENTINEL)
+COV_SENTINEL <- sprintf("s2_%02d", 1:12)        # the 12 Sentinel-2 index bands
+COV_PCA      <- sprintf("pca_%02d", 1:5)         # the 5 provided Sentinel-2 PCA bands
 
 .cov_loc_path  <- function() file.path(PROC_DIR, "covariates_at_localities.csv")
 .cov_grid_path <- function() file.path(PROC_DIR, "covariates_at_grid.csv")
+
+## Include the provided Sentinel PCA stack in the covariate set when (a) requested and (b)
+## actually present in the covariate table (i.e. 12_extract_covariates.R was run with PCA).
+## Set COV_USE_PCA <- FALSE before sourcing a model script to drop it again. COV_ALL is
+## resolved once here, so every *_cov model (13-17) picks up the same set consistently.
+if (!exists("COV_USE_PCA")) COV_USE_PCA <- TRUE
+.cov_has_pca <- function() {
+  if (!exists("PROC_DIR") || !file.exists(.cov_loc_path())) return(FALSE)
+  hdr <- tryCatch(names(utils::read.csv(.cov_loc_path(), nrows = 1, check.names = FALSE)),
+                  error = function(e) character(0))
+  all(COV_PCA %in% hdr)
+}
+COV_ALL <- c(COV_TERRAIN, COV_SENTINEL, if (isTRUE(COV_USE_PCA) && .cov_has_pca()) COV_PCA)
+if (isTRUE(COV_USE_PCA) && !.cov_has_pca())
+  message("covariates.R: Sentinel PCA bands not in covariates_at_localities.csv ",
+          "-> using terrain + Sentinel only. Re-run 12_extract_covariates.R to add them.")
 
 .read_cov <- function(path) {
   if (!file.exists(path))

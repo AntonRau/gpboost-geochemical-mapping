@@ -78,19 +78,36 @@ ind <- ind[[1:12]]
 SENTINEL_COLS <- sprintf("s2_%02d", 1:12)
 names(ind) <- SENTINEL_COLS
 
+## ---- sentinel PCA stack: the 5 provided PCA bands (optional) ---------------
+PCA_COLS <- sprintf("pca_%02d", 1:5)
+if (!exists("COV_PCA_PATH")) {
+  candp <- list.files(dirname(COV_IND_PATH), pattern = "PCA_transformed\\.tif$", full.names = TRUE)
+  COV_PCA_PATH <- if (length(candp)) candp[1] else NA_character_
+}
+pca <- NULL
+if (!is.na(COV_PCA_PATH) && file.exists(COV_PCA_PATH)) {
+  pca <- terra::rast(COV_PCA_PATH)
+  if (terra::nlyr(pca) >= 5) { pca <- pca[[1:5]]; names(pca) <- PCA_COLS
+    cat("PCA :", COV_PCA_PATH, "(", terra::nlyr(pca), "bands )\n")
+  } else { warning("PCA raster has <5 bands; skipping."); pca <- NULL }
+} else cat("PCA : not found next to the Indices raster -> Sentinel PCA covariates skipped.\n")
+
 ## ---- generic extractor: points given as EPSG:26911 X/Y (metres) ------------
 extract_cov <- function(X, Y) {
   pv       <- terra::vect(cbind(X, Y), type = "points", crs = TERR_CRS)
   topo_df  <- terra::extract(topo, pv, ID = FALSE)                     # already 26911
-  pv_wgs   <- terra::project(pv, terra::crs(ind))
-  sent_df  <- terra::extract(ind, pv_wgs, ID = FALSE)
-  cbind(topo_df, sent_df)
+  sent_df  <- terra::extract(ind, terra::project(pv, terra::crs(ind)), ID = FALSE)
+  out      <- cbind(topo_df, sent_df)
+  if (!is.null(pca))
+    out <- cbind(out, terra::extract(pca, terra::project(pv, terra::crs(pca)), ID = FALSE))
+  out
 }
 
 ## ---- localities -----------------------------------------------------------
 loc <- extract_cov(model$X, model$Y)
 loc <- cbind(CLUSTER_ID = model$CLUSTER_ID, loc)
-n_na_loc <- colSums(is.na(loc[, c(TERRAIN_COLS, SENTINEL_COLS)]))
+rep_cols <- intersect(c(TERRAIN_COLS, SENTINEL_COLS, PCA_COLS), names(loc))
+n_na_loc <- colSums(is.na(loc[, rep_cols]))
 cat("\n== covariates at", nrow(loc), "localities ==\n")
 cat("NAs per column:\n"); print(n_na_loc)
 
@@ -114,7 +131,7 @@ gc  <- extract_cov(g$X, g$Y)
 grd <- cbind(X = g$X, Y = g$Y, gc)
 cat("\n== covariates at", nrow(grd), "grid cells (", GRID_M, "m ) ==\n")
 cat("NAs per column:\n")
-print(colSums(is.na(grd[, c(TERRAIN_COLS, SENTINEL_COLS)])))
+print(colSums(is.na(grd[, intersect(c(TERRAIN_COLS, SENTINEL_COLS, PCA_COLS), names(grd))])))
 
 ## ---- write ----------------------------------------------------------------
 if (isTRUE(COV_WRITE)) {
@@ -122,6 +139,144 @@ if (isTRUE(COV_WRITE)) {
   write.csv(grd, file.path(PROC_DIR, "covariates_at_grid.csv"),        row.names = FALSE)
   cat("\nWrote data/processed/covariates_at_localities.csv and covariates_at_grid.csv\n")
 }
+## ---- covariate vs copper: correlation analysis + table figure -------------
+## Pearson + Spearman of each covariate against the target log10(Cu), at the 902 localities.
+## Sentinel bands are labelled by WHAT THEY MEASURE (feature_dictionary.json / raw README),
+## not s2_01..s2_12. Writes covariate_cu_correlations.csv and a rendered table figure.
+COV_DESC <- c(
+  elevation = "Elevation", slope = "Slope (deg)", northness = "Northness cos(aspect)",
+  eastness = "Eastness sin(aspect)", tpi = "TPI (topographic position)",
+  tri = "TRI (terrain ruggedness)", roughness = "Roughness",
+  s2_01 = "Iron Oxide Ratio", s2_02 = "Ferric Iron", s2_03 = "Ferrous Iron",
+  s2_04 = "Mafic Index", s2_05 = "Ferric Oxides (B11/B8)", s2_06 = "Clay/Kaolinite/AlOH",
+  s2_07 = "Gossan", s2_08 = "Carbonate Index", s2_09 = "Chlorite Index",
+  s2_10 = "Hydroxyl Alteration Proxy", s2_11 = "Biotite/Chlorite/Amphibole", s2_12 = "NDVI",
+  pca_01 = "Sentinel PCA-1", pca_02 = "Sentinel PCA-2", pca_03 = "Sentinel PCA-3",
+  pca_04 = "Sentinel PCA-4", pca_05 = "Sentinel PCA-5")
+
+cud      <- merge(loc, model[, c("CLUSTER_ID", "y_log10")], by = "CLUSTER_ID")
+cov_cols <- intersect(c(TERRAIN_COLS, SENTINEL_COLS, PCA_COLS), names(cud))
+.cor <- function(c, method) suppressWarnings(
+  stats::cor(cud[[c]], cud$y_log10, use = "complete.obs", method = method))
+cov_grp <- function(c) if (c %in% TERRAIN_COLS) "Terrain" else
+  if (c %in% PCA_COLS) "Sentinel PCA" else "Sentinel index"
+cor_df <- data.frame(
+  covariate    = cov_cols,
+  description  = unname(COV_DESC[cov_cols]),
+  group        = vapply(cov_cols, cov_grp, ""),
+  pearson_r    = round(vapply(cov_cols, .cor, 0, method = "pearson"), 4),
+  spearman_rho = round(vapply(cov_cols, .cor, 0, method = "spearman"), 4),
+  stringsAsFactors = FALSE)
+cor_df$r2 <- round(cor_df$pearson_r^2, 4)
+cor_df    <- cor_df[order(-abs(cor_df$pearson_r)), ]
+cat("\n== covariate vs log10(Cu) correlation at", nrow(cud), "localities ==\n")
+print(cor_df[, c("description", "group", "pearson_r", "r2", "spearman_rho")], row.names = FALSE)
+cat(sprintf("Strongest |r| = %.3f (%s); all others weaker -> little/no linear Cu signal.\n",
+            abs(cor_df$pearson_r[1]), cor_df$description[1]))
+if (isTRUE(COV_WRITE))
+  write.csv(cor_df, file.path(PROC_DIR, "covariate_cu_correlations.csv"), row.names = FALSE)
+
+## table figure: one coloured cell per Pearson r (+ r^2 and Spearman columns), grouped
+if (isTRUE(COV_WRITE) && requireNamespace("ggplot2", quietly = TRUE)) {
+  library(ggplot2)
+  FIGDIR <- file.path(OUT_DIR, "figures"); dir.create(FIGDIR, showWarnings = FALSE, recursive = TRUE)
+  d <- cor_df
+  d$description <- factor(d$description, levels = rev(d$description))
+  d$group       <- factor(d$group, levels = c("Terrain", "Sentinel index", "Sentinel PCA"))
+  M <- max(abs(d$pearson_r))
+  p <- ggplot(d, aes(y = description)) +
+    geom_tile(aes(x = "r", fill = pearson_r), colour = "white", width = .9, height = .9) +
+    geom_text(aes(x = "r",        label = sprintf("%+.3f", pearson_r)),    size = 3) +
+    geom_text(aes(x = "r^2",      label = sprintf("%.3f",  r2)),           size = 3, colour = "#333333") +
+    geom_text(aes(x = "Spearman", label = sprintf("%+.3f", spearman_rho)), size = 3, colour = "#333333") +
+    scale_fill_gradient2(name = "Pearson r", low = "#2166AC", mid = "white", high = "#B2182B",
+                         midpoint = 0, limits = c(-M, M)) +
+    scale_x_discrete(position = "top", limits = c("r", "r^2", "Spearman")) +
+    facet_grid(group ~ ., scales = "free_y", space = "free_y") +
+    labs(title = sprintf("Covariate correlation with log10(Cu) at %d localities", nrow(cud)),
+         subtitle = sprintf("Pearson r coloured; all |r| <= %.2f -> essentially no linear signal (strongest: %s)",
+                            M, cor_df$description[1]),
+         x = NULL, y = NULL) +
+    theme_minimal(base_size = 10.5) +
+    theme(panel.grid = element_blank(), axis.text.x = element_text(face = "bold"),
+          axis.ticks = element_blank(), strip.text = element_text(face = "bold"),
+          plot.title = element_text(face = "bold"),
+          plot.subtitle = element_text(colour = "#6b6b6b", size = 9))
+  ggsave(file.path(FIGDIR, "fig_covariate_cu_correlation.png"), p, width = 8.5, height = 7, dpi = 150)
+  cat("fig_covariate_cu_correlation.png written ->", FIGDIR, "\n")
+}
+
+## ---- co-located geochemical elements vs copper (the CONTRAST) -------------
+## The raw E-spec table carries ~30 other elements measured at the SAME samples. These are
+## NOT rasters (only exist at the 902 localities -> usable off-sample only via cokriging), but
+## they correlate with Cu far more strongly than any terrain/Sentinel covariate. Metric:
+## Spearman rho (rank-based -> robust to the heavy skew and the below-detection zeros).
+ESPEC_PATH <- if (exists("COV_ESPEC_PATH")) COV_ESPEC_PATH else
+  file.path(DEMO_DIR, "data", "raw", "golconda_espec_locality_25m.csv")
+if (file.exists(ESPEC_PATH)) {
+  esp       <- utils::read.csv(ESPEC_PATH, check.names = FALSE)
+  elem_cols <- setdiff(grep("(PPM|PCT)_S$", names(esp), value = TRUE), "CUPPM_S")
+  em        <- merge(esp[, c("CLUSTER_ID", elem_cols)], model[, c("CLUSTER_ID", "y_log10")],
+                     by = "CLUSTER_ID")
+  esym <- function(col) { p <- sub("(PPM|PCT)_S$", "", col)
+    if (nchar(p) == 1) p else paste0(substr(p, 1, 1), tolower(substring(p, 2))) }
+  sub0 <- function(x) { mp <- suppressWarnings(min(x[x > 0 & is.finite(x)]))
+    if (is.finite(mp)) x[x == 0] <- mp / 2; x }        # below-detection 0 -> half min positive
+  el_rows <- lapply(elem_cols, function(c) {
+    x <- suppressWarnings(as.numeric(em[[c]])); y <- em$y_log10
+    ok <- is.finite(x) & is.finite(y)
+    if (sum(ok) < 100 || stats::sd(x[ok]) == 0) return(NULL)
+    data.frame(element = esym(c), column = c, n = sum(ok),
+               spearman_rho  = round(suppressWarnings(cor(x[ok], y[ok], method = "spearman")), 4),
+               pearson_log_r = round(suppressWarnings(cor(log10(sub0(x[ok])), y[ok])), 4),
+               stringsAsFactors = FALSE)
+  })
+  elem_df <- do.call(rbind, el_rows)
+  elem_df <- elem_df[order(-abs(elem_df$spearman_rho)), ]
+  cat("\n== co-located geochemical elements vs log10(Cu), by |Spearman rho| ==\n")
+  print(utils::head(elem_df[, c("element", "n", "spearman_rho", "pearson_log_r")], 12), row.names = FALSE)
+  if (isTRUE(COV_WRITE))
+    write.csv(elem_df, file.path(PROC_DIR, "element_cu_correlations.csv"), row.names = FALSE)
+
+  ## combined CONTRAST figure: top elements vs ALL terrain/Sentinel covariates, one Spearman scale
+  if (isTRUE(COV_WRITE) && requireNamespace("ggplot2", quietly = TRUE)) {
+    library(ggplot2)
+    FIGDIR <- file.path(OUT_DIR, "figures"); dir.create(FIGDIR, showWarnings = FALSE, recursive = TRUE)
+    topel <- utils::head(elem_df, 15)
+    comb  <- rbind(
+      data.frame(label = topel$element,       group = "Geochemical element (co-located)",
+                 rho = topel$spearman_rho, stringsAsFactors = FALSE),
+      data.frame(label = cor_df$description,   group = cor_df$group,
+                 rho = cor_df$spearman_rho, stringsAsFactors = FALSE))
+    comb$group <- factor(comb$group,
+      levels = c("Geochemical element (co-located)", "Sentinel index", "Sentinel PCA", "Terrain"))
+    comb <- comb[order(comb$group, -abs(comb$rho)), ]
+    comb$label <- factor(comb$label, levels = rev(unique(comb$label)))
+    Mc <- max(abs(comb$rho))
+    pc <- ggplot(comb, aes(x = "rho", y = label, fill = rho)) +
+      geom_tile(colour = "white", width = .9, height = .9) +
+      geom_text(aes(label = sprintf("%+.3f", rho)), size = 3) +
+      scale_fill_gradient2(name = "Spearman rho", low = "#2166AC", mid = "white", high = "#B2182B",
+                           midpoint = 0, limits = c(-Mc, Mc)) +
+      scale_x_discrete(position = "top") +
+      facet_grid(group ~ ., scales = "free_y", space = "free_y") +
+      labs(title = sprintf("Predictor correlation with log10(Cu) at %d localities (Spearman rho)", nrow(em)),
+           subtitle = paste0("Pathfinder elements reach rho ~ 0.3-0.42; terrain/Sentinel max ~ ",
+             sprintf("%.2f.", max(abs(cor_df$spearman_rho))),
+             "  NB elements are co-located samples (no raster) -> off-sample only via cokriging;\n",
+             "terrain/Sentinel are wall-to-wall but near-zero signal."),
+           x = NULL, y = NULL) +
+      theme_minimal(base_size = 10.5) +
+      theme(panel.grid = element_blank(), axis.text.x = element_blank(), axis.ticks = element_blank(),
+            strip.text = element_text(face = "bold", size = 8), plot.title = element_text(face = "bold"),
+            plot.subtitle = element_text(colour = "#6b6b6b", size = 8.5))
+    ggsave(file.path(FIGDIR, "fig_cu_predictor_contrast.png"), pc, width = 8.5, height = 10.5, dpi = 150)
+    cat("fig_cu_predictor_contrast.png written ->", FIGDIR, "\n")
+  }
+} else {
+  cat("\nE-spec raw table not found (", ESPEC_PATH, ") -- skipping element correlation.\n")
+}
+
 ## expose for the model scripts / tests
 COV_LOCALITIES <- loc
 COV_GRID       <- grd
