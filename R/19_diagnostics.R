@@ -783,36 +783,46 @@ if (have("elements_gpboost_importance.csv") && file.exists(RAW_CSV)) {
 }
 
 ## ---- (C4) quantile models: what changes from random to spatial CV ------------
+## Dumbbell per model: hollow = random 80/20, filled = spatial block CV; the spatial value is
+## labelled. Calibration is shown PER QUANTILE (where the ALD collapse actually happens).
 if (have("spatial_cv_quantile_metrics.csv")) {
   sq <- read.csv(file.path(OUT_DIR, "spatial_cv_quantile_metrics.csv"))
   SCP <- c(random = "#44AA99", spatial = "#AA4499")
   SCL <- c(random = "random 80/20", spatial = "spatial block + buffer")
   sq$grp <- factor(ifelse(sq$grp == "loc", "location-only", "with covariates"),
                    levels = c("location-only", "with covariates"))
-  sq$model <- factor(sq$model, levels = rev(unique(sq$model)))
-  long <- rbind(data.frame(sq[, c("model", "grp", "scheme")], what = "Coverage of [Q25, Q75]  (nominal 50 %)",
-                           v = 100 * sq$coverage_50, nominal = 50),
-                data.frame(sq[, c("model", "grp", "scheme")], what = "Median interval width Q75 - Q25 (log10)",
-                           v = sq$width_median, nominal = NA),
-                data.frame(sq[, c("model", "grp", "scheme")], what = "Mean pinball loss (log10)",
-                           v = sq$pinball_mean, nominal = NA))
-  long$what <- factor(long$what, levels = unique(long$what))
+  sq$model <- factor(sub(" \\+ cov", "", sq$model), levels = rev(unique(sub(" \\+ cov", "", sq$model))))
+  W <- c("P(y <= Q25)  [%]", "P(y <= Q75)  [%]", "Interval width Q75 - Q25", "Mean pinball loss")
+  mk <- function(col, w, scale, nominal, fmt)
+    data.frame(sq[, c("model", "grp", "scheme")], what = w, v = scale * sq[[col]], nominal = nominal,
+               lab = sprintf(fmt, scale * sq[[col]]))
+  long <- rbind(mk("p_below_q25", W[1], 100, 25, "%.0f"), mk("p_below_q75", W[2], 100, 75, "%.0f"),
+                mk("width_median", W[3], 1, NA, "%.2f"), mk("pinball_mean", W[4], 1, NA, "%.3f"))
+  long$what   <- factor(long$what, levels = W)
+  long$scheme <- factor(long$scheme, levels = c("random", "spatial"))
   seg <- reshape(long[, c("model", "grp", "what", "scheme", "v")], idvar = c("model", "grp", "what"),
                  timevar = "scheme", direction = "wide")
+  nom <- unique(long[!is.na(long$nominal), c("what", "nominal")])
   c4 <- ggplot(long, aes(v, model)) +
-    geom_vline(data = unique(long[!is.na(long$nominal), c("what", "nominal")]),
-               aes(xintercept = nominal), linetype = "dashed", colour = MUTED) +
+    geom_vline(data = nom, aes(xintercept = nominal), linetype = "dashed", colour = MUTED) +
     geom_segment(data = seg, aes(x = v.random, xend = v.spatial, y = model, yend = model),
-                 colour = "grey70", linewidth = .8,
-                 arrow = grid::arrow(length = grid::unit(5, "pt"), type = "closed")) +
-    geom_point(aes(colour = scheme), size = 2.8) +
+                 colour = "grey85", linewidth = 2.2, lineend = "round") +
+    geom_point(aes(colour = scheme, shape = scheme), size = 3, stroke = 1.3, fill = "white") +
+    geom_text(data = long[long$scheme == "spatial", ], aes(label = lab), vjust = -1.05,
+              size = 2.7, colour = INK) +
     scale_colour_manual(values = SCP, labels = SCL, name = NULL) +
-    facet_grid(grp ~ what, scales = "free", space = "free_y") +
-    labs(title = "Quantile models: what happens when we extrapolate (random -> spatial CV)",
-         subtitle = "arrow = random -> spatial. The ALD quantile models COLLAPSE (narrower intervals, coverage far below 50 %); the Gauss intervals stay near nominal",
+    scale_shape_manual(values = c(random = 21, spatial = 19), labels = SCL, name = NULL) +
+    scale_x_continuous(expand = expansion(mult = .12)) +
+    facet_grid(grp ~ what, scales = "free_x", switch = "y") +
+    labs(title = "Quantile models when extrapolating: random vs spatial-block CV",
+         subtitle = "hollow = random 80/20, filled = spatial (value labelled); dashed = nominal. ALD = asymmetric Laplace, Gauss = mu +- 0.674 x predictive SD",
          x = NULL, y = NULL) +
-    base_theme + theme(strip.text = element_text(face = "bold", size = 9), panel.spacing = grid::unit(1, "lines"))
-  ggsave(fig_file("fig_spatial_cv_quantile_shift.png"), c4, width = 13.5, height = 5.4, dpi = 150)
+    base_theme + theme(strip.text = element_text(face = "bold", size = 9.5, colour = INK),
+                       strip.placement = "outside", strip.text.y.left = element_text(angle = 0),
+                       panel.spacing.x = grid::unit(1.4, "lines"), panel.spacing.y = grid::unit(1, "lines"),
+                       panel.grid.major.y = element_blank(),
+                       panel.grid.major.x = element_line(colour = "#efefef", linewidth = .3))
+  ggsave(fig_file("fig_spatial_cv_quantile_shift.png"), c4, width = 14, height = 5.2, dpi = 150)
   cat("fig_spatial_cv_quantile_shift.png written\n")
 }
 
