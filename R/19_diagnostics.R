@@ -1,19 +1,21 @@
 ## 19_diagnostics.R -- the complete figure suite (merge of the old 08_diagnostics and
 ## 13_diagnostics_extra). Two parts:
-##   PART A: a model registry drives the cross-model figures, so every point-prediction
-##           model flows into every comparison figure automatically (included only if its
-##           output CSVs exist -> degrades gracefully when some models have not run).
+##   PART A: a model registry drives the cross-model figures. EVERY comparison figure is
+##           produced once per DATA GROUP -- location-only (coordinates) vs covariate
+##           (terrain + Sentinel) -- so a figure NEVER compares models trained on different
+##           data. Included only if the output CSVs exist (degrades gracefully).
 ##   PART B: per-model diagnostics for the Matern-shape GP, the GPBoost models and the
-##           quantile models, plus the pooled RMSE / MAE / pinball comparison bars.
+##           quantile models, plus the pooled RMSE / MAE / pinball comparison bars (per group).
 ##
-## Figures in output/figures/:
+## Figures in output/figures/ ( _loconly = coords only, _cov = terrain + Sentinel ):
 ##   fig01_copper_overview.png        fig02_holdout_design.png      fig03_support.png
-##   fig04_heldout_perf_<key>.png     fig05_error_by_distance.png   fig06_surfaces_compare.png
-##   fig07_uncertainty_compare.png
+##   fig04_heldout_perf_<key>.png     fig05_error_by_distance_{loconly,cov}.png
+##   fig06_surfaces_{loconly,cov}.png fig07_uncertainty_{loconly,cov}.png
 ##   fig10_maternshape_perf.png
 ##   fig11_quantile_surfaces[_cov].png   fig11_quantile_se[_cov].png  fig11_quantile_calibration[_cov].png
 ##   fig12_gpboost_perf[_cov].png        fig12_gpboost_surface[_cov].png  fig12_gpboost_importance[_cov].png
-##   fig_all_models_rmse.png (mean-models)  fig_all_models_mae.png (all)  fig_quantile_pinball.png
+##   fig_models_{loconly,cov}_rmse.png   fig_models_{loconly,cov}_mae.png
+##   fig_quantile_scorecard_{loconly,cov}.png  (pinball per tau + calibration + width + crossing)
 
 source("R/02_load_data.R")
 source("functions/gp_helpers.R")
@@ -117,6 +119,13 @@ if (!length(REG)) stop("No model outputs found in ", OUT_DIR, " -- run the model
 KEYS <- vapply(REG, `[[`, "", "key")
 cat("Cross-model figures will include:", paste(KEYS, collapse = ", "), "\n")
 
+## Models split by INPUT DATA, so a comparison figure never mixes the two: location-only
+## models (coordinates only) vs covariate models (terrain + Sentinel). Each cross-model
+## figure below is produced once per group -> never compares different-data models.
+LOC_KEYS <- c("GP", "IDW", "GPBoost")                       # coordinates only
+REG_LOC  <- Filter(function(m) m$key %in% LOC_KEYS, REG)
+REG_COV  <- Filter(function(m) !(m$key %in% LOC_KEYS), REG)  # terrain + Sentinel
+
 hull <- sf::st_convex_hull(sf::st_union(
   sf::st_as_sf(loc, coords = c("X", "Y"), crs = 26911)))
 add_support <- function(df) {
@@ -215,24 +224,30 @@ for (r in sort(unique(rs$rep_id))) {
   nt  <- rbind(nt, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID, nearest_train_m = d))
 }
 brks <- c(0, 50, 100, 150, 200, 300, 500, Inf); labs_mid <- c(25, 75, 125, 175, 250, 400, 700)
-ed <- data.frame()
-for (m in REG) {
-  h <- read.csv(file.path(OUT_DIR, m$heldout))
-  h <- merge(h, nt, by = c("repeat_id", "CLUSTER_ID"))
-  h$le  <- log10(h$predicted_ppm / h$observed_ppm)
-  h$bin <- cut(h$nearest_train_m, breaks = brks, include.lowest = TRUE, labels = FALSE)
-  agg <- aggregate(le ~ bin, h, function(e) sqrt(mean(e^2)))
-  agg$model <- m$key; agg$dist_m <- labs_mid[agg$bin]; ed <- rbind(ed, agg)
+## one figure per data group (location-only / covariate) -- never mixes different-data models
+fig05_build <- function(reg, file, grouplab) {
+  if (!length(reg)) return(invisible())
+  keys <- vapply(reg, `[[`, "", "key"); ed <- data.frame()
+  for (m in reg) {
+    h <- read.csv(file.path(OUT_DIR, m$heldout))
+    h <- merge(h, nt, by = c("repeat_id", "CLUSTER_ID"))
+    h$le  <- log10(h$predicted_ppm / h$observed_ppm)
+    h$bin <- cut(h$nearest_train_m, breaks = brks, include.lowest = TRUE, labels = FALSE)
+    agg <- aggregate(le ~ bin, h, function(e) sqrt(mean(e^2)))
+    agg$model <- m$key; agg$dist_m <- labs_mid[agg$bin]; ed <- rbind(ed, agg)
+  }
+  names(ed)[names(ed) == "le"] <- "rmse_log10"; ed$model <- factor(ed$model, levels = keys)
+  p <- ggplot(ed, aes(dist_m, rmse_log10, colour = model, shape = model)) +
+    geom_line(linewidth = .8) + geom_point(size = 2.4) +
+    scale_colour_manual(values = PAL[keys], name = NULL) +
+    scale_shape_manual(values = SHP[keys], name = NULL) +
+    labs(title = sprintf("Held-out error vs. distance to nearest training locality -- %s", grouplab),
+         subtitle = "Lower is better; large distances are where covariates could in principle help",
+         x = "Distance to nearest training locality (m)", y = "RMSE (log10)") + base_theme
+  ggsave(file.path(FIG, file), p, width = 8.5, height = 5.2, dpi = 150); cat(file, "written\n")
 }
-names(ed)[names(ed) == "le"] <- "rmse_log10"; ed$model <- factor(ed$model, levels = KEYS)
-p_ed <- ggplot(ed, aes(dist_m, rmse_log10, colour = model, shape = model)) +
-  geom_line(linewidth = .8) + geom_point(size = 2.4) +
-  scale_colour_manual(values = PAL[KEYS], name = NULL) +
-  scale_shape_manual(values = SHP[KEYS], name = NULL) +
-  labs(title = "Held-out error vs. distance to nearest training locality",
-       subtitle = "Lower is better; large distances are where covariates could in principle help",
-       x = "Distance to nearest training locality (m)", y = "RMSE (log10)") + base_theme
-ggsave(file.path(FIG, "fig05_error_by_distance.png"), p_ed, width = 8.5, height = 5.2, dpi = 150)
+fig05_build(REG_LOC, "fig05_error_by_distance_loconly.png", "location-only models")
+fig05_build(REG_COV, "fig05_error_by_distance_cov.png",     "covariate models")
 
 ## ---- fig 06: all mean surfaces side by side (shared scale) -----------------
 surf_only <- function(m) {
@@ -244,14 +259,22 @@ surf_only <- function(m) {
       breaks = c(1, 10, 100, 1000, 10000), labels = c("1", "10", "100", "1k", "10k")) +
     labs(title = paste0(m$title, shp_suffix(reg_shapekey[m$key])), x = NULL, y = NULL) + map_theme
 }
-ncol6 <- min(length(REG), 3)
-ggsave(file.path(FIG, "fig06_surfaces_compare.png"),
-       patchwork::wrap_plots(lapply(REG, surf_only), ncol = ncol6, guides = "collect") +
-         patchwork::plot_annotation(title = "Predicted copper surface by model (shared colour scale)",
-           theme = theme(plot.title = element_text(face = "bold", size = 11))),
-       width = 5.4 * ncol6, height = 5 * ceiling(length(REG) / ncol6), dpi = 150)
+## one surface grid per data group (location-only / covariate); shared ppm scale across both
+fig06_build <- function(reg, file, grouplab) {
+  if (!length(reg)) return(invisible())
+  nc <- min(length(reg), 3)
+  ggsave(file.path(FIG, file),
+         patchwork::wrap_plots(lapply(reg, surf_only), ncol = nc, guides = "collect") +
+           patchwork::plot_annotation(
+             title = sprintf("Predicted copper surface -- %s (shared colour scale)", grouplab),
+             theme = theme(plot.title = element_text(face = "bold", size = 11))),
+         width = 5.4 * nc, height = 5 * ceiling(length(reg) / nc), dpi = 150)
+  cat(file, "written\n")
+}
+fig06_build(REG_LOC, "fig06_surfaces_loconly.png", "location-only models")
+fig06_build(REG_COV, "fig06_surfaces_cov.png",     "covariate models")
 
-## ---- fig 07: predictive uncertainty, all models that yield an SD -----------
+## ---- fig 07: predictive uncertainty, per data group (models that yield an SD) ----------
 REG_SD <- Filter(function(m) !is.na(m$sd) && any(is.finite(GRID[[m$key]][[m$sd]])), REG)
 if (length(REG_SD)) {
   sd_lims <- range(unlist(Map(function(m) GRID[[m$key]][[m$sd]], REG_SD)), na.rm = TRUE, finite = TRUE)
@@ -261,13 +284,20 @@ if (length(REG_SD)) {
       scale_fill_viridis_c(option = "magma", name = "SD (log10)", limits = sd_lims, n.breaks = 4) +
       labs(title = paste0(m$title, shp_suffix(reg_shapekey[m$key])), x = NULL, y = NULL) + map_theme
   }
-  ncol7 <- min(length(REG_SD), 3)
-  ggsave(file.path(FIG, "fig07_uncertainty_compare.png"),
-         patchwork::wrap_plots(lapply(REG_SD, sd_panel), ncol = ncol7, guides = "collect") +
-           patchwork::plot_annotation(
-             title = "Predictive uncertainty by model (the value over IDW, which yields no SD)",
-             theme = theme(plot.title = element_text(face = "bold", size = 11))),
-         width = 5.4 * ncol7, height = 5 * ceiling(length(REG_SD) / ncol7), dpi = 150)
+  fig07_build <- function(reg_sd, file, grouplab) {
+    if (!length(reg_sd)) return(invisible())
+    nc <- min(length(reg_sd), 3)
+    ggsave(file.path(FIG, file),
+           patchwork::wrap_plots(lapply(reg_sd, sd_panel), ncol = nc, guides = "collect") +
+             patchwork::plot_annotation(title = sprintf("Predictive uncertainty -- %s", grouplab),
+               theme = theme(plot.title = element_text(face = "bold", size = 11))),
+           width = 5.4 * nc, height = 5 * ceiling(length(reg_sd) / nc), dpi = 150)
+    cat(file, "written\n")
+  }
+  fig07_build(Filter(function(m) m$key %in% LOC_KEYS, REG_SD),
+              "fig07_uncertainty_loconly.png", "location-only models (IDW yields no SD)")
+  fig07_build(Filter(function(m) !(m$key %in% LOC_KEYS), REG_SD),
+              "fig07_uncertainty_cov.png", "covariate models")
 }
 
 ## ===========================================================================
@@ -432,18 +462,19 @@ quantile_block("quantile_gp_cov_prediction_grid.csv", "quantile_gp_cov_heldout_p
 ## ---- pooled comparison: RMSE + MAE (mean-prediction models), pinball (quantile) --
 ## The quantile models produce only an interval (Q25/Q75), no point prediction, so they are
 ## NOT in the point-accuracy bars -- their score is the pinball loss below.
-rows <- list()
+## each model tagged by its data group (loc / cov) so the bars are split -> never mixed
+rows <- list(); grp_of <- character(0)
 add2 <- function(name, obs, predlog) {
   d <- predlog - log10(obs); rows[[name]] <<- c(rmse = sqrt(mean(d^2)), mae = mean(abs(d))) }
-addf <- function(name, f) if (have(f)) { hh <- read.csv(file.path(OUT_DIR, f))
-  add2(name, hh$observed_ppm, log10(hh$predicted_ppm)) }
-addf("GP (Matern 3/2)",      "gp_random_heldout_predictions.csv")
-addf("GP (est. shape)",      "gp_maternshape_heldout_predictions.csv")
-addf("GP + cov",             "gp_cov_heldout_predictions.csv")
-addf("GPBoost",              "gpboost_heldout_predictions.csv")
-addf("GPBoost + cov",        "gpboost_cov_heldout_predictions.csv")
-addf("GP (cov mean+kernel)", "gp_kernelcov_heldout_predictions.csv")
-addf("IDW",                  "idw_random_heldout_predictions.csv")
+addf <- function(name, f, grp) if (have(f)) { hh <- read.csv(file.path(OUT_DIR, f))
+  add2(name, hh$observed_ppm, log10(hh$predicted_ppm)); grp_of[name] <<- grp }
+addf("GP (Matern 3/2)",      "gp_random_heldout_predictions.csv",      "loc")
+addf("GP (est. shape)",      "gp_maternshape_heldout_predictions.csv", "loc")
+addf("GPBoost",              "gpboost_heldout_predictions.csv",         "loc")
+addf("IDW",                  "idw_random_heldout_predictions.csv",      "loc")
+addf("GP + cov",             "gp_cov_heldout_predictions.csv",          "cov")
+addf("GPBoost + cov",        "gpboost_cov_heldout_predictions.csv",     "cov")
+addf("GP (cov mean+kernel)", "gp_kernelcov_heldout_predictions.csv",    "cov")
 
 ## generic horizontal bar: lowest value highlighted, direct labels
 bar <- function(d, metric, ttl, xlab) {
@@ -477,41 +508,132 @@ nfold <- function(f) if (have(f)) length(unique(read.csv(file.path(OUT_DIR, f))$
 foldnote <- function(n) if (is.na(n)) "" else sprintf("  (%d random-holdout repeats)", n)
 if (length(rows)) {
   M <- do.call(rbind, rows)
-  df <- data.frame(model = rownames(M), rmse = M[, "rmse"], mae = M[, "mae"])
+  df <- data.frame(model = rownames(M), rmse = M[, "rmse"], mae = M[, "mae"], stringsAsFactors = FALSE)
+  df$grp <- grp_of[df$model]
   ## attach each model's Matern shape source (for the bar fill)
   skey   <- function(nm) { k <- bar_shapekey[nm]; if (is.na(k)) "gp32" else unname(k) }
   df$shp <- vapply(df$model, function(nm) shp_cat(skey(nm)), character(1))
-  mean_note <- foldnote(nfold("gp_random_heldout_predictions.csv"))
-  ggsave(file.path(FIG, "fig_all_models_rmse.png"),
-         bar_shape(df, "rmse", "Pooled RMSE(log10), mean-prediction models - rewards the MEAN (lower is better)",
-             "RMSE (log10)", sub2 = mean_note), width = 9, height = 0.5 * nrow(df) + 1.7, dpi = 150)
-  ggsave(file.path(FIG, "fig_all_models_mae.png"),
-         bar_shape(df, "mae", "Pooled MAE(log10), mean-prediction models - rewards the MEDIAN (lower is better)",
-             "MAE (log10)", sub2 = mean_note), width = 9, height = 0.5 * nrow(df) + 1.7, dpi = 150)
-  cat("fig_all_models_rmse.png + fig_all_models_mae.png (mean-prediction models) written\n")
+  ## one RMSE + one MAE bar PER data group -> a figure never mixes location-only with covariates
+  bars_for <- function(sub, tag, grouplab, note_file) {
+    if (!nrow(sub)) return(invisible())
+    note <- foldnote(nfold(note_file))
+    ggsave(file.path(FIG, sprintf("fig_models_%s_rmse.png", tag)),
+           bar_shape(sub, "rmse", sprintf("Pooled RMSE(log10) -- %s (rewards the MEAN; lower is better)", grouplab),
+               "RMSE (log10)", sub2 = note), width = 9, height = 0.5 * nrow(sub) + 1.7, dpi = 150)
+    ggsave(file.path(FIG, sprintf("fig_models_%s_mae.png", tag)),
+           bar_shape(sub, "mae", sprintf("Pooled MAE(log10) -- %s (rewards the MEDIAN; lower is better)", grouplab),
+               "MAE (log10)", sub2 = note), width = 9, height = 0.5 * nrow(sub) + 1.7, dpi = 150)
+    cat(sprintf("fig_models_%s_rmse.png + fig_models_%s_mae.png written\n", tag, tag))
+  }
+  bars_for(df[df$grp == "loc", ], "loconly", "location-only models", "gp_random_heldout_predictions.csv")
+  bars_for(df[df$grp == "cov", ], "cov",     "covariate models",     "gp_cov_heldout_predictions.csv")
   cat("\n== pooled error summary (log10) ==\n")
   print(round(df[order(df$rmse), c("rmse", "mae")], 3))
 }
 
-## ---- pinball loss: the proper scoring rule for the quantile models ---------
-pb <- list()
-addpb <- function(name, f) if (have(f)) {
-  cv <- read.csv(file.path(OUT_DIR, f))
-  cols <- intersect(c("pinball_lo", "pinball_hi"), names(cv))
-  if (length(cols)) pb[[name]] <<- mean(rowMeans(cv[, cols, drop = FALSE]))
+## ---- quantile models: full scorecard (not just pinball) -------------------
+## Pinball alone hides HOW a quantile model is wrong. Per model (pooled held-out, same folds):
+##   accuracy    pinball loss at tau = 0.25 and 0.75 separately (proper scoring rule)
+##   calibration P(y <= Q25) vs 0.25, P(y <= Q75) vs 0.75, P(Q25 <= y <= Q75) vs 0.50
+##               (+- 2 binomial SE as a rough guide; held-out events overlap across folds)
+##   sharpness   median interval width Q75 - Q25 (log10) -- narrower is better ONLY if calibrated
+##   validity    share of crossing quantiles (Q75 < Q25) -- must be 0
+## "ALD" = asymmetric-Laplace quantile model; "Gauss" = q = mu + qnorm(tau) * predictive SD of
+## the Gaussian model. GP + Gauss vs Quantile GP isolates the distributional assumption;
+## GP + Gauss vs GPBoost + Gauss isolates what the trees add. Split by data group.
+QS <- list(
+  list(f = "quantile_gp_heldout_predictions.csv",           grp = "loc", lab = "Quantile GP"),
+  list(f = "quantile_gp_gauss_heldout_predictions.csv",     grp = "loc", lab = "GP"),
+  list(f = "quantile_gpboost_heldout_predictions.csv",      grp = "loc", lab = "GPBoost"),
+  list(f = "quantile_gp_cov_heldout_predictions.csv",       grp = "cov", lab = "Quantile GP + cov"),
+  list(f = "quantile_gp_cov_gauss_heldout_predictions.csv", grp = "cov", lab = "GP + cov"),
+  list(f = "quantile_gpboost_cov_heldout_predictions.csv",  grp = "cov", lab = "GPBoost + cov"))
+TAU_Q <- c(0.25, 0.75)
+pinb <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
+qrows <- list()
+for (s in QS) if (have(s$f)) {
+  h <- read.csv(file.path(OUT_DIR, s$f)); y <- h$observed_log10; lo <- h$qlo_log10; hi <- h$qhi_log10
+  meth <- if (!is.null(h$method)) h$method[1] else "ald"
+  lab  <- if (meth == "gaussian") paste(s$lab, "(Gauss)") else paste(s$lab, "(ALD)")
+  if (meth != "gaussian" && !grepl("^Quantile", lab)) lab <- paste("Quantile", lab)
+  qrows[[lab]] <- data.frame(model = lab, grp = s$grp, method = meth, n = length(y),
+    folds = length(unique(h$repeat_id)),
+    pinball_q25 = pinb(y, lo, TAU_Q[1]), pinball_q75 = pinb(y, hi, TAU_Q[2]),
+    pinball_mean = mean(c(pinb(y, lo, TAU_Q[1]), pinb(y, hi, TAU_Q[2]))),
+    p_below_q25 = mean(y <= lo), p_below_q75 = mean(y <= hi), coverage_50 = mean(y >= lo & y <= hi),
+    width_median = median(hi - lo), crossing = mean(hi < lo), stringsAsFactors = FALSE)
 }
-addpb("Quantile GP",            "quantile_gp_cv_summary.csv")
-addpb("Quantile GP + cov",      "quantile_gp_cov_cv_summary.csv")
-addpb("Quantile GPBoost",       "quantile_gpboost_cv_summary.csv")
-addpb("Quantile GPBoost + cov", "quantile_gpboost_cov_cv_summary.csv")
-if (length(pb)) {
-  dpb <- data.frame(model = names(pb), pinball = unlist(pb))
-  q_note <- foldnote(nfold("quantile_gp_cv_summary.csv"))
-  ggsave(file.path(FIG, "fig_quantile_pinball.png"),
-         bar(dpb, "pinball", paste0("Mean pinball loss (tau 0.25/0.75) - quantile models (lower is better)", q_note),
-             "Pinball loss (log10 scale)"), width = 8.5, height = 0.5 * nrow(dpb) + 1.5, dpi = 150)
-  cat("fig_quantile_pinball.png written\n")
-  cat("\n== mean pinball loss (quantile models) ==\n")
-  print(round(dpb[order(dpb$pinball), "pinball", drop = FALSE], 4))
+if (length(qrows)) {
+  QT <- do.call(rbind, qrows); rownames(QT) <- NULL
+  write.csv(QT, file.path(OUT_DIR, "quantile_model_comparison.csv"), row.names = FALSE)
+  cat("\n== quantile models: accuracy / calibration / sharpness ==\n")
+  pr <- QT[, c("model", "folds", "pinball_q25", "pinball_q75", "pinball_mean",
+               "p_below_q25", "p_below_q75", "coverage_50", "width_median", "crossing")]
+  pr[, -(1:2)] <- round(pr[, -(1:2)], 3); print(pr[order(QT$grp, QT$pinball_mean), ], row.names = FALSE)
+  cat("  nominal: p_below_q25 = 0.25, p_below_q75 = 0.75, coverage_50 = 0.50, crossing = 0\n")
+
+  TAU_PAL <- c(`tau = 0.25` = "#9ecae1", `tau = 0.75` = "#2b5d8a")   # ordinal -> one hue, 2 shades
+  quant_fig <- function(sub, file, grouplab) {
+    if (!nrow(sub)) return(invisible())
+    ord <- sub$model[order(-sub$pinball_mean)]                     # best at the top
+    ## (a) accuracy: pinball per tau
+    a <- rbind(data.frame(model = sub$model, tau = "tau = 0.25", v = sub$pinball_q25),
+               data.frame(model = sub$model, tau = "tau = 0.75", v = sub$pinball_q75))
+    a$model <- factor(a$model, levels = ord)
+    pa_ <- ggplot(a, aes(model, v, fill = tau)) +
+      geom_col(position = position_dodge(width = .75), width = .7) +
+      geom_text(aes(label = sprintf("%.3f", v)), position = position_dodge(width = .75),
+                hjust = -0.12, size = 2.8, colour = INK) +
+      scale_fill_manual(values = TAU_PAL, name = NULL) +
+      coord_flip(clip = "off") + ylim(0, max(a$v) * 1.2) +
+      labs(title = "Accuracy: pinball loss per quantile", subtitle = "lower is better",
+           x = NULL, y = "Pinball loss (log10)") +
+      base_theme + theme(panel.grid.major.y = element_blank())
+    ## (b) calibration: empirical vs nominal, +- 2 binomial SE
+    cl <- do.call(rbind, lapply(seq_len(nrow(sub)), function(i) {
+      r <- sub[i, ]
+      data.frame(model = r$model, n = r$n,
+                 what = c("P(y <= Q25)", "P(y <= Q75)", "P(Q25 <= y <= Q75)"),
+                 nominal = c(.25, .75, .50), emp = c(r$p_below_q25, r$p_below_q75, r$coverage_50)) }))
+    cl$se <- sqrt(cl$emp * (1 - cl$emp) / cl$n)
+    cl$what <- factor(cl$what, levels = c("P(y <= Q25)", "P(y <= Q75)", "P(Q25 <= y <= Q75)"))
+    cl$model <- factor(cl$model, levels = ord)
+    cl$ok <- ifelse(abs(cl$emp - cl$nominal) <= 2 * cl$se, "within 2 SE", "off")
+    pb_ <- ggplot(cl, aes(100 * emp, model)) +
+      geom_vline(aes(xintercept = 100 * nominal), linetype = "dashed", colour = MUTED) +
+      geom_errorbarh(aes(xmin = 100 * (emp - 2 * se), xmax = 100 * (emp + 2 * se)),
+                     height = .25, colour = MUTED) +
+      geom_point(aes(colour = ok), size = 2.6) +
+      geom_text(aes(label = sprintf("%.1f", 100 * emp)), vjust = -1, size = 2.7, colour = INK) +
+      scale_colour_manual(values = c(`within 2 SE` = BEST, off = "#D55E00"), name = NULL) +
+      facet_wrap(~ what, scales = "free_x") +
+      labs(title = "Calibration: empirical vs nominal (dashed)",
+           subtitle = "% of held-out observations; bars = +- 2 binomial SE (rough guide)",
+           x = "%", y = NULL) + base_theme
+    ## (c) sharpness + validity
+    sub$model <- factor(sub$model, levels = ord)
+    sub$lab <- sprintf("%.3f%s", sub$width_median,
+                       ifelse(sub$crossing > 0, sprintf("  | %.1f%% crossing!", 100 * sub$crossing), ""))
+    pc_ <- ggplot(sub, aes(model, width_median)) + geom_col(width = .6, fill = MUTEDBAR) +
+      geom_text(aes(label = lab), hjust = -0.1, size = 2.8,
+                colour = ifelse(sub$crossing > 0, "#D55E00", INK)) +
+      coord_flip(clip = "off") + ylim(0, max(sub$width_median) * 1.6) +
+      labs(title = "Sharpness: median interval width",
+           subtitle = "Q75 - Q25 (log10); narrower is better only if calibrated",
+           x = NULL, y = "width (log10)") +
+      base_theme + theme(panel.grid.major.y = element_blank())
+    hh <- 0.45 * nrow(sub) + 2.2
+    ggsave(file.path(FIG, file),
+           ((pa_ | pc_) / pb_) + patchwork::plot_annotation(
+             title = sprintf("Quantile models -- %s (%d random-holdout repeats)", grouplab, max(sub$folds)),
+             subtitle = "ALD = asymmetric-Laplace quantile model; Gauss = mu +- 0.674 x predictive SD of the Gaussian model",
+             theme = theme(plot.title = element_text(face = "bold", size = 12),
+                           plot.subtitle = element_text(size = 9, colour = MUTED))),
+           width = 13, height = 2 * hh + 0.8, dpi = 150)
+    cat(file, "written\n")
+  }
+  quant_fig(QT[QT$grp == "loc", ], "fig_quantile_scorecard_loconly.png", "location-only models")
+  quant_fig(QT[QT$grp == "cov", ], "fig_quantile_scorecard_cov.png",     "covariate models")
 }
+
 cat("\nFull diagnostics suite done ->", FIG, "\n")

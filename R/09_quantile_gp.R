@@ -27,7 +27,11 @@
 ##   quantile_gp_cv_summary.csv           per-fold pinball, coverage, IQR
 ##   quantile_gp_coverage.csv             TABLE: empirical vs nominal coverage + error
 ##   quantile_gp_se_summary.csv           TABLE: posterior SE per quantile (held-out + grid)
-##   quantile_gp_prediction_grid.csv      Q25/Q50/Q75 surfaces + SEs + IQR
+##   quantile_gp_prediction_grid.csv      Q25/Q75 surfaces + SEs + IQR
+##   quantile_gp_gauss_heldout_predictions.csv  REFERENCE "GP + Gauss": the Gaussian GP (= 04) on the
+##                                        SAME folds, q_tau = mu + qnorm(tau) * sd (sd = predictive SD
+##                                        incl. nugget). Separates the effect of the distributional
+##                                        assumption (ALD vs Gauss) from the model (GP vs GPBoost).
 
 source("R/02_load_data.R")
 source("functions/gp_helpers.R")
@@ -38,6 +42,7 @@ TAUS <- c(lo = TAU_LO, hi = TAU_HI)
 CV_REPS <- 10L               # random-holdout repeats to use (of 20); matched to the quantile
                              #   GPBoost (11/16) so the pinball comparison is on the SAME folds.
 SHAPE_SOURCE <- "fixed_32"   # "fixed_32" (nu = 3/2) | "gaussian_estimate" (see gp_helpers)
+RUN_GAUSS_REF <- TRUE        # also write the "GP + Gauss" reference quantiles (fast: 1 Gaussian fit/fold)
 
 pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
 
@@ -85,6 +90,28 @@ for (r in reps) {
 }
 write.csv(pa, file.path(OUT_DIR, "quantile_gp_heldout_predictions.csv"), row.names = FALSE)
 write.csv(ev, file.path(OUT_DIR, "quantile_gp_cv_summary.csv"), row.names = FALSE)
+
+## ---- REFERENCE: Gaussian GP + normal predictive quantiles, same folds ----------
+if (RUN_GAUSS_REF) {
+  pg <- data.frame()
+  for (r in reps) {
+    ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
+    it <- model$CLUSTER_ID %in% ids_test
+    tr <- model[!it, ]; te <- model[it, ]
+    gp <- fit_gp(as.matrix(tr[, c("X_km", "Y_km")]), tr$y_log10, make_X(tr))   # = 04
+    p  <- predict(gp, gp_coords_pred = as.matrix(te[, c("X_km", "Y_km")]), X_pred = make_X(te),
+                  predict_var = TRUE, predict_response = TRUE)                 # var incl. nugget
+    mu <- as.numeric(p$mu); sd <- sqrt(pmax(as.numeric(p$var), 0))
+    pg <- rbind(pg, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
+                observed_ppm = te$cu_ppm, observed_log10 = te$y_log10,
+                qlo_log10 = mu + qnorm(TAU_LO) * sd, qhi_log10 = mu + qnorm(TAU_HI) * sd,
+                mu_log10 = mu, sd_log10 = sd, method = "gaussian"))
+  }
+  write.csv(pg, file.path(OUT_DIR, "quantile_gp_gauss_heldout_predictions.csv"), row.names = FALSE)
+  cat(sprintf("GP + Gauss reference: mean pinball %.4f (ALD quantile GP: %.4f)\n",
+      mean(c(pinball(pg$observed_log10, pg$qlo_log10, TAU_LO), pinball(pg$observed_log10, pg$qhi_log10, TAU_HI))),
+      mean(c(pinball(pa$observed_log10, pa$qlo_log10, TAU_LO), pinball(pa$observed_log10, pa$qhi_log10, TAU_HI)))))
+}
 
 ## ---- TABLE 1: coverage error (empirical vs nominal) -----------------------
 n_ev <- nrow(pa)

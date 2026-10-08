@@ -25,6 +25,15 @@
 ## The estimated nu + frozen cov pars are written to quantile_gpboost_matern_shape.csv.
 ## Expect well under a minute per booster instead of hours.
 ##
+## QUANTILE_METHOD (which way the tau-quantiles are produced):
+##   "gaussian" : ONE Gaussian GPBoost per fold with the tuned config of 10_gpboost.R (gpboost_config.rds);
+##                its predictive distribution on the log10 scale is N(mu, sd^2) (sd incl. nugget,
+##                predict_var = TRUE) -> q_tau = mu + qnorm(tau) * sd. Stable, fast, never crosses.
+##   "ald"      : the asymmetric-Laplace quantile GPBoost (one booster per tau, latent predictor).
+##                Kept for comparison: here it is numerically unstable at tau = 0.75 (exploding /
+##                crossing quantiles in some folds -- ALD has zero curvature, so the Laplace
+##                approximation inside each boosting round is ill-conditioned).
+##
 ## Outputs: quantile_gpboost_heldout_predictions.csv, quantile_gpboost_cv_summary.csv,
 ##          quantile_gpboost_prediction_grid.csv
 
@@ -32,14 +41,15 @@ source("R/02_load_data.R")
 source("functions/gp_helpers.R")
 source("functions/build_grid.R")
 
-TAU_LO <- 0.25; TAU_MID <- 0.50; TAU_HI <- 0.75
+QUANTILE_METHOD <- "gaussian"  # "gaussian" (from Gaussian GPBoost, model 10) | "ald" (asymmetric Laplace)
+TAU_LO <- 0.25; TAU_HI <- 0.75   # median (tau = 0.5) dropped: no insight, and 1/3 fewer fits
 NOMINAL <- TAU_HI - TAU_LO
-TAUS <- c(lo = TAU_LO, mid = TAU_MID, hi = TAU_HI)
+TAUS <- c(lo = TAU_LO, hi = TAU_HI)
 NROUNDS <- 30L                # boosting rounds (was 50; 30 is plenty for this exploratory model)
 CV_REPS <- 10L                # number of random folds to use here (of the 20); lower = faster.
                               #   Pooled metrics still valid with fewer folds; raise to 20 to match.
 FREEZE_COV    <- TRUE         # don't re-estimate the GP cov each boosting round (key speed fix)
-SEED_COV_PARS <- FALSE        # TRUE = also seed the frozen cov (variance,range) with a one-off
+SEED_COV_PARS <- TRUE        # TRUE = also seed the frozen cov (variance,range) with a one-off
                               #   per-tau estimate via set_optim_params. Default FALSE uses
                               #   GPBoost's data-driven auto-init, held fixed -- most robust.
 SHAPE_SOURCE  <- "fixed_32"   # Matern smoothness: "fixed_32" (nu = 3/2) or "gaussian_estimate"
@@ -62,7 +72,31 @@ qparams <- list(learning_rate = 0.05, max_depth = 3L,
 ## snapped to a fast half-integer; "fixed_32" uses 3/2. Reused for every tau/fold.
 SHAPE <- resolve_matern_shape(feat(model), model$y_log10, SHAPE_SOURCE)
 cat(sprintf("Quantile-GPBoost: using Matern nu = %.2f (SHAPE_SOURCE = %s)\n", SHAPE, SHAPE_SOURCE))
-record_shape("qgpboost", if (SHAPE_SOURCE == "fixed_32") "fixed" else "estimated", SHAPE)
+if (QUANTILE_METHOD == "ald")
+  record_shape("qgpboost", if (SHAPE_SOURCE == "fixed_32") "fixed" else "estimated", SHAPE)
+
+## ---- "gaussian": quantiles from the Gaussian GPBoost of 10 (same tuned config) ----
+if (QUANTILE_METHOD == "gaussian") {
+  CFG <- load_gpb_config("gpboost", list(
+    params = list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L,
+                  min_data_in_leaf = 20L, verbose = -1L), nrounds = 50L, gp_cov = "matern"))
+  record_shape("qgpboost", if (CFG$gp_cov == "matern") "fixed" else "estimated",
+               if (CFG$gp_cov == "matern") MATERN_SHAPE else NA_real_)
+  cat(sprintf("QUANTILE_METHOD = gaussian: GPBoost config of 10 (nrounds=%d, gp_cov=%s)\n",
+              CFG$nrounds, CFG$gp_cov))
+}
+gauss_q <- function(tr, df) {
+  fit1 <- function(cf) gpboost(data = feat(tr), label = tr$y_log10,
+                               gp_model = make_gpb_gpm(feat(tr), cf),
+                               nrounds = CFG$nrounds, params = CFG$params, verbose = 0)
+  bst <- if (identical(CFG$gp_cov, "matern_estimate_shape"))
+           tryCatch(fit1(CFG$gp_cov), error = function(e) fit1("matern")) else fit1("matern")
+  p  <- predict(bst, data = feat(df), gp_coords_pred = feat(df),
+                predict_var = TRUE, pred_latent = FALSE)
+  try(bst$finalize(), silent = TRUE); rm(bst); invisible(gc(FALSE))
+  mu <- as.numeric(p$response_mean); sd <- sqrt(pmax(as.numeric(p$response_var), 0))
+  list(lo = mu + qnorm(TAU_LO) * sd, hi = mu + qnorm(TAU_HI) * sd)
+}
 
 ## build a quantile GPModel with the FIXED shape; optionally seed frozen cov pars
 .cov_warned <- FALSE
@@ -82,7 +116,7 @@ build_gpm <- function(coords, tau, init = NULL) {
 
 ## ---- step 2 (only if SEED_COV_PARS): GP (variance, range) ONCE per tau -----
 INIT <- setNames(vector("list", length(TAUS)), names(TAUS))
-if (FREEZE_COV && SEED_COV_PARS) {
+if (QUANTILE_METHOD == "ald" && FREEZE_COV && SEED_COV_PARS) {
   cat(sprintf("Estimating GP covariance once per tau (fixed Matern shape nu = %.3f)...\n", SHAPE))
   for (nm in names(TAUS)) {
     INIT[[nm]] <- tryCatch({
@@ -100,7 +134,7 @@ if (FREEZE_COV && SEED_COV_PARS) {
   }
 }
 ## record the frozen shape (+ seeded cov pars, if any) for the report / reproducibility
-write.csv(data.frame(tau = unname(TAUS), shape = SHAPE,
+if (QUANTILE_METHOD == "ald") write.csv(data.frame(tau = unname(TAUS), shape = SHAPE,
           init_cov_pars = vapply(names(TAUS),
             function(nm) if (is.null(INIT[[nm]])) "auto-init"
                          else paste(round(INIT[[nm]], 5), collapse = ";"), "")),
@@ -126,29 +160,30 @@ qpred <- function(tr, df, nm) {
   rm(bst); invisible(gc(FALSE))
   q
 }
+## both quantiles for the rows of df, by the chosen method
+qpred_both <- function(tr, df)
+  if (QUANTILE_METHOD == "gaussian") gauss_q(tr, df) else
+    list(lo = qpred(tr, df, "lo"), hi = qpred(tr, df, "hi"))
 
 ## ---- CV on the random folds (first CV_REPS of them) -----------------------
 random_splits <- splits[splits$scheme == "random", ]
 reps <- sort(unique(random_splits$rep_id))
 reps <- head(reps, CV_REPS)
 ev <- data.frame(); pa <- data.frame()
-cat(sprintf("Quantile-GPBoost CV: tau = %.2f/%.2f/%.2f x %d folds (boosted mean + ALD GP)\n",
-            TAU_LO, TAU_MID, TAU_HI, length(reps)))
+cat(sprintf("Quantile-GPBoost CV [%s]: tau = %.2f/%.2f x %d folds\n",
+            QUANTILE_METHOD, TAU_LO, TAU_HI, length(reps)))
 for (r in reps) {
   t0 <- Sys.time()
   ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
   it <- model$CLUSTER_ID %in% ids_test
   tr <- model[!it, ]; te <- model[it, ]
-  qlo  <- qpred(tr, te, "lo")
-  qmid <- qpred(tr, te, "mid")
-  qhi  <- qpred(tr, te, "hi")
+  qq <- qpred_both(tr, te); qlo <- qq$lo; qhi <- qq$hi
   yl <- te$y_log10
   pa <- rbind(pa, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
               observed_ppm = te$cu_ppm, observed_log10 = yl,
-              qlo_log10 = qlo, qmid_log10 = qmid, qhi_log10 = qhi))
+              qlo_log10 = qlo, qhi_log10 = qhi, method = QUANTILE_METHOD))
   ev <- rbind(ev, data.frame(repeat_id = r,
               pinball_lo  = pinball(yl, qlo,  TAU_LO),
-              pinball_mid = pinball(yl, qmid, TAU_MID),
               pinball_hi  = pinball(yl, qhi,  TAU_HI),
               coverage    = mean(yl >= qlo & yl <= qhi)))
   dt <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
@@ -160,29 +195,26 @@ for (r in reps) {
 write.csv(pa, file.path(OUT_DIR, "quantile_gpboost_heldout_predictions.csv"), row.names = FALSE)
 write.csv(ev, file.path(OUT_DIR, "quantile_gpboost_cv_summary.csv"), row.names = FALSE)
 
-## ---- summary: median accuracy (RMSE + MAE log10), pinball, coverage -------
-mae_log10  <- mean(abs(pa$qmid_log10 - pa$observed_log10))
-rmse_log10 <- sqrt(mean((pa$qmid_log10 - pa$observed_log10)^2))
-cat(sprintf("\n== Quantile-GPBoost, tau=0.5 (median): RMSE(log10)=%.3f | MAE(log10)=%.3f ==\n",
-            rmse_log10, mae_log10))
-cat("   compare 09 (linear-mean quantile GP) and the Gaussian GP (RMSE 0.627).\n")
-cat(sprintf("Mean pinball: lo=%.4f mid=%.4f hi=%.4f | IQR coverage=%.1f%% (nominal %.0f%%)\n",
-            mean(ev$pinball_lo), mean(ev$pinball_mid), mean(ev$pinball_hi),
+## ---- summary: interval calibration (pinball, coverage) --------------------
+cat(sprintf("\nMean pinball: lo=%.4f hi=%.4f | IQR [Q25,Q75] coverage=%.1f%% (nominal %.0f%%)\n",
+            mean(ev$pinball_lo), mean(ev$pinball_hi),
             100 * mean(ev$coverage), 100 * NOMINAL))
+cat(sprintf("Method = %s | crossing quantiles (Q75 < Q25): %.1f%% | Q75 range [%.2f, %.2f] log10\n",
+            QUANTILE_METHOD, 100 * mean(pa$qhi_log10 < pa$qlo_log10),
+            min(pa$qhi_log10), max(pa$qhi_log10)))
 
-## ---- grid surfaces: Q25/Q50/Q75 + IQR (location-only -> griddable) ---------
+## ---- grid surfaces: Q25/Q75 + IQR (location-only -> griddable) ------------
 g <- build_grid(GRID_M)
-cat(sprintf("\nGrid @ %g m (%d cells): fitting tau = %.2f/%.2f/%.2f on all data...\n",
-            GRID_M, nrow(g), TAU_LO, TAU_MID, TAU_HI))
+cat(sprintf("\nGrid @ %g m (%d cells): fitting tau = %.2f/%.2f on all data...\n",
+            GRID_M, nrow(g), TAU_LO, TAU_HI))
+qg <- qpred_both(model, g)
 for (nm in names(TAUS)) {
-  q <- qpred(model, g, nm)
-  g[[paste0(nm, "_log10")]] <- q
-  g[[paste0(nm, "_ppm")]]   <- 10^q
+  g[[paste0(nm, "_log10")]] <- qg[[nm]]
+  g[[paste0(nm, "_ppm")]]   <- 10^qg[[nm]]
 }
 g$iqr_log10 <- g$hi_log10 - g$lo_log10
-out <- g[, c("X", "Y", "lo_ppm", "mid_ppm", "hi_ppm",
-             "lo_log10", "mid_log10", "hi_log10", "iqr_log10")]
+out <- g[, c("X", "Y", "lo_ppm", "hi_ppm", "lo_log10", "hi_log10", "iqr_log10")]
 write.csv(out, file.path(OUT_DIR, "quantile_gpboost_prediction_grid.csv"), row.names = FALSE)
-cat(sprintf("Saved grid -> %s  (median ppm: min=%.1f median=%.1f max=%.1f)\n",
+cat(sprintf("Saved grid -> %s  (IQR log10: median=%.3f | Q75 ppm median=%.1f)\n",
             file.path(OUT_DIR, "quantile_gpboost_prediction_grid.csv"),
-            min(g$mid_ppm), median(g$mid_ppm), max(g$mid_ppm)))
+            median(g$iqr_log10), median(g$hi_ppm)))

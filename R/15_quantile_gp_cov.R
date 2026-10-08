@@ -8,7 +8,9 @@
 ##
 ## Outputs: quantile_gp_cov_heldout_predictions.csv, quantile_gp_cov_cv_summary.csv,
 ##          quantile_gp_cov_coverage.csv, quantile_gp_cov_se_summary.csv,
-##          quantile_gp_cov_prediction_grid.csv
+##          quantile_gp_cov_prediction_grid.csv,
+##          quantile_gp_cov_gauss_heldout_predictions.csv (REFERENCE "GP + cov + Gauss": Gaussian
+##          GP + cov (= 13) on the same folds, q_tau = mu + qnorm(tau) * predictive SD)
 
 source("R/02_load_data.R")
 source("functions/gp_helpers.R")
@@ -19,6 +21,7 @@ TAU_LO <- 0.25; TAU_HI <- 0.75   # median (tau = 0.5) dropped
 NOMINAL <- TAU_HI - TAU_LO
 TAUS <- c(lo = TAU_LO, hi = TAU_HI)
 CV_REPS <- 10L               # random-holdout repeats to use (of 20); matched to 11/16/09
+RUN_GAUSS_REF <- TRUE        # also write the "GP + cov + Gauss" reference quantiles
 pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
 
 mc <- add_cov_localities(model)
@@ -61,6 +64,26 @@ for (r in reps) {
 }
 write.csv(pa, file.path(OUT_DIR, "quantile_gp_cov_heldout_predictions.csv"), row.names = FALSE)
 write.csv(ev, file.path(OUT_DIR, "quantile_gp_cov_cv_summary.csv"), row.names = FALSE)
+
+## ---- REFERENCE: Gaussian GP + cov + normal predictive quantiles, same folds ------
+if (RUN_GAUSS_REF) {
+  pg <- data.frame()
+  for (r in reps) {
+    ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
+    it <- mc$CLUSTER_ID %in% ids_test
+    tr <- mc[!it, ]; te <- mc[it, ]; st <- cov_stats(tr)
+    gp <- fit_gp(as.matrix(tr[, c("X_km", "Y_km")]), tr$y_log10, make_Xcov(tr, st$center, st$scale))  # = 13
+    p  <- predict(gp, gp_coords_pred = as.matrix(te[, c("X_km", "Y_km")]),
+                  X_pred = make_Xcov(te, st$center, st$scale),
+                  predict_var = TRUE, predict_response = TRUE)
+    mu <- as.numeric(p$mu); sd <- sqrt(pmax(as.numeric(p$var), 0))
+    pg <- rbind(pg, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
+                observed_ppm = te$cu_ppm, observed_log10 = te$y_log10,
+                qlo_log10 = mu + qnorm(TAU_LO) * sd, qhi_log10 = mu + qnorm(TAU_HI) * sd,
+                mu_log10 = mu, sd_log10 = sd, method = "gaussian"))
+  }
+  write.csv(pg, file.path(OUT_DIR, "quantile_gp_cov_gauss_heldout_predictions.csv"), row.names = FALSE)
+}
 
 ## ---- TABLE 1: coverage error ----------------------------------------------
 n_ev <- nrow(pa)
