@@ -89,11 +89,15 @@ gauss_q <- function(tr, df) {
   fit1 <- function(cf) gpboost(data = feat(tr), label = tr$y_log10,
                                gp_model = make_gpb_gpm(feat(tr), cf),
                                nrounds = CFG$nrounds, params = CFG$params, verbose = 0)
-  bst <- if (identical(CFG$gp_cov, "matern_estimate_shape"))
-           tryCatch(fit1(CFG$gp_cov), error = function(e) fit1("matern")) else fit1("matern")
-  p  <- predict(bst, data = feat(df), gp_coords_pred = feat(df),
-                predict_var = TRUE, pred_latent = FALSE)
-  try(bst$finalize(), silent = TRUE); rm(bst); invisible(gc(FALSE))
+  run <- function(cf) {
+    bst <- fit1(cf); on.exit(try(bst$finalize(), silent = TRUE), add = TRUE)
+    predict(bst, data = feat(df), gp_coords_pred = feat(df), predict_var = TRUE, pred_latent = FALSE)
+  }
+  ok <- function(p) !is.null(p) && all(is.finite(p$response_mean)) && all(is.finite(p$response_var))
+  p <- if (identical(CFG$gp_cov, "matern_estimate_shape"))
+         tryCatch(run(CFG$gp_cov), error = function(e) NULL) else run("matern")
+  if (!ok(p)) p <- run("matern")             # nu-estimation failed (error or non-finite) -> 3/2
+  invisible(gc(FALSE))
   mu <- as.numeric(p$response_mean); sd <- sqrt(pmax(as.numeric(p$response_var), 0))
   list(lo = mu + qnorm(TAU_LO) * sd, hi = mu + qnorm(TAU_HI) * sd)
 }

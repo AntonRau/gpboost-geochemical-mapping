@@ -72,26 +72,37 @@ pred_gp_est <- function(tr, te) {                                       # = 08
                X = make_X(tr), y = tr$y_log10, likelihood = "gaussian"),
     error = function(e) { N_FALLBACK[["gp_est"]] <<- N_FALLBACK[["gp_est"]] + 1L
                           fit_gp(feat(tr), tr$y_log10, make_X(tr)) })
-  10^as.numeric(predict(gp, gp_coords_pred = feat(te), X_pred = make_X(te),
-                        predict_var = FALSE, predict_response = TRUE)$mu)
+  mu <- as.numeric(predict(gp, gp_coords_pred = feat(te), X_pred = make_X(te),
+                           predict_var = FALSE, predict_response = TRUE)$mu)
+  if (!all(is.finite(mu))) {                                            # silent failure -> 3/2
+    N_FALLBACK[["gp_est"]] <<- N_FALLBACK[["gp_est"]] + 1L
+    gp <- fit_gp(feat(tr), tr$y_log10, make_X(tr))
+    mu <- as.numeric(predict(gp, gp_coords_pred = feat(te), X_pred = make_X(te),
+                             predict_var = FALSE, predict_response = TRUE)$mu)
+  }
+  10^mu
 }
 pred_idw <- function(tr, te)                                            # = 07 (scale-free weights)
   idw_predict(feat(tr), tr$cu_ppm, feat(te), k = IDW_K, power = IDW_POWER, log_space = TRUE)$pred
 
-## GPBoost fit with the saved config; if nu-estimation breaks on a holed fold -> fixed 3/2.
-fit_gpb <- function(X, y, co, cfg) {
-  fit1 <- function(gp_cov) gpboost(data = X, label = y, gp_model = make_gpb_gpm(co, gp_cov),
-                                   nrounds = cfg$nrounds, params = cfg$params, verbose = 0)
-  if (!identical(cfg$gp_cov, "matern_estimate_shape")) return(fit1("matern"))
-  tryCatch(fit1(cfg$gp_cov), error = function(e) {
-    N_FALLBACK[["gpboost"]] <<- N_FALLBACK[["gpboost"]] + 1L; fit1("matern") })
+## GPBoost with the saved config. If nu-estimation breaks on a holed (spatial) fold -- an
+## error OR non-finite predictions, which matern_estimate_shape can return silently -- refit
+## that fold with fixed nu = 3/2 and count it.
+gpb_predict <- function(Xtr, ytr, cotr, Xte, cote, cfg) {
+  run <- function(gp_cov) {
+    bst <- gpboost(data = Xtr, label = ytr, gp_model = make_gpb_gpm(cotr, gp_cov),
+                   nrounds = cfg$nrounds, params = cfg$params, verbose = 0)
+    on.exit(try(bst$finalize(), silent = TRUE), add = TRUE)
+    as.numeric(predict(bst, data = Xte, gp_coords_pred = cote,
+                       predict_var = FALSE, pred_latent = FALSE)$response_mean)
+  }
+  if (!identical(cfg$gp_cov, "matern_estimate_shape")) return(10^run("matern"))
+  mu <- tryCatch(run(cfg$gp_cov), error = function(e) NA_real_)
+  if (!all(is.finite(mu))) { N_FALLBACK[["gpboost"]] <<- N_FALLBACK[["gpboost"]] + 1L; mu <- run("matern") }
+  10^mu
 }
-pred_gpboost <- function(tr, te) {                                      # = 10
-  bst <- fit_gpb(feat(tr), tr$y_log10, feat(tr), CFG_GPB)
-  on.exit(try(bst$finalize(), silent = TRUE), add = TRUE)
-  10^as.numeric(predict(bst, data = feat(te), gp_coords_pred = feat(te),
-                        predict_var = FALSE, pred_latent = FALSE)$response_mean)
-}
+pred_gpboost <- function(tr, te)                                        # = 10
+  gpb_predict(feat(tr), tr$y_log10, feat(tr), feat(te), feat(te), CFG_GPB)
 pred_gp_cov <- function(tr, te) {                                       # = 13
   st <- cov_stats(tr)
   gp <- fit_gp(feat(tr), tr$y_log10, make_Xcov(tr, st$center, st$scale))
@@ -100,10 +111,8 @@ pred_gp_cov <- function(tr, te) {                                       # = 13
 }
 pred_gpboost_cov <- function(tr, te) {                                  # = 14 (same FEATURES)
   ctx <- gpb_feat_ctx(tr, CFG_GPB_COV$features, CFG_GPB_COV$n_pc)        # PCA on the training fold
-  bst <- fit_gpb(gpb_feat(tr, ctx, CFG_GPB_COV$features), tr$y_log10, feat(tr), CFG_GPB_COV)
-  on.exit(try(bst$finalize(), silent = TRUE), add = TRUE)
-  10^as.numeric(predict(bst, data = gpb_feat(te, ctx, CFG_GPB_COV$features), gp_coords_pred = feat(te),
-                        predict_var = FALSE, pred_latent = FALSE)$response_mean)
+  gpb_predict(gpb_feat(tr, ctx, CFG_GPB_COV$features), tr$y_log10, feat(tr),
+              gpb_feat(te, ctx, CFG_GPB_COV$features), feat(te), CFG_GPB_COV)
 }
 ## main-pipeline held-out predictions, for the consistency check at the end
 MODELS <- list(
@@ -149,6 +158,9 @@ for (m in MODELS) for (sc in c("random", "spatial")) {
               m$name, sc, mm$rmse_log10, mae_log10, nrow(pa)))
 }
 write.csv(res, file.path(OUT_DIR, "spatial_cv_metrics.csv"), row.names = FALSE)
+if (anyNA(res$rmse_log10))
+  warning("NA metric for: ", paste(unique(res$model[is.na(res$rmse_log10)]), collapse = ", "),
+          " -- non-finite predictions remained")
 if (any(N_FALLBACK > 0))
   message(sprintf("nu-estimation fell back to fixed 3/2 in %d GP (est. shape) and %d GPBoost folds",
                   N_FALLBACK[["gp_est"]], N_FALLBACK[["gpboost"]]))
