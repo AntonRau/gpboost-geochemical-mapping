@@ -33,39 +33,19 @@
 
 source("R/02_load_data.R")
 source("functions/gp_helpers.R")
+source("functions/elements.R")
 
 GP_COV  <- "matern"     # fixed nu = 3/2 (stable; matern_estimate_shape gave silent NaNs in CV)
 NUM_TRY <- 25L
 FIG <- file.path(OUT_DIR, "figures"); dir.create(FIG, showWarnings = FALSE, recursive = TRUE)
 
-## ---- elements at the modelled localities ----------------------------------
-esp  <- utils::read.csv(RAW_CSV, check.names = FALSE)
-cand <- setdiff(grep("(PPM|PCT)_S$", names(esp), value = TRUE), "CUPPM_S")
-me   <- merge(model, esp[, c("CLUSTER_ID", cand)], by = "CLUSTER_ID", sort = FALSE)
-me   <- me[order(me$CLUSTER_ID), ]
-for (c in cand) me[[c]] <- suppressWarnings(as.numeric(me[[c]]))
-keep <- vapply(cand, function(c) { x <- me[[c]]
-  mean(is.finite(x)) >= 0.90 && length(unique(x[is.finite(x)])) >= 3 }, logical(1))
-ELEM <- cand[keep]
-esym <- function(col) { p <- sub("(PPM|PCT)_S$", "", col)
-  if (nchar(p) == 1) p else paste0(substr(p, 1, 1), tolower(substring(p, 2))) }
-SYM  <- setNames(vapply(ELEM, esym, ""), ELEM)
+## ---- elements at the modelled localities (functions/elements.R, shared with 20) ----
+E <- elements_data(model)
+me <- E$me; ELEM <- E$ELEM; SYM <- E$SYM; ftree <- E$ftree; lin_stats <- E$lin_stats; Xlin <- E$Xlin
+coords <- function(df) as.matrix(df[, c("X_km", "Y_km")])
 write.csv(data.frame(column = ELEM, element = SYM, finite_share = round(colMeans(is.finite(as.matrix(me[, ELEM]))), 3)),
           file.path(OUT_DIR, "elements_used.csv"), row.names = FALSE)
 cat(sprintf("Elements used (%d): %s\n", length(ELEM), paste(SYM, collapse = ", ")))
-
-## feature matrices
-coords <- function(df) as.matrix(df[, c("X_km", "Y_km")])
-ftree  <- function(df) { X <- cbind(coords(df), as.matrix(df[, ELEM])); colnames(X) <- c("X_km", "Y_km", SYM); X }
-half_min <- vapply(ELEM, function(c) { x <- me[[c]]; mp <- suppressWarnings(min(x[x > 0 & is.finite(x)]))
-  if (is.finite(mp)) mp / 2 else 1 }, numeric(1))
-Llog <- function(df) { Z <- as.matrix(df[, ELEM])
-  for (j in seq_along(ELEM)) Z[, j] <- log10(pmax(Z[, j], half_min[j]))
-  Z }
-lin_stats <- function(tr) { Z <- Llog(tr)
-  list(center = colMeans(Z, na.rm = TRUE), scale = pmax(apply(Z, 2, sd, na.rm = TRUE), 1e-8)) }
-Xlin <- function(df, st) { Z <- sweep(sweep(Llog(df), 2, st$center, "-"), 2, st$scale, "/")
-  Z[!is.finite(Z)] <- 0; X <- cbind(intercept = 1, Z); storage.mode(X) <- "double"; X }
 make_gpm <- function(co) make_gpb_gpm(co, GP_COV)
 
 ## ---- tune both boosters (with and without GP) -----------------------------
@@ -95,8 +75,8 @@ tune_one <- function(with_gp) {
 CFG_GPB  <- tune_one(TRUE)
 CFG_BST  <- tune_one(FALSE)
 save_gpb_config("gpboost_elements", params = CFG_GPB$params, nrounds = CFG_GPB$nrounds, gp_cov = GP_COV)
+save_gpb_config("boost_elements",   params = CFG_BST$params, nrounds = CFG_BST$nrounds)   # -> 20 (spatial CV)
 
-pred_vec <- function(p) as.numeric(if (is.list(p)) (if (!is.null(p$response_mean)) p$response_mean else p[[1]]) else p)
 
 ## ---- CV on the same 20 random folds ---------------------------------------
 random_splits <- splits[splits$scheme == "random", ]
@@ -243,6 +223,7 @@ if (RUN_QUANTILE) {
     n <- if (!is.null(cv) && length(cv$best_iter) && is.finite(cv$best_iter) && cv$best_iter > 0) cv$best_iter else 300L
     as.integer(n) }, integer(1))
   cat(sprintf("Quantile boosting: nrounds tau=0.25 -> %d, tau=0.75 -> %d\n", QB_N[["lo"]], QB_N[["hi"]]))
+  save_gpb_config("qboost_elements", nrounds = QB_N)                                         # -> 20 (spatial CV)
   fit_qboost <- function(tr, te) setNames(lapply(names(TAU_Q), function(nm) {
     b <- gpboost(data = ftree(tr), label = tr$y_log10, nrounds = QB_N[[nm]],
                  params = qb_params(TAU_Q[[nm]]), verbose = 0)

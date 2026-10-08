@@ -802,8 +802,8 @@ if (have("spatial_cv_quantile_metrics.csv")) {
   sq <- read.csv(file.path(OUT_DIR, "spatial_cv_quantile_metrics.csv"))
   SCP <- c(random = "#44AA99", spatial = "#AA4499")
   SCL <- c(random = "random 80/20", spatial = "spatial block + buffer")
-  sq$grp <- factor(ifelse(sq$grp == "loc", "location-only", "with covariates"),
-                   levels = c("location-only", "with covariates"))
+  sq$grp <- factor(c(loc = "location-only", cov = "with covariates", el = "co-located elements")[sq$grp],
+                   levels = c("location-only", "with covariates", "co-located elements"))
   sq$model <- factor(sub(" \\+ cov", "", sq$model), levels = rev(unique(sub(" \\+ cov", "", sq$model))))
   W <- c("P(y <= Q25)  [%]", "P(y <= Q75)  [%]", "Interval width Q75 - Q25", "Mean pinball loss")
   mk <- function(col, w, scale, nominal, fmt)
@@ -826,16 +826,17 @@ if (have("spatial_cv_quantile_metrics.csv")) {
     scale_colour_manual(values = SCP, labels = SCL, name = NULL) +
     scale_shape_manual(values = c(random = 21, spatial = 19), labels = SCL, name = NULL) +
     scale_x_continuous(expand = expansion(mult = .12)) +
-    facet_grid(grp ~ what, scales = "free_x", switch = "y") +
+    facet_grid(grp ~ what, scales = "free", space = "free_y", switch = "y") +
     labs(title = "Quantile models when extrapolating: random vs spatial-block CV",
-         subtitle = "hollow = random 80/20, filled = spatial (value labelled); dashed = nominal. ALD = asymmetric Laplace, Gauss = mu +- 0.674 x predictive SD",
+         subtitle = "hollow = random 80/20, filled = spatial (value labelled); dashed = nominal. ALD = asymmetric Laplace, Gauss = mu +- 0.674 x predictive SD, quantile loss = pinball-loss boosting, conformal = mu + out-of-fold residual quantiles",
          x = NULL, y = NULL) +
     base_theme + theme(strip.text = element_text(face = "bold", size = 9.5, colour = INK),
                        strip.placement = "outside", strip.text.y.left = element_text(angle = 0),
                        panel.spacing.x = grid::unit(1.4, "lines"), panel.spacing.y = grid::unit(1, "lines"),
                        panel.grid.major.y = element_blank(),
                        panel.grid.major.x = element_line(colour = "#efefef", linewidth = .3))
-  ggsave(fig_file("fig_spatial_cv_quantile_shift.png"), c4, width = 14, height = 5.2, dpi = 150)
+  ggsave(fig_file("fig_spatial_cv_quantile_shift.png"), c4, width = 14,
+         height = 1.6 + 0.55 * nrow(unique(sq[, c("model", "grp")])), dpi = 150)
   cat("fig_spatial_cv_quantile_shift.png written\n")
 }
 

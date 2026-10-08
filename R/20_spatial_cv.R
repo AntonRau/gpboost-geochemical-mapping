@@ -10,7 +10,10 @@
 ##     FEATURES set (in-fold PCA) that 10 / 14 saved to output/gpboost[_cov]_config.rds.
 ##     Caveat: those hyperparameters were tuned on ALL localities (incl. the spatial test
 ##     blocks) -> the GPBoost spatial numbers carry the same mild optimism as the main bars.
-## Mean-prediction models only (+ the covariate ones only if 12_extract_covariates has run).
+## Mean-prediction models (+ the covariate ones if 12 has run, + the co-located-elements models
+## of 22 if 22 has run: GP + elements, boosting without GP, GPBoost + elements; and their quantile
+## versions in the quantile section). For the elements the features are KNOWN at the held-out
+## (sampled) points, so spatial CV there means "far from other samples", not "unsampled ground".
 ##
 ## Buffer: by default (BUFFER_KM = "auto") the EFFECTIVE range of the fitted location-only GP
 ## (distance where the latent Matern correlation drops to 0.05) -- a fixed 0.5 km sat INSIDE
@@ -25,6 +28,7 @@ source("functions/gp_helpers.R")
 source("functions/idw.R")
 source("functions/covariates.R")
 source("functions/spatial_folds.R")
+source("functions/elements.R")
 
 BLOCK_KM <- 2; BUFFER_KM <- "auto"; TEST_FRAC <- 0.20; SPATIAL_REPS <- 15L
 EFF_LEVEL <- 0.05                      # "auto" buffer: latent correlation level
@@ -59,6 +63,16 @@ for (nm in c("CFG_GPB", "CFG_GPB_COV")) { cf <- get(nm)
 ## ---- model registry: each returns predicted ppm at the held-out rows -------
 have_cov <- file.exists(file.path(PROC_DIR, "covariates_at_localities.csv"))
 mc <- if (have_cov) add_cov_localities(model) else NULL
+## co-located elements (22): only once 22 has run -- its tuned configs are re-used here
+have_el <- file.exists(RAW_CSV) &&
+  all(file.exists(file.path(OUT_DIR, c("gpboost_elements_config.rds", "boost_elements_config.rds"))))
+if (have_el) {
+  EL <- elements_data(model); mel <- EL$me
+  CFG_GPB_EL <- load_gpb_config("gpboost_elements", FALLBACK)
+  CFG_BST_EL <- load_gpb_config("boost_elements",   FALLBACK)
+  cat(sprintf("Elements models: %d elements | GPBoost nrounds=%d | boosting nrounds=%d\n",
+              length(EL$ELEM), CFG_GPB_EL$nrounds, CFG_BST_EL$nrounds))
+} else message("22_gpboost_elements has not run (no *_elements_config.rds) -> elements models skipped")
 N_FALLBACK <- c(gp_est = 0L, gpboost = 0L)          # folds where nu-estimation had to fall back
 
 pred_gp <- function(tr, te) {                                           # = 04
@@ -114,6 +128,19 @@ pred_gpboost_cov <- function(tr, te) {                                  # = 14 (
   gpb_predict(gpb_feat(tr, ctx, CFG_GPB_COV$features), tr$y_log10, feat(tr),
               gpb_feat(te, ctx, CFG_GPB_COV$features), feat(te), CFG_GPB_COV)
 }
+## co-located elements (= 22). NB the elements are KNOWN at the held-out points (they are
+## sampled localities) -- spatial CV here tests prediction AWAY FROM OTHER SAMPLES, not mapping.
+pred_gplin_el <- function(tr, te) { st <- EL$lin_stats(tr)
+  gp <- fit_gp(feat(tr), tr$y_log10, EL$Xlin(tr, st))
+  10^as.numeric(predict(gp, gp_coords_pred = feat(te), X_pred = EL$Xlin(te, st),
+                        predict_var = FALSE, predict_response = TRUE)$mu) }
+pred_boost_el <- function(tr, te) {
+  b <- gpboost(data = EL$ftree(tr), label = tr$y_log10, nrounds = CFG_BST_EL$nrounds,
+               params = CFG_BST_EL$params, verbose = 0)
+  on.exit(try(b$finalize(), silent = TRUE), add = TRUE)
+  10^pred_vec(predict(b, data = EL$ftree(te))) }
+pred_gpboost_el <- function(tr, te)
+  gpb_predict(EL$ftree(tr), tr$y_log10, feat(tr), EL$ftree(te), feat(te), CFG_GPB_EL)
 ## main-pipeline held-out predictions, for the consistency check at the end
 MODELS <- list(
   list(name = "GP",              dat = model, fn = pred_gp,      main = "gp_random_heldout_predictions.csv"),
@@ -123,6 +150,10 @@ MODELS <- list(
 if (have_cov) MODELS <- c(MODELS, list(
   list(name = "GP + cov",      dat = mc, fn = pred_gp_cov,      main = "gp_cov_heldout_predictions.csv"),
   list(name = "GPBoost + cov", dat = mc, fn = pred_gpboost_cov, main = "gpboost_cov_heldout_predictions.csv")))
+if (have_el) MODELS <- c(MODELS, list(
+  list(name = "GP + elements (linear)",      dat = mel, fn = pred_gplin_el,   main = "elements_gplin_heldout_predictions.csv"),
+  list(name = "Boosting + elements (no GP)", dat = mel, fn = pred_boost_el,   main = "elements_boost_heldout_predictions.csv"),
+  list(name = "GPBoost + elements",          dat = mel, fn = pred_gpboost_el, main = "elements_gpboost_heldout_predictions.csv")))
 
 ## ---- fold sources ----------------------------------------------------------
 folds_random  <- splits[splits$scheme == "random", c("rep_id", "CLUSTER_ID", "role")]
@@ -221,6 +252,14 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {
                "Pooled RMSE (log10, lower is better)", "fig_spatial_cv_rmse_cov.png", COV_M)
     metric_bar("mae_log10",  "Random vs. spatial-block CV (MAE) -- covariate models",
                "Pooled MAE (log10, lower is better)",  "fig_spatial_cv_mae_cov.png",  COV_M)
+  }
+
+  EL_M <- c("GP", "GP + elements (linear)", "Boosting + elements (no GP)", "GPBoost + elements")
+  if (any(EL_M[-1] %in% res$model)) {
+    metric_bar("rmse_log10", "Random vs. spatial-block CV (RMSE) -- co-located elements (GP = coords-only reference)",
+               "Pooled RMSE (log10, lower is better)", "fig_spatial_cv_rmse_elements.png", EL_M)
+    metric_bar("mae_log10",  "Random vs. spatial-block CV (MAE) -- co-located elements (GP = coords-only reference)",
+               "Pooled MAE (log10, lower is better)",  "fig_spatial_cv_mae_elements.png",  EL_M)
   }
 
   ## (3) map of one spatial fold -- shows the blocks and the buffer
@@ -341,6 +380,35 @@ if (RUN_QUANTILE) {
     list(name = "GP + cov (Gauss)",        grp = "cov", dat = mc, fn = q_gpg(X_cov)),
     list(name = "GPBoost + cov (Gauss)",   grp = "cov", dat = mc, fn = q_gpb_cov)))
 
+  ## ---- co-located elements (= the quantile section of 22) ------------------------
+  ## conformal: inner random CONF_K-fold split of the TRAINING fold (as in 22) -> calibrated for
+  ## interpolation; under spatial CV this tests whether that calibration survives extrapolation.
+  CONF_K <- 5L
+  if (have_el) {
+    QB_EL <- load_gpb_config("qboost_elements", list(nrounds = c(lo = 300L, hi = 300L)))$nrounds
+    X_el  <- function(tr, te) { st <- EL$lin_stats(tr); list(tr = EL$Xlin(tr, st), te = EL$Xlin(te, st)) }
+    q_gpb_el <- function(tr, te) gpb_q(EL$ftree(tr), tr$y_log10, feat(tr), EL$ftree(te), feat(te), CFG_GPB_EL)
+    qb_par <- function(tau) { p <- CFG_BST_EL$params; p$objective <- "quantile"; p$alpha <- tau; p }
+    q_qboost_el <- function(tr, te) setNames(lapply(names(TAU_Q), function(nm) {
+      b <- gpboost(data = EL$ftree(tr), label = tr$y_log10, nrounds = QB_EL[[nm]],
+                   params = qb_par(TAU_Q[[nm]]), verbose = 0)
+      on.exit(try(b$finalize(), silent = TRUE), add = TRUE)
+      pred_vec(predict(b, data = EL$ftree(te))) }), names(TAU_Q))
+    q_conf <- function(pred_ppm) function(tr, te) {
+      mu <- log10(pred_ppm(tr, te))
+      set.seed(SEED + nrow(tr)); k <- sample(rep_len(seq_len(CONF_K), nrow(tr)))
+      r  <- unlist(lapply(seq_len(CONF_K), function(j) {
+        a <- tr[k != j, ]; b <- tr[k == j, ]; b$y_log10 - log10(pred_ppm(a, b)) }))
+      list(lo = mu + unname(quantile(r, TAU_Q[["lo"]])), hi = mu + unname(quantile(r, TAU_Q[["hi"]])))
+    }
+    QMODELS <- c(QMODELS, list(
+      list(name = "GP + elements (Gauss)",               grp = "el", dat = mel, fn = q_gpg(X_el)),
+      list(name = "GPBoost + elements (Gauss)",          grp = "el", dat = mel, fn = q_gpb_el),
+      list(name = "Boosting + elements (quantile loss)", grp = "el", dat = mel, fn = q_qboost_el),
+      list(name = "Boosting + elements (conformal)",     grp = "el", dat = mel, fn = q_conf(pred_boost_el)),
+      list(name = "GPBoost + elements (conformal)",      grp = "el", dat = mel, fn = q_conf(pred_gpboost_el))))
+  }
+
   run_cv_q <- function(folds, dat, fn) {
     out <- data.frame()
     for (r in sort(unique(folds$rep_id))) {
@@ -419,5 +487,10 @@ if (RUN_QUANTILE) {
     }
     qfig(qres[qres$grp == "loc", ], "fig_spatial_cv_quantile_loconly.png", "location-only models")
     qfig(qres[qres$grp == "cov", ], "fig_spatial_cv_quantile_cov.png",     "covariate models")
+    if (any(qres$grp == "el")) {
+      ref <- qres[qres$model == "GP (Gauss)", ]; ref$model <- "GP, coords only (Gauss)"; ref$grp <- "el"
+      qfig(rbind(qres[qres$grp == "el", ], ref), "fig_spatial_cv_quantile_elements.png",
+           "co-located elements (GP coords-only as reference)")
+    }
   }
 }
