@@ -70,6 +70,8 @@ if (have_el) {
   EL <- elements_data(model); mel <- EL$me
   CFG_GPB_EL <- load_gpb_config("gpboost_elements", FALLBACK)
   CFG_BST_EL <- load_gpb_config("boost_elements",   FALLBACK)
+  have_krig  <- file.exists(file.path(OUT_DIR, "krig_elements_config.rds"))
+  if (have_krig) CFG_KRG_EL <- load_gpb_config("krig_elements", FALLBACK)
   cat(sprintf("Elements models: %d elements | GPBoost nrounds=%d | boosting nrounds=%d\n",
               length(EL$ELEM), CFG_GPB_EL$nrounds, CFG_BST_EL$nrounds))
 } else message("22_gpboost_elements has not run (no *_elements_config.rds) -> elements models skipped")
@@ -141,6 +143,15 @@ pred_boost_el <- function(tr, te) {
   10^pred_vec(predict(b, data = EL$ftree(te))) }
 pred_gpboost_el <- function(tr, te)
   gpb_predict(EL$ftree(tr), tr$y_log10, feat(tr), EL$ftree(te), feat(te), CFG_GPB_EL)
+## + kriged neighbour Cu feature (LOO on the training fold, kriged from training Cu at the test
+## points). Under spatial CV the test points are far from training Cu -> the feature flattens to
+## the mean, so this shows how much of the gain is "neighbour Cu" vs the elements themselves.
+pred_krig_el <- function(tr, te) {
+  kf <- krige_feature(tr, te)
+  b  <- gpboost(data = cbind(EL$ftree(tr), krig_cu = kf$tr), label = tr$y_log10,
+                nrounds = CFG_KRG_EL$nrounds, params = CFG_KRG_EL$params, verbose = 0)
+  on.exit(try(b$finalize(), silent = TRUE), add = TRUE)
+  10^pred_vec(predict(b, data = cbind(EL$ftree(te), krig_cu = kf$te))) }
 ## main-pipeline held-out predictions, for the consistency check at the end
 MODELS <- list(
   list(name = "GP",              dat = model, fn = pred_gp,      main = "gp_random_heldout_predictions.csv"),
@@ -154,6 +165,8 @@ if (have_el) MODELS <- c(MODELS, list(
   list(name = "GP + elements (linear)",      dat = mel, fn = pred_gplin_el,   main = "elements_gplin_heldout_predictions.csv"),
   list(name = "Boosting + elements (no GP)", dat = mel, fn = pred_boost_el,   main = "elements_boost_heldout_predictions.csv"),
   list(name = "GPBoost + elements",          dat = mel, fn = pred_gpboost_el, main = "elements_gpboost_heldout_predictions.csv")))
+if (have_el && have_krig) MODELS <- c(MODELS, list(
+  list(name = "Boosting + elements + kriged Cu", dat = mel, fn = pred_krig_el, main = "elements_krig_heldout_predictions.csv")))
 
 ## ---- fold sources ----------------------------------------------------------
 folds_random  <- splits[splits$scheme == "random", c("rep_id", "CLUSTER_ID", "role")]
@@ -254,7 +267,8 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {
                "Pooled MAE (log10, lower is better)",  "fig_spatial_cv_mae_cov.png",  COV_M)
   }
 
-  EL_M <- c("GP", "GP + elements (linear)", "Boosting + elements (no GP)", "GPBoost + elements")
+  EL_M <- c("GP", "GP + elements (linear)", "Boosting + elements (no GP)", "GPBoost + elements",
+            "Boosting + elements + kriged Cu")
   if (any(EL_M[-1] %in% res$model)) {
     metric_bar("rmse_log10", "Random vs. spatial-block CV (RMSE) -- co-located elements (GP = coords-only reference)",
                "Pooled RMSE (log10, lower is better)", "fig_spatial_cv_rmse_elements.png", EL_M)

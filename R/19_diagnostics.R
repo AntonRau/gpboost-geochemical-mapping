@@ -666,11 +666,16 @@ EL_MODELS <- list(
   list(name = "GP (coords only)",            f = "gp_random_heldout_predictions.csv"),
   list(name = "GP + elements (linear)",      f = "elements_gplin_heldout_predictions.csv"),
   list(name = "Boosting + elements (no GP)", f = "elements_boost_heldout_predictions.csv"),
-  list(name = "GPBoost + elements",          f = "elements_gpboost_heldout_predictions.csv"))
+  list(name = "GPBoost + elements",          f = "elements_gpboost_heldout_predictions.csv"),
+  list(name = "Boosting + elements + kriged Cu", f = "elements_krig_heldout_predictions.csv", optional = TRUE))
 EL_PAL <- c(`GP (coords only)` = "#0072B2", `GP + elements (linear)` = "#56B4E9",
-            `Boosting + elements (no GP)` = "#CC79A7", `GPBoost + elements` = "#009E73")
+            `Boosting + elements (no GP)` = "#CC79A7", `GPBoost + elements` = "#009E73",
+            `Boosting + elements + kriged Cu` = "#882255")
 EL_SHP <- c(`GP (coords only)` = 16, `GP + elements (linear)` = 17,
-            `Boosting + elements (no GP)` = 15, `GPBoost + elements` = 18)
+            `Boosting + elements (no GP)` = 15, `GPBoost + elements` = 18,
+            `Boosting + elements + kriged Cu` = 8)
+EL_MODELS <- Filter(function(m) have(m$f) || !isTRUE(m$optional), EL_MODELS)   # kriged variant only if run
+EL_PAL <- EL_PAL[vapply(EL_MODELS, `[[`, "", "name")]
 if (all(vapply(EL_MODELS, function(m) have(m$f), logical(1)))) {
   EL <- do.call(rbind, lapply(EL_MODELS, function(m) {
     d <- read.csv(file.path(OUT_DIR, m$f))
@@ -689,14 +694,15 @@ if (all(vapply(EL_MODELS, function(m) have(m$f), logical(1)))) {
     geom_point(data = pm, aes(colour = model, shape = model), size = 4) +
     geom_text(data = pm, aes(label = sprintf("%.3f", rmse)), nudge_x = .32, size = 3, colour = INK) +
     scale_colour_manual(values = EL_PAL, guide = "none") + scale_shape_manual(values = EL_SHP, guide = "none") +
-    scale_x_discrete(labels = function(x) gsub(" \\(", "\n(", x)) +
+    scale_x_discrete(labels = function(x) vapply(x, function(z) paste(strwrap(z, 16), collapse = "\n"), "")) +
     labs(title = "RMSE per fold (grey lines = the same fold)",
          subtitle = "large symbol = mean over the 20 folds", x = NULL, y = "RMSE (log10)") + base_theme
   wide <- reshape(pf, idvar = "repeat_id", timevar = "model", direction = "wide")
-  ref  <- wide[["rmse.GPBoost + elements"]]
-  dd <- do.call(rbind, lapply(setdiff(names(EL_PAL), "GPBoost + elements"), function(o)
+  REFM <- as.character(pm$model[which.min(pm$rmse)])          # best model = the reference
+  ref  <- wide[[paste0("rmse.", REFM)]]
+  dd <- do.call(rbind, lapply(setdiff(names(EL_PAL), REFM), function(o)
     data.frame(vs = o, repeat_id = wide$repeat_id, d = ref - wide[[paste0("rmse.", o)]])))
-  dd$vs <- factor(dd$vs, levels = rev(setdiff(names(EL_PAL), "GPBoost + elements")))
+  dd$vs <- factor(dd$vs, levels = rev(setdiff(names(EL_PAL), REFM)))
   ds <- do.call(rbind, lapply(split(dd, dd$vs), function(x)
     data.frame(vs = x$vs[1], m = mean(x$d), lab = sprintf("vs %s\nmean %+.3f | better in %d/%d folds",
                x$vs[1], mean(x$d), sum(x$d < 0), nrow(x)))))
@@ -708,14 +714,14 @@ if (all(vapply(EL_MODELS, function(m) have(m$f), logical(1)))) {
     geom_point(data = ds, aes(m, vs), shape = 124, size = 7, colour = INK) +
     scale_y_discrete(labels = function(x) ylab_map[x]) +
     scale_colour_manual(values = EL_PAL, guide = "none") + scale_shape_manual(values = EL_SHP, guide = "none") +
-    labs(title = "GPBoost + elements minus each other model, per fold",
-         subtitle = "< 0 = GPBoost + elements better in that fold; bar = mean",
+    labs(title = sprintf("%s (best) minus each other model, per fold", REFM),
+         subtitle = sprintf("< 0 = %s better in that fold; bar = mean", REFM),
          x = "RMSE difference (log10)", y = NULL) + base_theme
   ggsave(fig_file("fig_elements_folds.png"),
          (c1a | c1b) + patchwork::plot_layout(widths = c(1.15, 1)) +
            patchwork::plot_annotation(title = "Cu from co-located elements: is the ranking robust across folds? (20 random folds)",
              theme = theme(plot.title = element_text(face = "bold", size = 12))),
-         width = 13.5, height = 5.4, dpi = 150)
+         width = 14.5, height = 5.6, dpi = 150)
   cat("fig_elements_folds.png written\n")
 
   ## ---- (C2) bias + RMSE by observed Cu level ---------------------------------
