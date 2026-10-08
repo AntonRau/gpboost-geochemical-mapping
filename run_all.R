@@ -6,7 +6,7 @@
 ## (tree-boosted mean + Matern GP) beats a plain GP / IDW. Every model reuses the SAME
 ## 20 random 80/20 folds, so held-out RMSE(log10) is directly comparable across them.
 ##
-## Scripts are numbered 00-19 in run order (no gaps). 00_setup + 02_load_data are
+## Scripts are numbered 00-22 in run order (no gaps). 00_setup + 02_load_data are
 ## infrastructure sourced by every script; the rest are the steps below, in families.
 ##
 ##   DATA
@@ -47,6 +47,9 @@
 ##                           (fairer test of prediction into un-sampled ground)
 ##     21_geologic_validation overlay the predicted Cu surface with the INDEPENDENT interpretation
 ##                           shapefiles (mining / alteration / rock contacts); qualitative check
+##     22_gpboost_elements   Cu from the CO-LOCATED E-spec elements (V, Ni, Fe, Ag, ...): GP + linear
+##                           elements vs boosting (no GP) vs GPBoost -- where trees CAN help.
+##                           CV only (elements exist only at sampled localities -> no map)
 ##
 ## NB on results so far: terrain + Sentinel covariates carry ~no signal for Cu (they neither
 ## beat nor, once regularised, hurt the ~0.62 location-only floor, which is nugget-dominated).
@@ -63,6 +66,7 @@ RUN_COV_MODELS <- TRUE    # FALSE -> skip 12 + 13/14/15/16/17 (the covariate mod
 RUN_SPATIAL_CV <- TRUE    # FALSE -> skip 20_spatial_cv (random vs spatial-block CV comparison)
 RUN_GEOVALID   <- TRUE    # FALSE -> skip 21_geologic_validation (overlay the predicted Cu surface
                           #   with the INDEPENDENT interpretation shapefiles; needs sf + 2_data/)
+RUN_ELEMENTS   <- TRUE    # FALSE -> skip 22_gpboost_elements (Cu from co-located elements; 2 tunings)
 
 ## --- sanity: are we at the project root? -----------------------------------
 if (!file.exists("R/00_setup.R"))
@@ -120,6 +124,8 @@ if (RUN_SPATIAL_CV)
   run_step("R/20_spatial_cv.R",  "20  Spatial block CV vs random CV")
 if (RUN_GEOVALID)
   run_step("R/21_geologic_validation.R", "21  Geologic validation (predictions vs mapped geology)")
+if (RUN_ELEMENTS)
+  run_step("R/22_gpboost_elements.R", "22  GPBoost with co-located elements (CV only)")
 
 cat("\n", strrep("=", 70), "\n",
     sprintf("  PIPELINE COMPLETE in %.1f s. Outputs in %s\n",

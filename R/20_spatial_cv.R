@@ -275,3 +275,149 @@ cat("\n== random vs spatial CV (pooled, log10) ==\n")
 w <- reshape(res[, c("model", "scheme", "rmse_log10", "mae_log10")],
              idvar = "model", timevar = "scheme", direction = "wide")
 print(w, row.names = FALSE)
+
+## ===========================================================================
+## QUANTILE MODELS under random vs spatial CV -- do the intervals stay CALIBRATED when we
+## extrapolate? (The scorecard in 19 only covers random CV = interpolation.)
+##   Quantile GP (ALD)    = 09 (fixed Matern 3/2, intercept, asymmetric Laplace, latent q)
+##   GP (Gauss)           = 04 fit, q = mu + qnorm(tau) * predictive SD (incl. nugget)
+##   GPBoost (Gauss)      = 10 config, same Gaussian quantiles
+##   (+ the three covariate twins if 12 has run)
+## Random scheme uses the first Q_RANDOM_REPS folds (= CV_REPS of 09/11/15/16), so the
+## random rows reproduce the 19 scorecard. ALD fits are the slow part (~5 s each).
+## Outputs: spatial_cv_quantile_metrics.csv, figures/fig_spatial_cv_quantile_{loconly,cov}.png
+## ===========================================================================
+RUN_QUANTILE  <- TRUE
+Q_RANDOM_REPS <- 10L
+TAU_Q <- c(lo = 0.25, hi = 0.75)
+if (RUN_QUANTILE) {
+  pinb <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
+  gq   <- function(mu, sd) list(lo = mu + qnorm(TAU_Q[["lo"]]) * sd, hi = mu + qnorm(TAU_Q[["hi"]]) * sd)
+  ## ALD quantile GP (= 09 / 15)
+  q_ald <- function(Xf) function(tr, te) {
+    xs <- Xf(tr, te)
+    lapply(TAU_Q, function(tau) {
+      gp <- fitGPModel(gp_coords = feat(tr), cov_function = "matern", cov_fct_shape = MATERN_SHAPE,
+                       X = xs$tr, y = tr$y_log10, likelihood = "quantile_regression",
+                       likelihood_additional_param = tau)
+      as.numeric(predict(gp, gp_coords_pred = feat(te), X_pred = xs$te,
+                         predict_var = FALSE, predict_response = FALSE)$mu) })
+  }
+  ## Gaussian GP (= 04 / 13) -> normal quantiles
+  q_gpg <- function(Xf) function(tr, te) {
+    xs <- Xf(tr, te); gp <- fit_gp(feat(tr), tr$y_log10, xs$tr)
+    p  <- predict(gp, gp_coords_pred = feat(te), X_pred = xs$te, predict_var = TRUE, predict_response = TRUE)
+    gq(as.numeric(p$mu), sqrt(pmax(as.numeric(p$var), 0)))
+  }
+  X_int <- function(tr, te) list(tr = make_X(tr), te = make_X(te))
+  X_cov <- function(tr, te) { st <- cov_stats(tr)
+    list(tr = make_Xcov(tr, st$center, st$scale), te = make_Xcov(te, st$center, st$scale)) }
+  ## GPBoost (Gaussian) -> normal quantiles; same nu fallback as gpb_predict
+  gpb_q <- function(Xtr, ytr, cotr, Xte, cote, cfg) {
+    run <- function(gp_cov) {
+      bst <- gpboost(data = Xtr, label = ytr, gp_model = make_gpb_gpm(cotr, gp_cov),
+                     nrounds = cfg$nrounds, params = cfg$params, verbose = 0)
+      on.exit(try(bst$finalize(), silent = TRUE), add = TRUE)
+      predict(bst, data = Xte, gp_coords_pred = cote, predict_var = TRUE, pred_latent = FALSE)
+    }
+    ok <- function(p) !is.null(p) && all(is.finite(p$response_mean)) && all(is.finite(p$response_var))
+    p <- if (identical(cfg$gp_cov, "matern_estimate_shape"))
+           tryCatch(run(cfg$gp_cov), error = function(e) NULL) else run("matern")
+    if (!ok(p)) p <- run("matern")
+    gq(as.numeric(p$response_mean), sqrt(pmax(as.numeric(p$response_var), 0)))
+  }
+  q_gpb     <- function(tr, te) gpb_q(feat(tr), tr$y_log10, feat(tr), feat(te), feat(te), CFG_GPB)
+  q_gpb_cov <- function(tr, te) {
+    ctx <- gpb_feat_ctx(tr, CFG_GPB_COV$features, CFG_GPB_COV$n_pc)
+    gpb_q(gpb_feat(tr, ctx, CFG_GPB_COV$features), tr$y_log10, feat(tr),
+          gpb_feat(te, ctx, CFG_GPB_COV$features), feat(te), CFG_GPB_COV)
+  }
+  QMODELS <- list(
+    list(name = "Quantile GP (ALD)", grp = "loc", dat = model, fn = q_ald(X_int)),
+    list(name = "GP (Gauss)",        grp = "loc", dat = model, fn = q_gpg(X_int)),
+    list(name = "GPBoost (Gauss)",   grp = "loc", dat = model, fn = q_gpb))
+  if (have_cov) QMODELS <- c(QMODELS, list(
+    list(name = "Quantile GP + cov (ALD)", grp = "cov", dat = mc, fn = q_ald(X_cov)),
+    list(name = "GP + cov (Gauss)",        grp = "cov", dat = mc, fn = q_gpg(X_cov)),
+    list(name = "GPBoost + cov (Gauss)",   grp = "cov", dat = mc, fn = q_gpb_cov)))
+
+  run_cv_q <- function(folds, dat, fn) {
+    out <- data.frame()
+    for (r in sort(unique(folds$rep_id))) {
+      fr <- folds[folds$rep_id == r, ]
+      tr <- dat[dat$CLUSTER_ID %in% fr$CLUSTER_ID[fr$role == "train"], ]
+      te <- dat[dat$CLUSTER_ID %in% fr$CLUSTER_ID[fr$role == "test"],  ]
+      if (nrow(te) == 0 || nrow(tr) < 20) next
+      q <- tryCatch(fn(tr, te), error = function(e) { message("  fold ", r, ": ", conditionMessage(e)); NULL })
+      if (is.null(q)) next
+      out <- rbind(out, data.frame(rep_id = r, y = te$y_log10, lo = q$lo, hi = q$hi))
+    }
+    out
+  }
+  fr_random_q <- folds_random[folds_random$rep_id %in% head(sort(unique(folds_random$rep_id)), Q_RANDOM_REPS), ]
+  qres <- data.frame()
+  cat("\n== quantile models: random vs spatial CV ==\n")
+  for (m in QMODELS) for (sc in c("random", "spatial")) {
+    t0 <- Sys.time()
+    d  <- run_cv_q(if (sc == "random") fr_random_q else folds_spatial, m$dat, m$fn)
+    if (!nrow(d)) next
+    qres <- rbind(qres, data.frame(model = m$name, grp = m$grp, scheme = sc, n = nrow(d),
+      folds = length(unique(d$rep_id)),
+      pinball_q25 = pinb(d$y, d$lo, TAU_Q[["lo"]]), pinball_q75 = pinb(d$y, d$hi, TAU_Q[["hi"]]),
+      pinball_mean = mean(c(pinb(d$y, d$lo, TAU_Q[["lo"]]), pinb(d$y, d$hi, TAU_Q[["hi"]]))),
+      p_below_q25 = mean(d$y <= d$lo), p_below_q75 = mean(d$y <= d$hi),
+      coverage_50 = mean(d$y >= d$lo & d$y <= d$hi), width_median = median(d$hi - d$lo),
+      crossing = mean(d$hi < d$lo)))
+    r <- qres[nrow(qres), ]
+    cat(sprintf("  %-24s %-7s: pinball %.4f | P(y<=Q25) %.3f P(y<=Q75) %.3f cover %.3f | width %.3f  (%.0fs)\n",
+                m$name, sc, r$pinball_mean, r$p_below_q25, r$p_below_q75, r$coverage_50, r$width_median,
+                as.numeric(difftime(Sys.time(), t0, units = "secs"))))
+  }
+  write.csv(qres, file.path(OUT_DIR, "spatial_cv_quantile_metrics.csv"), row.names = FALSE)
+
+  if (requireNamespace("ggplot2", quietly = TRUE) && requireNamespace("patchwork", quietly = TRUE) && nrow(qres)) {
+    library(ggplot2); library(patchwork)
+    qfig <- function(sub, file, grouplab) {
+      if (!nrow(sub)) return(invisible())
+      sub$scheme <- relabel(sub$scheme)
+      ord <- unique(sub$model[order(-sub$pinball_mean)])
+      sub$model <- factor(sub$model, levels = ord)
+      pa <- ggplot(sub, aes(model, pinball_mean, fill = scheme)) +
+        geom_col(position = position_dodge(width = .72), width = .66) +
+        geom_text(aes(label = sprintf("%.3f", pinball_mean)), position = position_dodge(width = .72),
+                  hjust = -0.12, size = 2.8, colour = "#222222") +
+        scale_fill_manual(values = SC_PAL, guide = "none") + coord_flip(clip = "off") +
+        ylim(0, max(sub$pinball_mean) * 1.18) +
+        labs(title = "Accuracy: mean pinball (tau 0.25/0.75)", x = NULL, y = "Pinball loss (log10)") +
+        base_theme + theme(panel.grid.major.y = element_blank())
+      cl <- do.call(rbind, lapply(seq_len(nrow(sub)), function(i) { r <- sub[i, ]
+        data.frame(model = r$model, scheme = r$scheme, n = r$n,
+                   what = c("P(y <= Q25)", "P(y <= Q75)", "P(Q25 <= y <= Q75)"),
+                   nominal = c(.25, .75, .50), emp = c(r$p_below_q25, r$p_below_q75, r$coverage_50)) }))
+      cl$what <- factor(cl$what, levels = c("P(y <= Q25)", "P(y <= Q75)", "P(Q25 <= y <= Q75)"))
+      cl$se <- sqrt(cl$emp * (1 - cl$emp) / cl$n)
+      pd <- position_dodge(width = .55)
+      pb <- ggplot(cl, aes(100 * emp, model, colour = scheme)) +
+        geom_vline(aes(xintercept = 100 * nominal), linetype = "dashed", colour = "#6b6b6b") +
+        geom_errorbarh(aes(xmin = 100 * (emp - 2 * se), xmax = 100 * (emp + 2 * se)),
+                       height = .2, position = pd) +
+        geom_point(size = 2.4, position = pd) +
+        scale_colour_manual(values = SC_PAL, name = NULL) + facet_wrap(~ what, scales = "free_x") +
+        labs(title = "Calibration: empirical vs nominal (dashed)",
+             subtitle = "% of held-out observations, +- 2 binomial SE", x = "%", y = NULL) +
+        base_theme + theme(panel.spacing.x = unit(1.2, "lines"))
+      ggsave(file.path(FIG, file),
+             (pa / pb) + plot_layout(heights = c(1, 1.3), guides = "collect") +
+               plot_annotation(title = sprintf("Quantile models under random vs spatial-block CV -- %s", grouplab),
+                 subtitle = sprintf("random: %d repeats; spatial: block %g km, buffer %g km, %d repeats",
+                                    Q_RANDOM_REPS, BLOCK_KM, BUFFER_KM, SPATIAL_REPS),
+                 theme = theme(plot.title = element_text(face = "bold", size = 12),
+                               plot.subtitle = element_text(size = 9, colour = "#6b6b6b"))) &
+               theme(legend.position = "bottom"),
+             width = 11, height = 0.55 * length(ord) * 2 + 4.5, dpi = 150)
+      cat(file, "written\n")
+    }
+    qfig(qres[qres$grp == "loc", ], "fig_spatial_cv_quantile_loconly.png", "location-only models")
+    qfig(qres[qres$grp == "cov", ], "fig_spatial_cv_quantile_cov.png",     "covariate models")
+  }
+}

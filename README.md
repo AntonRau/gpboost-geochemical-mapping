@@ -14,7 +14,7 @@ variance**, which IDW cannot.
 
 ## Layout
 
-Scripts are numbered 00–21 in run order (no gaps). `00_setup` and `02_load_data`
+Scripts are numbered 00–22 in run order (no gaps). `00_setup` and `02_load_data`
 are infrastructure sourced by the others; the rest are pipeline steps.
 
 ```
@@ -42,7 +42,9 @@ R/
   18_plot.R                # GP prediction / uncertainty / GP−IDW difference maps
   19_diagnostics.R         # full figure suite (cross-model registry + per-model + comparison bars)
   20_spatial_cv.R          # second evaluation: spatially buffered block CV vs random CV
+                           #   (mean models + quantile calibration under extrapolation)
   21_geologic_validation.R # overlay predicted Cu with the independent interpretation shapefiles
+  22_gpboost_elements.R    # Cu from co-located E-spec elements: GP+linear vs boosting vs GPBoost (CV only)
 functions/
   gp_helpers.R             # metrics(), fit_gp(), make_X(), resolve_matern_shape()
   build_grid.R             # regular prediction grid at GRID_M metres, masked to the quadrangle
