@@ -16,6 +16,9 @@
 ##   fig12_gpboost_perf[_cov].png        fig12_gpboost_surface[_cov].png  fig12_gpboost_importance[_cov].png
 ##   fig_models_{loconly,cov}_rmse.png   fig_models_{loconly,cov}_mae.png
 ##   fig_quantile_scorecard_{loconly,cov}.png  (pinball per tau + calibration + width + crossing)
+##   PART C (results of 22 + the quantile part of 20; skipped if those have not run):
+##   fig_elements_folds.png  fig_elements_error_by_level.png  fig_elements_relationships.png
+##   fig_spatial_cv_quantile_shift.png
 
 source("R/02_load_data.R")
 source("functions/gp_helpers.R")
@@ -634,6 +637,181 @@ if (length(qrows)) {
   }
   quant_fig(QT[QT$grp == "loc", ], "fig_quantile_scorecard_loconly.png", "location-only models")
   quant_fig(QT[QT$grp == "cov", ], "fig_quantile_scorecard_cov.png",     "covariate models")
+}
+
+## ===========================================================================
+## PART C -- result figures for 22 (Cu from co-located elements) and the quantile part of 20
+## (read only CSVs -> cheap to re-run; each block is skipped if its inputs are missing)
+##   fig_elements_folds.png          per-fold RMSE + paired differences (is the ranking robust?)
+##   fig_elements_error_by_level.png bias + RMSE by observed Cu level (where do elements help?)
+##   fig_elements_relationships.png  Cu vs the top elements, per measured E-spec level
+##   fig_spatial_cv_quantile_shift.png  coverage + interval width, random -> spatial CV
+## ===========================================================================
+EL_MODELS <- list(
+  list(name = "GP (coords only)",            f = "gp_random_heldout_predictions.csv"),
+  list(name = "GP + elements (linear)",      f = "elements_gplin_heldout_predictions.csv"),
+  list(name = "Boosting + elements (no GP)", f = "elements_boost_heldout_predictions.csv"),
+  list(name = "GPBoost + elements",          f = "elements_gpboost_heldout_predictions.csv"))
+EL_PAL <- c(`GP (coords only)` = "#0072B2", `GP + elements (linear)` = "#56B4E9",
+            `Boosting + elements (no GP)` = "#CC79A7", `GPBoost + elements` = "#009E73")
+EL_SHP <- c(`GP (coords only)` = 16, `GP + elements (linear)` = 17,
+            `Boosting + elements (no GP)` = 15, `GPBoost + elements` = 18)
+if (all(vapply(EL_MODELS, function(m) have(m$f), logical(1)))) {
+  EL <- do.call(rbind, lapply(EL_MODELS, function(m) {
+    d <- read.csv(file.path(OUT_DIR, m$f))
+    data.frame(model = m$name, repeat_id = d$repeat_id, CLUSTER_ID = d$CLUSTER_ID,
+               obs = log10(d$observed_ppm), err = log10(d$predicted_ppm) - log10(d$observed_ppm))
+  }))
+  EL$model <- factor(EL$model, levels = names(EL_PAL))
+
+  ## ---- (C1) per-fold RMSE + paired differences ------------------------------
+  pf <- aggregate(err ~ model + repeat_id, EL, function(e) sqrt(mean(e^2)))
+  names(pf)[3] <- "rmse"
+  pm <- aggregate(rmse ~ model, pf, mean)
+  c1a <- ggplot(pf, aes(model, rmse)) +
+    geom_line(aes(group = repeat_id), colour = "grey80", linewidth = .4) +
+    geom_point(aes(colour = model, shape = model), size = 1.6, alpha = .7) +
+    geom_point(data = pm, aes(colour = model, shape = model), size = 4) +
+    geom_text(data = pm, aes(label = sprintf("%.3f", rmse)), nudge_x = .32, size = 3, colour = INK) +
+    scale_colour_manual(values = EL_PAL, guide = "none") + scale_shape_manual(values = EL_SHP, guide = "none") +
+    scale_x_discrete(labels = function(x) gsub(" \\(", "\n(", x)) +
+    labs(title = "RMSE per fold (grey lines = the same fold)",
+         subtitle = "large symbol = mean over the 20 folds", x = NULL, y = "RMSE (log10)") + base_theme
+  wide <- reshape(pf, idvar = "repeat_id", timevar = "model", direction = "wide")
+  ref  <- wide[["rmse.GPBoost + elements"]]
+  dd <- do.call(rbind, lapply(setdiff(names(EL_PAL), "GPBoost + elements"), function(o)
+    data.frame(vs = o, repeat_id = wide$repeat_id, d = ref - wide[[paste0("rmse.", o)]])))
+  dd$vs <- factor(dd$vs, levels = rev(setdiff(names(EL_PAL), "GPBoost + elements")))
+  ds <- do.call(rbind, lapply(split(dd, dd$vs), function(x)
+    data.frame(vs = x$vs[1], m = mean(x$d), lab = sprintf("vs %s\nmean %+.3f | better in %d/%d folds",
+               x$vs[1], mean(x$d), sum(x$d < 0), nrow(x)))))
+  ylab_map <- setNames(ds$lab, as.character(ds$vs))
+  c1b <- ggplot(dd, aes(d, vs)) +
+    geom_vline(xintercept = 0, linetype = "dashed", colour = MUTED) +
+    geom_point(aes(colour = vs, shape = vs), position = position_jitter(height = .12, seed = 1),
+               size = 1.8, alpha = .75) +
+    geom_point(data = ds, aes(m, vs), shape = 124, size = 7, colour = INK) +
+    scale_y_discrete(labels = function(x) ylab_map[x]) +
+    scale_colour_manual(values = EL_PAL, guide = "none") + scale_shape_manual(values = EL_SHP, guide = "none") +
+    labs(title = "GPBoost + elements minus each other model, per fold",
+         subtitle = "< 0 = GPBoost + elements better in that fold; bar = mean",
+         x = "RMSE difference (log10)", y = NULL) + base_theme
+  ggsave(file.path(FIG, "fig_elements_folds.png"),
+         (c1a | c1b) + patchwork::plot_layout(widths = c(1.15, 1)) +
+           patchwork::plot_annotation(title = "Cu from co-located elements: is the ranking robust across folds? (20 random folds)",
+             theme = theme(plot.title = element_text(face = "bold", size = 12))),
+         width = 13.5, height = 5.4, dpi = 150)
+  cat("fig_elements_folds.png written\n")
+
+  ## ---- (C2) bias + RMSE by observed Cu level ---------------------------------
+  brk <- unique(quantile(EL$obs[EL$model == "GP (coords only)"], seq(0, 1, length.out = 7)))
+  EL$bin <- cut(EL$obs, brk, include.lowest = TRUE)
+  lv <- levels(EL$bin)
+  lab_ppm <- vapply(lv, function(s) { v <- as.numeric(strsplit(gsub("\\[|\\]|\\(|\\)", "", s), ",")[[1]])
+    sprintf("%s-%s", format(signif(10^v[1], 2), big.mark = "'"), format(signif(10^v[2], 2), big.mark = "'")) }, "")
+  bb <- aggregate(err ~ model + bin, EL, function(e) c(bias = mean(e), rmse = sqrt(mean(e^2)), n = length(e)))
+  bb <- data.frame(model = bb$model, bin = bb$bin, bb$err)
+  bb$x <- as.integer(bb$bin)
+  nb <- aggregate(n ~ bin, bb[bb$model == "GP (coords only)", ], sum)
+  xlabs <- sprintf("%s ppm\n(n=%d)", lab_ppm, nb$n[match(lv, nb$bin)] %/% 1)
+  lvl_plot <- function(col, ttl, sub, hline = NULL) {
+    p <- ggplot(bb, aes(x, .data[[col]], colour = model, shape = model)) +
+      { if (!is.null(hline)) geom_hline(yintercept = hline, linetype = "dashed", colour = MUTED) } +
+      geom_line(linewidth = .8) + geom_point(size = 2.6) +
+      scale_colour_manual(values = EL_PAL, name = NULL) + scale_shape_manual(values = EL_SHP, name = NULL) +
+      scale_x_continuous(breaks = seq_along(lv), labels = xlabs, expand = expansion(mult = .08)) +
+      labs(title = ttl, subtitle = sub, x = "Observed Cu (sextiles of the held-out values)", y = "log10") + base_theme
+    p
+  }
+  c2 <- (lvl_plot("bias", "Bias: mean(predicted - observed)",
+                  "> 0 over-predicts, < 0 under-predicts; all models shrink toward the mean", 0) |
+         lvl_plot("rmse", "RMSE by observed Cu level", "lower is better")) +
+    patchwork::plot_layout(guides = "collect") +
+    patchwork::plot_annotation(title = "Where do the co-located elements help? Error by observed copper level",
+      theme = theme(plot.title = element_text(face = "bold", size = 12))) & theme(legend.position = "bottom")
+  ggsave(file.path(FIG, "fig_elements_error_by_level.png"), c2, width = 13.5, height = 5.6, dpi = 150)
+  cat("fig_elements_error_by_level.png written\n")
+}
+
+## ---- (C3) Cu vs the most important elements, per measured E-spec level ------
+if (have("elements_gpboost_importance.csv") && file.exists(RAW_CSV)) {
+  imp <- read.csv(file.path(OUT_DIR, "elements_gpboost_importance.csv"))
+  gcol <- intersect(c("Gain", "gain"), names(imp))[1]
+  top <- head(setdiff(imp$Feature[order(-imp[[gcol]])], c("X_km", "Y_km")), 6)
+  esp <- read.csv(RAW_CSV, check.names = FALSE)
+  col_of <- function(sym) { u <- toupper(sym)
+    hit <- intersect(c(paste0(u, "PPM_S"), paste0(u, "PCT_S")), names(esp)); if (length(hit)) hit[1] else NA }
+  rel <- do.call(rbind, lapply(top, function(s) {
+    cc <- col_of(s); if (is.na(cc)) return(NULL)
+    d <- merge(model[, c("CLUSTER_ID", "y_log10")], esp[, c("CLUSTER_ID", cc)], by = "CLUSTER_ID")
+    x <- suppressWarnings(as.numeric(d[[cc]])); ok <- is.finite(x)
+    unit <- if (grepl("PCT", cc)) "%" else "ppm"
+    lev <- ifelse(x[ok] == 0, "<DL", format(x[ok], drop0trailing = TRUE, trim = TRUE))
+    a <- aggregate(y ~ lev, data.frame(lev = lev, y = d$y_log10[ok]),
+                   function(v) c(med = median(v), lo = quantile(v, .25), hi = quantile(v, .75), n = length(v)))
+    a <- data.frame(element = sprintf("%s (%s)  gain %.1f%%", s, unit,
+                                      100 * imp[[gcol]][imp$Feature == s] / if (max(imp[[gcol]]) > 1) 100 else 1),
+                    lev = a$lev, a$y)
+    names(a)[3:6] <- c("med", "lo", "hi", "n")
+    a <- a[a$n >= 5, ]
+    num <- suppressWarnings(as.numeric(a$lev)); a$ord <- ifelse(a$lev == "<DL", -Inf, num)
+    a <- a[order(a$ord), ]; a$pos <- seq_len(nrow(a)); a
+  }))
+  if (!is.null(rel) && nrow(rel)) {
+    rel$element <- factor(rel$element, levels = unique(rel$element))
+    rel$dl <- ifelse(rel$lev == "<DL", "below detection", "measured")
+    med_all <- median(model$y_log10)
+    c3 <- ggplot(rel, aes(pos, med)) +
+      geom_hline(yintercept = med_all, linetype = "dashed", colour = MUTED) +
+      geom_linerange(aes(ymin = lo, ymax = hi), colour = "#009E73", linewidth = .7) +
+      geom_line(colour = "#009E73", linewidth = .5) +
+      geom_point(aes(size = n, shape = dl), colour = "#009E73") +
+      scale_shape_manual(values = c(`below detection` = 1, measured = 16), name = NULL) +
+      scale_size_area(max_size = 4, name = "samples") +
+      scale_x_continuous(breaks = function(l) NULL) +
+      geom_text(aes(y = -Inf, label = lev), vjust = -0.4, size = 2.3, colour = MUTED, angle = 90, hjust = 0) +
+      facet_wrap(~ element, scales = "free_x", ncol = 3) +
+      labs(title = "Copper against the six most important elements (GPBoost + elements)",
+           subtitle = "point = median log10 Cu per measured E-spec level (only levels with >= 5 samples), bar = IQR; dashed = overall median; open = below detection",
+           x = "element concentration level (E-spec steps, increasing ->)", y = "log10 Cu (ppm)") +
+      base_theme + theme(panel.grid.major.x = element_blank())
+    ggsave(file.path(FIG, "fig_elements_relationships.png"), c3, width = 12.5, height = 7.2, dpi = 150)
+    cat("fig_elements_relationships.png written\n")
+  }
+}
+
+## ---- (C4) quantile models: what changes from random to spatial CV ------------
+if (have("spatial_cv_quantile_metrics.csv")) {
+  sq <- read.csv(file.path(OUT_DIR, "spatial_cv_quantile_metrics.csv"))
+  SCP <- c(random = "#44AA99", spatial = "#AA4499")
+  SCL <- c(random = "random 80/20", spatial = "spatial block + buffer")
+  sq$grp <- factor(ifelse(sq$grp == "loc", "location-only", "with covariates"),
+                   levels = c("location-only", "with covariates"))
+  sq$model <- factor(sq$model, levels = rev(unique(sq$model)))
+  long <- rbind(data.frame(sq[, c("model", "grp", "scheme")], what = "Coverage of [Q25, Q75]  (nominal 50 %)",
+                           v = 100 * sq$coverage_50, nominal = 50),
+                data.frame(sq[, c("model", "grp", "scheme")], what = "Median interval width Q75 - Q25 (log10)",
+                           v = sq$width_median, nominal = NA),
+                data.frame(sq[, c("model", "grp", "scheme")], what = "Mean pinball loss (log10)",
+                           v = sq$pinball_mean, nominal = NA))
+  long$what <- factor(long$what, levels = unique(long$what))
+  seg <- reshape(long[, c("model", "grp", "what", "scheme", "v")], idvar = c("model", "grp", "what"),
+                 timevar = "scheme", direction = "wide")
+  c4 <- ggplot(long, aes(v, model)) +
+    geom_vline(data = unique(long[!is.na(long$nominal), c("what", "nominal")]),
+               aes(xintercept = nominal), linetype = "dashed", colour = MUTED) +
+    geom_segment(data = seg, aes(x = v.random, xend = v.spatial, y = model, yend = model),
+                 colour = "grey70", linewidth = .8,
+                 arrow = grid::arrow(length = grid::unit(5, "pt"), type = "closed")) +
+    geom_point(aes(colour = scheme), size = 2.8) +
+    scale_colour_manual(values = SCP, labels = SCL, name = NULL) +
+    facet_grid(grp ~ what, scales = "free", space = "free_y") +
+    labs(title = "Quantile models: what happens when we extrapolate (random -> spatial CV)",
+         subtitle = "arrow = random -> spatial. The ALD quantile models COLLAPSE (narrower intervals, coverage far below 50 %); the Gauss intervals stay near nominal",
+         x = NULL, y = NULL) +
+    base_theme + theme(strip.text = element_text(face = "bold", size = 9), panel.spacing = grid::unit(1, "lines"))
+  ggsave(file.path(FIG, "fig_spatial_cv_quantile_shift.png"), c4, width = 13.5, height = 5.4, dpi = 150)
+  cat("fig_spatial_cv_quantile_shift.png written\n")
 }
 
 cat("\nFull diagnostics suite done ->", FIG, "\n")
