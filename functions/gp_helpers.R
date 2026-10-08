@@ -87,3 +87,35 @@ record_shape <- function(key, source, nu = NA_real_) {
   write.csv(row, f, row.names = FALSE)
   invisible(row)
 }
+
+## ---- shared GPBoost plumbing (10, 14 and 20 use the SAME code path) -------------------
+## GP random effect for a GPBoost booster; gp_cov in {"matern", "matern_estimate_shape"}.
+make_gpb_gpm <- function(coords, gp_cov = "matern", shape = MATERN_SHAPE) {
+  if (identical(gp_cov, "matern_estimate_shape"))
+    GPModel(gp_coords = coords, cov_function = "matern_estimate_shape", likelihood = "gaussian")
+  else
+    GPModel(gp_coords = coords, cov_function = "matern", cov_fct_shape = shape,
+            likelihood = "gaussian")
+}
+## Persist / reload the configuration a GPBoost script actually used (tuned params, nrounds,
+## GP covariance, feature set), so 20_spatial_cv.R re-scores EXACTLY the main-pipeline model.
+save_gpb_config <- function(name, ...) {
+  saveRDS(list(...), file.path(OUT_DIR, paste0(name, "_config.rds")))
+}
+load_gpb_config <- function(name, default) {
+  f <- file.path(OUT_DIR, paste0(name, "_config.rds"))
+  if (file.exists(f)) { cfg <- readRDS(f); default[names(cfg)] <- cfg; return(default) }
+  message("  ", basename(f), " not found -> fallback config (run the main script first ",
+          "so the spatial CV re-scores the tuned model)")
+  default
+}
+
+## Matern correlation (Rasmussen-Williams parametrisation, as in GPBoost) and the
+## EFFECTIVE range = distance at which the latent GP correlation drops to `level`.
+matern_cor <- function(d, rho, nu) {
+  x <- sqrt(2 * nu) * d / rho
+  ifelse(x == 0, 1, 2^(1 - nu) / gamma(nu) * x^nu * besselK(x, nu))
+}
+matern_eff_range <- function(rho, nu, level = 0.05) {
+  uniroot(function(d) matern_cor(d, rho, nu) - level, c(1e-9, 100 * rho))$root
+}

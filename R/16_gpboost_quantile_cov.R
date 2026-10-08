@@ -20,7 +20,7 @@ TAUS <- c(lo = TAU_LO, hi = TAU_HI)
 NROUNDS <- 30L                # boosting rounds (was 50)
 CV_REPS <- 10L                # number of random folds to use here (of the 20); raise to 20 to match
 FREEZE_COV    <- TRUE         # don't re-estimate the GP cov each boosting round (key speed fix)
-SEED_COV_PARS <- FALSE        # TRUE = also seed frozen cov (variance,range) via set_optim_params;
+SEED_COV_PARS <- TRUE        # TRUE = also seed frozen cov (variance,range) via set_optim_params;
                               #   default FALSE uses GPBoost's auto-init, held fixed (most robust)
 SHAPE_SOURCE  <- "fixed_32"   # Matern smoothness: "fixed_32" (nu = 3/2) or "gaussian_estimate"
                               #   (estimate once on the Gaussian GP, clamp + snap to {0.5,1.5,2.5};

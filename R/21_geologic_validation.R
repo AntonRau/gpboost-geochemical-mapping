@@ -45,12 +45,17 @@ if (have_shp) cat("Shapefiles:", SHP_DIR, "\n") else
 
 grid_bbox <- sf::st_bbox(c(xmin = min(surf$X) - 500, ymin = min(surf$Y) - 500,
                            xmax = max(surf$X) + 500, ymax = max(surf$Y) + 500), crs = CRS_PROJ)
+## Keep whole features that INTERSECT the grid bbox (do NOT st_crop -- clipping lines at the
+## bbox edge yields mixed GEOMETRYCOLLECTIONs that st_coordinates/as.data.frame choke on).
+bbox_poly <- sf::st_as_sfc(grid_bbox)
 read_layer <- function(name) {
   if (!have_shp) return(NULL)
   p <- file.path(SHP_DIR, paste0(name, ".shp")); if (!file.exists(p)) return(NULL)
   tryCatch({
     x <- sf::st_transform(sf::st_zm(sf::st_read(p, quiet = TRUE), drop = TRUE), CRS_PROJ)
-    suppressWarnings(sf::st_crop(x, grid_bbox))
+    keep <- lengths(suppressWarnings(sf::st_intersects(x, bbox_poly))) > 0
+    x <- x[keep, ]
+    if (!nrow(x)) NULL else x
   }, error = function(e) { message("skip ", name, ": ", conditionMessage(e)); NULL })
 }
 mining <- read_layer("Mining")            # mines / prospects (points)
@@ -66,8 +71,14 @@ GEOCOL <- c("Rock contact" = "grey70", "Alteration point" = "#E69F00", "Mining f
 present_labels <- c(if (!is.null(rockln)) "Rock contact",
                     if (!is.null(alter))  "Alteration point",
                     if (!is.null(mining)) "Mining feature")
-pts_df  <- function(x) as.data.frame(sf::st_coordinates(sf::st_centroid(sf::st_geometry(x))))
-line_df <- function(x) { m <- as.data.frame(sf::st_coordinates(sf::st_geometry(x)))
+## extract uniform geometry first (a mixed sfc_GEOMETRY breaks st_coordinates)
+.geom <- function(x, type) {
+  g <- sf::st_geometry(x)
+  g <- tryCatch(suppressWarnings(sf::st_collection_extract(g, type)), error = function(e) g)
+  g[!sf::st_is_empty(g)]
+}
+pts_df  <- function(x) as.data.frame(sf::st_coordinates(sf::st_centroid(.geom(x, "POINT"))))
+line_df <- function(x) { m <- as.data.frame(sf::st_coordinates(.geom(x, "LINESTRING")))
   gc <- grep("^L", names(m), value = TRUE)
   m$grp <- if (length(gc)) do.call(paste, c(m[gc], sep = "_")) else "1"; m }
 pmap <- ggplot() +
@@ -103,8 +114,7 @@ if (requireNamespace("FNN", quietly = TRUE) && (!is.null(mining) || !is.null(alt
   gxy <- as.matrix(surf[, c("X", "Y")])
   at_feature <- function(x) {
     if (is.null(x) || !nrow(x)) return(numeric(0))
-    xy <- sf::st_coordinates(sf::st_centroid(sf::st_geometry(x)))
-    xy <- xy[, 1:2, drop = FALSE]
+    xy <- sf::st_coordinates(sf::st_centroid(.geom(x, "POINT")))[, 1:2, drop = FALSE]
     surf$ppm[FNN::get.knnx(gxy, xy, k = 1)$nn.index[, 1]]
   }
   dens <- rbind(

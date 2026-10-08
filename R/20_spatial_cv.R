@@ -3,16 +3,20 @@
 ## spatial autocorrelation (held-out points sit next to training points); block CV holds
 ## out contiguous blocks with a buffer, so it measures prediction into UN-SAMPLED ground.
 ##
-## To keep the comparison controlled, EVERY model is scored here with the SAME simple
-## configuration under BOTH schemes (no per-fold tuning), so the honest quantity is the
-## random->spatial *gap*. (The main pipeline's bars use the tuned configs; absolute numbers
-## here may differ slightly.) Mean-prediction models only: GP, GP (est. shape), IDW,
-## GPBoost, GP+cov, GPBoost+cov (+ the covariate ones only if 12_extract_covariates has run).
+## Every model is fitted here EXACTLY as in the main pipeline, so the "random 80/20" bars
+## reproduce the main RMSE bars (checked at the end against the main held-out CSVs):
+##   GP / GP (est. shape) / IDW / GP + cov : same fit code as 04 / 08 / 07 / 13 (no tuning).
+##   GPBoost / GPBoost + cov : the tuned params, nrounds, GP covariance and (for + cov) the
+##     FEATURES set (in-fold PCA) that 10 / 14 saved to output/gpboost[_cov]_config.rds.
+##     Caveat: those hyperparameters were tuned on ALL localities (incl. the spatial test
+##     blocks) -> the GPBoost spatial numbers carry the same mild optimism as the main bars.
+## Mean-prediction models only (+ the covariate ones only if 12_extract_covariates has run).
 ##
-## Spatial-fold parameters (NB: the fitted GP range is ~0.3 km, so blocks a few x that are
-## quasi-independent; the buffer removes near-duplicate pairs across block edges).
+## Buffer: by default (BUFFER_KM = "auto") the EFFECTIVE range of the fitted location-only GP
+## (distance where the latent Matern correlation drops to 0.05) -- a fixed 0.5 km sat INSIDE
+## the correlation range, so test and train were not actually decorrelated.
 ## Outputs: spatial_cv_metrics.csv (model x scheme), spatial_block_folds.csv (the folds),
-##   figures/ fig_spatial_cv_rmse.png, fig_spatial_cv_mae.png (random vs spatial per model),
+##   figures/ fig_spatial_cv_{rmse,mae}_{loconly,cov}.png (random vs spatial per model),
 ##            fig_spatial_cv_folds.png (one fold: blocks + buffer),
 ##            fig_spatial_cv_distance.png (held-out -> nearest-train distance, random vs spatial)
 
@@ -22,63 +26,94 @@ source("functions/idw.R")
 source("functions/covariates.R")
 source("functions/spatial_folds.R")
 
-BLOCK_KM <- 2; BUFFER_KM <- 0.5; TEST_FRAC <- 0.20; SPATIAL_REPS <- 15L
-NROUNDS  <- 50L
-QPARAMS  <- list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L,
-                 min_data_in_leaf = 20L, verbose = -1L)
+BLOCK_KM <- 2; BUFFER_KM <- "auto"; TEST_FRAC <- 0.20; SPATIAL_REPS <- 15L
+EFF_LEVEL <- 0.05                      # "auto" buffer: latent correlation level
+IDW_K <- 12L; IDW_POWER <- 2           # = 07_idw.R (demo policy)
 feat <- function(df) as.matrix(df[, c("X_km", "Y_km")])
-make_gpm <- function(coords) GPModel(gp_coords = coords, cov_function = "matern",
-                                     cov_fct_shape = MATERN_SHAPE, likelihood = "gaussian")
+
+## ---- buffer from the fitted GP range ---------------------------------------
+if (identical(BUFFER_KM, "auto")) {
+  BUFFER_KM <- tryCatch({
+    cp  <- fit_gp(feat(model), model$y_log10, make_X(model))$get_cov_pars()
+    if (is.matrix(cp)) cp <- cp[1, ]
+    rho <- as.numeric(cp[grepl("range", names(cp), ignore.case = TRUE)][1])
+    er  <- matern_eff_range(rho, MATERN_SHAPE, EFF_LEVEL)
+    cat(sprintf("GP range rho = %.3f km (nu = %.1f) -> effective range (corr %.2f) = %.2f km\n",
+                rho, MATERN_SHAPE, EFF_LEVEL, er))
+    round(er, 2)
+  }, error = function(e) { message("auto buffer failed (", conditionMessage(e), ") -> 0.5 km"); 0.5 })
+}
+if (BLOCK_KM < BUFFER_KM) message("NB: block (", BLOCK_KM, " km) smaller than buffer (", BUFFER_KM, " km)")
+
+## ---- GPBoost configs: exactly what 10 / 14 used -----------------------------
+FALLBACK <- list(params = list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L,
+                               min_data_in_leaf = 20L, verbose = -1L),
+                 nrounds = 50L, gp_cov = "matern", features = "pca", n_pc = 3L)
+CFG_GPB     <- load_gpb_config("gpboost",     FALLBACK)
+CFG_GPB_COV <- load_gpb_config("gpboost_cov", FALLBACK)
+for (nm in c("CFG_GPB", "CFG_GPB_COV")) { cf <- get(nm)
+  cat(sprintf("%-11s: nrounds=%d, gp_cov=%s%s | %s\n", nm, cf$nrounds, cf$gp_cov,
+      if (nm == "CFG_GPB_COV") sprintf(", features=%s (n_pc=%d)", cf$features, cf$n_pc) else "",
+      paste(sprintf("%s=%s", names(cf$params), unlist(cf$params)), collapse = ", "))) }
 
 ## ---- model registry: each returns predicted ppm at the held-out rows -------
 have_cov <- file.exists(file.path(PROC_DIR, "covariates_at_localities.csv"))
 mc <- if (have_cov) add_cov_localities(model) else NULL
+N_FALLBACK <- c(gp_est = 0L, gpboost = 0L)          # folds where nu-estimation had to fall back
 
-pred_gp <- function(tr, te) {
+pred_gp <- function(tr, te) {                                           # = 04
   gp <- fit_gp(feat(tr), tr$y_log10, make_X(tr))
   10^as.numeric(predict(gp, gp_coords_pred = feat(te), X_pred = make_X(te),
                         predict_var = FALSE, predict_response = TRUE)$mu)
 }
-## GP with ESTIMATED Matern shape (model 08). One stable marginal-likelihood fit per
-## fold -- not the unstable interleaved/tuned case -- so nu is well-identified here.
-## Robust: if a holed spatial fold makes the estimate fail, fall back to fixed 3/2.
-pred_gp_est <- function(tr, te) {
+pred_gp_est <- function(tr, te) {                                       # = 08
   gp <- tryCatch(
     fitGPModel(gp_coords = feat(tr), cov_function = "matern_estimate_shape",
                X = make_X(tr), y = tr$y_log10, likelihood = "gaussian"),
-    error = function(e) fit_gp(feat(tr), tr$y_log10, make_X(tr)))
+    error = function(e) { N_FALLBACK[["gp_est"]] <<- N_FALLBACK[["gp_est"]] + 1L
+                          fit_gp(feat(tr), tr$y_log10, make_X(tr)) })
   10^as.numeric(predict(gp, gp_coords_pred = feat(te), X_pred = make_X(te),
                         predict_var = FALSE, predict_response = TRUE)$mu)
 }
-pred_idw <- function(tr, te) idw_predict(feat(tr), tr$cu_ppm, feat(te))$pred
-pred_gpboost <- function(tr, te) {
-  bst <- gpboost(data = feat(tr), label = tr$y_log10, gp_model = make_gpm(feat(tr)),
-                 nrounds = NROUNDS, params = QPARAMS, verbose = 0)
+pred_idw <- function(tr, te)                                            # = 07 (scale-free weights)
+  idw_predict(feat(tr), tr$cu_ppm, feat(te), k = IDW_K, power = IDW_POWER, log_space = TRUE)$pred
+
+## GPBoost fit with the saved config; if nu-estimation breaks on a holed fold -> fixed 3/2.
+fit_gpb <- function(X, y, co, cfg) {
+  fit1 <- function(gp_cov) gpboost(data = X, label = y, gp_model = make_gpb_gpm(co, gp_cov),
+                                   nrounds = cfg$nrounds, params = cfg$params, verbose = 0)
+  if (!identical(cfg$gp_cov, "matern_estimate_shape")) return(fit1("matern"))
+  tryCatch(fit1(cfg$gp_cov), error = function(e) {
+    N_FALLBACK[["gpboost"]] <<- N_FALLBACK[["gpboost"]] + 1L; fit1("matern") })
+}
+pred_gpboost <- function(tr, te) {                                      # = 10
+  bst <- fit_gpb(feat(tr), tr$y_log10, feat(tr), CFG_GPB)
   on.exit(try(bst$finalize(), silent = TRUE), add = TRUE)
   10^as.numeric(predict(bst, data = feat(te), gp_coords_pred = feat(te),
                         predict_var = FALSE, pred_latent = FALSE)$response_mean)
 }
-pred_gp_cov <- function(tr, te) {
+pred_gp_cov <- function(tr, te) {                                       # = 13
   st <- cov_stats(tr)
   gp <- fit_gp(feat(tr), tr$y_log10, make_Xcov(tr, st$center, st$scale))
   10^as.numeric(predict(gp, gp_coords_pred = feat(te), X_pred = make_Xcov(te, st$center, st$scale),
                         predict_var = FALSE, predict_response = TRUE)$mu)
 }
-pred_gpboost_cov <- function(tr, te) {
-  bst <- gpboost(data = feat_cov(tr), label = tr$y_log10, gp_model = make_gpm(feat(tr)),
-                 nrounds = NROUNDS, params = QPARAMS, verbose = 0)
+pred_gpboost_cov <- function(tr, te) {                                  # = 14 (same FEATURES)
+  ctx <- gpb_feat_ctx(tr, CFG_GPB_COV$features, CFG_GPB_COV$n_pc)        # PCA on the training fold
+  bst <- fit_gpb(gpb_feat(tr, ctx, CFG_GPB_COV$features), tr$y_log10, feat(tr), CFG_GPB_COV)
   on.exit(try(bst$finalize(), silent = TRUE), add = TRUE)
-  10^as.numeric(predict(bst, data = feat_cov(te), gp_coords_pred = feat(te),
+  10^as.numeric(predict(bst, data = gpb_feat(te, ctx, CFG_GPB_COV$features), gp_coords_pred = feat(te),
                         predict_var = FALSE, pred_latent = FALSE)$response_mean)
 }
+## main-pipeline held-out predictions, for the consistency check at the end
 MODELS <- list(
-  list(name = "GP",             dat = model, fn = pred_gp),
-  list(name = "GP (est. shape)", dat = model, fn = pred_gp_est),
-  list(name = "IDW",            dat = model, fn = pred_idw),
-  list(name = "GPBoost",        dat = model, fn = pred_gpboost))
+  list(name = "GP",              dat = model, fn = pred_gp,      main = "gp_random_heldout_predictions.csv"),
+  list(name = "GP (est. shape)", dat = model, fn = pred_gp_est,  main = "gp_maternshape_heldout_predictions.csv"),
+  list(name = "IDW",             dat = model, fn = pred_idw,     main = "idw_random_heldout_predictions.csv"),
+  list(name = "GPBoost",         dat = model, fn = pred_gpboost, main = "gpboost_heldout_predictions.csv"))
 if (have_cov) MODELS <- c(MODELS, list(
-  list(name = "GP + cov",      dat = mc, fn = pred_gp_cov),
-  list(name = "GPBoost + cov", dat = mc, fn = pred_gpboost_cov)))
+  list(name = "GP + cov",      dat = mc, fn = pred_gp_cov,      main = "gp_cov_heldout_predictions.csv"),
+  list(name = "GPBoost + cov", dat = mc, fn = pred_gpboost_cov, main = "gpboost_cov_heldout_predictions.csv")))
 
 ## ---- fold sources ----------------------------------------------------------
 folds_random  <- splits[splits$scheme == "random", c("rep_id", "CLUSTER_ID", "role")]
@@ -114,6 +149,19 @@ for (m in MODELS) for (sc in c("random", "spatial")) {
               m$name, sc, mm$rmse_log10, mae_log10, nrow(pa)))
 }
 write.csv(res, file.path(OUT_DIR, "spatial_cv_metrics.csv"), row.names = FALSE)
+if (any(N_FALLBACK > 0))
+  message(sprintf("nu-estimation fell back to fixed 3/2 in %d GP (est. shape) and %d GPBoost folds",
+                  N_FALLBACK[["gp_est"]], N_FALLBACK[["gpboost"]]))
+
+## ---- consistency: random-scheme RMSE here vs the main pipeline's held-out CSV ----
+cat("\n== random 80/20 here vs main pipeline (pooled RMSE log10) ==\n")
+for (m in MODELS) {
+  f <- file.path(OUT_DIR, m$main); if (!file.exists(f)) next
+  pm <- read.csv(f); main <- sqrt(mean((log10(pm$predicted_ppm) - log10(pm$observed_ppm))^2))
+  here <- res$rmse_log10[res$model == m$name & res$scheme == "random"]
+  cat(sprintf("  %-16s main %.3f | here %.3f | diff %+.4f%s\n", m$name, main, here, here - main,
+              if (abs(here - main) > 0.002) "   <-- MISMATCH (main script re-run since? config changed?)" else ""))
+}
 
 ## ---- figures ---------------------------------------------------------------
 ## CV-scheme colours: a DISTINCT pair (teal / purple), NOT the blue/orange used in the

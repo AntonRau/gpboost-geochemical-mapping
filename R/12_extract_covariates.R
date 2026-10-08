@@ -151,8 +151,11 @@ COV_DESC <- c(
   s2_04 = "Mafic Index", s2_05 = "Ferric Oxides (B11/B8)", s2_06 = "Clay/Kaolinite/AlOH",
   s2_07 = "Gossan", s2_08 = "Carbonate Index", s2_09 = "Chlorite Index",
   s2_10 = "Hydroxyl Alteration Proxy", s2_11 = "Biotite/Chlorite/Amphibole", s2_12 = "NDVI",
-  pca_01 = "Sentinel PCA-1", pca_02 = "Sentinel PCA-2", pca_03 = "Sentinel PCA-3",
-  pca_04 = "Sentinel PCA-4", pca_05 = "Sentinel PCA-5")
+  ## PCA labels interpreted from each PC's correlation with the named indices (the provider
+  ## ships no loadings; signs are arbitrary). PC1/2 = iron-oxide axes, PC3 = gossan/alteration.
+  pca_01 = "PCA-1 (iron-oxide/ferric)", pca_02 = "PCA-2 (iron-oxide/chlorite)",
+  pca_03 = "PCA-3 (gossan/alteration)", pca_04 = "PCA-4 (residual/mixed)",
+  pca_05 = "PCA-5 (mafic vs clay)")
 
 cud      <- merge(loc, model[, c("CLUSTER_ID", "y_log10")], by = "CLUSTER_ID")
 cov_cols <- intersect(c(TERRAIN_COLS, SENTINEL_COLS, PCA_COLS), names(cud))

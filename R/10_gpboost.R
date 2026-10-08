@@ -22,13 +22,7 @@ feat <- function(df) as.matrix(df[, c("X_km", "Y_km")])
 GP_COV <- "matern_estimate_shape"
 record_shape("gpboost", if (GP_COV == "matern") "fixed" else "estimated",
              if (GP_COV == "matern") MATERN_SHAPE else NA_real_)
-make_gpm <- function(coords) {
-  if (GP_COV == "matern_estimate_shape")
-    GPModel(gp_coords = coords, cov_function = "matern_estimate_shape", likelihood = "gaussian")
-  else
-    GPModel(gp_coords = coords, cov_function = "matern",
-            cov_fct_shape = MATERN_SHAPE, likelihood = "gaussian")
-}
+make_gpm <- function(coords) make_gpb_gpm(coords, GP_COV)
 
 ## ---- tune the booster -----------------------------------------------------
 param_grid <- list(
@@ -61,6 +55,8 @@ params <- c(best_params, list(verbose = -1L))
 cat("Best params: ",
     paste(sprintf("%s=%s", names(best_params), unlist(best_params)), collapse = ", "),
     sprintf(" | nrounds=%d\n", best_nrounds))
+## persist the config actually used -> 20_spatial_cv.R re-scores exactly this model
+save_gpb_config("gpboost", params = params, nrounds = best_nrounds, gp_cov = GP_COV)
 
 ## ---- CV on the same 20 random folds (tuned params) ------------------------
 random_splits <- splits[splits$scheme == "random", ]

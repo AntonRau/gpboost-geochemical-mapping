@@ -31,37 +31,13 @@ mc <- add_cov_localities(model)
 GP_COV <- "matern_estimate_shape"     # "matern_estimate_shape" also possible (slower in the grid search)
 record_shape("gpboostcov", if (GP_COV == "matern") "fixed" else "estimated",
              if (GP_COV == "matern") MATERN_SHAPE else NA_real_)
-make_gpm <- function(coords) {
-  if (GP_COV == "matern_estimate_shape")
-    GPModel(gp_coords = coords, cov_function = "matern_estimate_shape", likelihood = "gaussian")
-  else
-    GPModel(gp_coords = coords, cov_function = "matern",
-            cov_fct_shape = MATERN_SHAPE, likelihood = "gaussian")
-}
+make_gpm <- function(coords) make_gpb_gpm(coords, GP_COV)
 coords <- function(df) as.matrix(df[, c("X_km", "Y_km")])
 
 ## ---- tree features per FEATURES mode --------------------------------------
-## standardised covariates (train stats) -> PCA input; trees themselves need no scaling.
-Zcov <- function(df, st) {
-  Z <- as.matrix(df[, COV_ALL, drop = FALSE])
-  Z <- sweep(Z, 2, st$center[COV_ALL], "-"); Z <- sweep(Z, 2, st$scale[COV_ALL], "/")
-  Z[is.na(Z)] <- 0; Z
-}
-feat_ctx <- function(tr) {               # training context (only PCA needs one)
-  if (FEATURES == "pca") {
-    st  <- cov_stats(tr)
-    rot <- prcomp(Zcov(tr, st), center = FALSE, scale. = FALSE)$rotation[
-             , seq_len(min(N_PC, length(COV_ALL))), drop = FALSE]
-    list(st = st, rot = rot)
-  } else list()
-}
-feat_sel <- function(df, ctx = list()) {
-  co <- as.matrix(df[, c("X_km", "Y_km")])
-  if (FEATURES == "coords")    return(co)
-  if (FEATURES == "all")       return(as.matrix(df[, c("X_km", "Y_km", COV_ALL)]))
-  if (FEATURES == "elevation") return(cbind(co, elevation = df$elevation))
-  cbind(co, Zcov(df, ctx$st) %*% ctx$rot)                      # pca
-}
+## shared with 20_spatial_cv.R (functions/covariates.R): PCA fitted on the training fold only
+feat_ctx <- function(tr) gpb_feat_ctx(tr, FEATURES, N_PC)
+feat_sel <- function(df, ctx = list()) gpb_feat(df, ctx, FEATURES)
 cat(sprintf("FEATURES = %s%s\n", FEATURES,
             if (FEATURES == "pca") sprintf(" (N_PC=%d)", N_PC) else ""))
 ctx_all <- feat_ctx(mc)
@@ -96,6 +72,9 @@ params <- c(best_params, list(verbose = -1L))
 cat("Best params: ",
     paste(sprintf("%s=%s", names(best_params), unlist(best_params)), collapse = ", "),
     sprintf(" | nrounds=%d\n", best_nrounds))
+## persist the config actually used -> 20_spatial_cv.R re-scores exactly this model
+save_gpb_config("gpboost_cov", params = params, nrounds = best_nrounds, gp_cov = GP_COV,
+                features = FEATURES, n_pc = N_PC)
 
 ## ---- CV on the same 20 random folds ---------------------------------------
 random_splits <- splits[splits$scheme == "random", ]

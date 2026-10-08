@@ -87,3 +87,28 @@ make_Xcov <- function(df, center, scale, cols = COV_ALL) {
 feat_cov <- function(df, cols = COV_ALL) {
   as.matrix(df[, c("X_km", "Y_km", cols), drop = FALSE])
 }
+
+## ---- booster feature sets for GPBoost + covariates (shared by 14 and 20) ------------
+## features: "all" (coords + COV_ALL) | "pca" (coords + first n_pc PCs of the standardised
+## covariates, PCA fitted on the TRAINING fold) | "elevation" | "coords".
+.cov_Z <- function(df, st) {
+  Z <- as.matrix(df[, COV_ALL, drop = FALSE])
+  Z <- sweep(Z, 2, st$center[COV_ALL], "-"); Z <- sweep(Z, 2, st$scale[COV_ALL], "/")
+  Z[is.na(Z)] <- 0; Z
+}
+gpb_feat_ctx <- function(tr, features = "pca", n_pc = 3L) {   # training context (PCA only)
+  if (!identical(features, "pca")) return(list())
+  st  <- cov_stats(tr)
+  rot <- prcomp(.cov_Z(tr, st), center = FALSE, scale. = FALSE)$rotation[
+           , seq_len(min(n_pc, length(COV_ALL))), drop = FALSE]
+  list(st = st, rot = rot)
+}
+gpb_feat <- function(df, ctx = list(), features = "pca") {
+  co <- as.matrix(df[, c("X_km", "Y_km")])
+  switch(features,
+    coords    = co,
+    all       = as.matrix(df[, c("X_km", "Y_km", COV_ALL)]),
+    elevation = cbind(co, elevation = df$elevation),
+    pca       = cbind(co, .cov_Z(df, ctx$st) %*% ctx$rot),
+    stop("unknown features: ", features))
+}
