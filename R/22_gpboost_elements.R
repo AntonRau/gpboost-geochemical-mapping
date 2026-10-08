@@ -4,6 +4,10 @@
 ## Spearman up to ~0.4) are a real test: do boosted trees + GP exploit them better than a
 ## linear mean + GP?
 ##
+## ASSUMPTION: like every covariate model, the features must be KNOWN at the prediction point.
+## Terrain / Sentinel are rasters (known everywhere -> maps). The elements are only measured
+## where a sample was taken, so these models predict Cu for SAMPLED locations whose Cu is not
+## (yet) known -- the held-out localities in CV keep their element values.
 ## Use case: predict Cu from a multi-element assay of the SAME sample (e.g. where Cu is
 ## missing / unreliable, or from a cheaper multi-element screen). NOT a mapping model: the
 ## elements exist only at the 902 localities -> no grid surface, CV only. Same 20 random folds.
@@ -24,6 +28,8 @@
 ## Outputs: elements_models_metrics.csv, elements_{gplin,boost,gpboost}_heldout_predictions.csv,
 ##          elements_gpboost_importance.csv, elements_used.csv,
 ##          figures/fig_elements_models.png (RMSE/MAE bars + GPBoost importance)
+##          + the QUANTILE section at the end (Gauss / quantile-loss boosting / conformal),
+##            elements_quantile_*_heldout_predictions.csv -> scorecard in 19
 
 source("R/02_load_data.R")
 source("functions/gp_helpers.R")
@@ -175,4 +181,109 @@ if (requireNamespace("ggplot2", quietly = TRUE) && requireNamespace("patchwork",
                              plot.subtitle = element_text(size = 9, colour = "#6b6b6b"))),
          width = 12.5, height = 7, dpi = 150)
   cat("fig_elements_models.png written\n")
+}
+
+## ===========================================================================
+## QUANTILES (tau = 0.25 / 0.75) with the elements -- does the mean-model gain carry over?
+## Same first Q_REPS random folds as every other quantile model (09/11/15/16 -> scorecard in 19).
+##   GP + elements (Gauss)           q = mu + qnorm(tau) * predictive SD (incl. nugget)
+##   GPBoost + elements (Gauss)      same, from the Gaussian GPBoost
+##   Boosting + elements (quantile)  trees with the pinball (quantile) loss, one booster per tau,
+##                                   NO GP (stable: no Laplace approximation). nrounds per tau by
+##                                   5-fold CV with early stopping on all localities (as tuning)
+##   Boosting / GPBoost + elements (conformal)
+##                                   q = mu + empirical tau-quantile of OUT-OF-FOLD residuals from an
+##                                   inner CONF_K-fold split of the TRAINING fold only (no test leakage);
+##                                   distribution-free, so it absorbs the skew the Gauss version misses
+## The covariates (elements) are assumed KNOWN at the prediction point -- see the header.
+## Outputs: elements_quantile_<model>_heldout_predictions.csv (read by 19 -> scorecard "elements")
+## ===========================================================================
+RUN_QUANTILE <- TRUE
+Q_REPS <- 10L; CONF_K <- 5L
+TAU_Q  <- c(lo = 0.25, hi = 0.75)
+if (RUN_QUANTILE) {
+  ## ---- mean / variance predictors reused by the quantile methods --------------
+  fit_gplin <- function(tr, te, var = FALSE) {
+    st <- lin_stats(tr); gp <- fit_gp(coords(tr), tr$y_log10, Xlin(tr, st))
+    p  <- predict(gp, gp_coords_pred = coords(te), X_pred = Xlin(te, st),
+                  predict_var = var, predict_response = TRUE)
+    list(mu = as.numeric(p$mu), var = if (var) as.numeric(p$var) else NULL)
+  }
+  fit_boost <- function(tr, te, var = FALSE) {
+    b <- gpboost(data = ftree(tr), label = tr$y_log10, nrounds = CFG_BST$nrounds,
+                 params = CFG_BST$params, verbose = 0)
+    on.exit(try(b$finalize(), silent = TRUE), add = TRUE)
+    list(mu = pred_vec(predict(b, data = ftree(te))), var = NULL)
+  }
+  fit_gpboost <- function(tr, te, var = FALSE) {
+    g <- gpboost(data = ftree(tr), label = tr$y_log10, gp_model = make_gpm(coords(tr)),
+                 nrounds = CFG_GPB$nrounds, params = CFG_GPB$params, verbose = 0)
+    on.exit(try(g$finalize(), silent = TRUE), add = TRUE)
+    p <- predict(g, data = ftree(te), gp_coords_pred = coords(te), predict_var = var, pred_latent = FALSE)
+    list(mu = as.numeric(p$response_mean), var = if (var) as.numeric(p$response_var) else NULL)
+  }
+  gauss_q <- function(f) { sd <- sqrt(pmax(f$var, 0))
+    list(lo = f$mu + qnorm(TAU_Q[["lo"]]) * sd, hi = f$mu + qnorm(TAU_Q[["hi"]]) * sd) }
+  ## out-of-fold residuals inside the TRAINING fold (CV+ style conformal calibration)
+  oof_resid <- function(tr, fitter, seed) {
+    set.seed(seed); k <- sample(rep_len(seq_len(CONF_K), nrow(tr)))
+    unlist(lapply(seq_len(CONF_K), function(j) {
+      a <- tr[k != j, ]; b <- tr[k == j, ]; b$y_log10 - fitter(a, b)$mu }))
+  }
+  conf_q <- function(mu, r) list(lo = mu + unname(quantile(r, TAU_Q[["lo"]])),
+                                 hi = mu + unname(quantile(r, TAU_Q[["hi"]])))
+
+  ## ---- quantile boosting: nrounds per tau by CV on all localities ---------------
+  qb_params <- function(tau) { p <- CFG_BST$params; p$objective <- "quantile"; p$alpha <- tau
+    p$metric <- "quantile"; p }
+  QB_N <- vapply(TAU_Q, function(tau) {
+    cv <- tryCatch(gpb.cv(params = qb_params(tau), data = gpb.Dataset(data = ftree(me), label = me$y_log10),
+                          nrounds = 2000L, nfold = 5L, early_stopping_rounds = 50L, verbose = 0),
+                   error = function(e) { message("  gpb.cv (tau ", tau, ") failed: ", conditionMessage(e)); NULL })
+    n <- if (!is.null(cv) && length(cv$best_iter) && is.finite(cv$best_iter) && cv$best_iter > 0) cv$best_iter else 300L
+    as.integer(n) }, integer(1))
+  cat(sprintf("Quantile boosting: nrounds tau=0.25 -> %d, tau=0.75 -> %d\n", QB_N[["lo"]], QB_N[["hi"]]))
+  fit_qboost <- function(tr, te) setNames(lapply(names(TAU_Q), function(nm) {
+    b <- gpboost(data = ftree(tr), label = tr$y_log10, nrounds = QB_N[[nm]],
+                 params = qb_params(TAU_Q[[nm]]), verbose = 0)
+    on.exit(try(b$finalize(), silent = TRUE), add = TRUE)
+    pred_vec(predict(b, data = ftree(te))) }), names(TAU_Q))
+
+  ## ---- CV on the first Q_REPS random folds -----------------------------------
+  QM <- c(gplin_gauss = "GP + elements (Gauss)", gpboost_gauss = "GPBoost + elements (Gauss)",
+          qboost = "Boosting + elements (quantile loss)",
+          boost_conf = "Boosting + elements (conformal)", gpboost_conf = "GPBoost + elements (conformal)")
+  QMETH <- c(gplin_gauss = "gaussian", gpboost_gauss = "gaussian", qboost = "quantile_loss",
+             boost_conf = "conformal", gpboost_conf = "conformal")
+  QP <- setNames(replicate(length(QM), data.frame(), simplify = FALSE), names(QM))
+  qreps <- head(reps, Q_REPS)
+  cat(sprintf("\nQuantile CV with elements: %d folds (inner %d-fold conformal calibration)...\n",
+              length(qreps), CONF_K))
+  for (r in qreps) {
+    t0 <- Sys.time()
+    ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
+    it <- me$CLUSTER_ID %in% ids_test; tr <- me[!it, ]; te <- me[it, ]
+    add <- function(key, q) QP[[key]] <<- rbind(QP[[key]], data.frame(repeat_id = r,
+      CLUSTER_ID = te$CLUSTER_ID, observed_ppm = te$cu_ppm, observed_log10 = te$y_log10,
+      qlo_log10 = q$lo, qhi_log10 = q$hi, method = QMETH[[key]]))
+    f_gl <- fit_gplin(tr, te, var = TRUE);   add("gplin_gauss",   gauss_q(f_gl))
+    f_gb <- fit_gpboost(tr, te, var = TRUE); add("gpboost_gauss", gauss_q(f_gb))
+    add("qboost", fit_qboost(tr, te))
+    f_b  <- fit_boost(tr, te)
+    add("boost_conf",   conf_q(f_b$mu,  oof_resid(tr, fit_boost,   SEED + r)))
+    add("gpboost_conf", conf_q(f_gb$mu, oof_resid(tr, fit_gpboost, SEED + r)))
+    invisible(gc(FALSE))
+    cat(sprintf("  repeat %2d done (%.0fs)\n", r, as.numeric(difftime(Sys.time(), t0, units = "secs"))))
+  }
+  pinb <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
+  qsum <- do.call(rbind, lapply(names(QM), function(k) { d <- QP[[k]]
+    write.csv(d, file.path(OUT_DIR, sprintf("elements_quantile_%s_heldout_predictions.csv", k)), row.names = FALSE)
+    y <- d$observed_log10
+    data.frame(model = QM[[k]], pinball_mean = mean(c(pinb(y, d$qlo_log10, .25), pinb(y, d$qhi_log10, .75))),
+               p_below_q25 = mean(y <= d$qlo_log10), p_below_q75 = mean(y <= d$qhi_log10),
+               coverage_50 = mean(y >= d$qlo_log10 & y <= d$qhi_log10),
+               width_median = median(d$qhi_log10 - d$qlo_log10), crossing = mean(d$qhi_log10 < d$qlo_log10)) }))
+  cat("\n== quantiles with co-located elements (first", length(qreps), "folds) ==\n")
+  qs <- qsum; qs[, -1] <- round(qs[, -1], 3); print(qs[order(qs$pinball_mean), ], row.names = FALSE)
+  cat("  reference (coords only): Quantile GP (ALD) ~0.186, GP (Gauss) ~0.186 -- see the 19 scorecard\n")
 }

@@ -19,6 +19,7 @@
 ##   fig_quantile_scorecard_{loconly,cov}.png  (pinball per tau + calibration + width + crossing)
 ##   PART C (results of 22 + the quantile part of 20; skipped if those have not run):
 ##   fig_elements_folds.png  fig_elements_error_by_level.png  fig_elements_relationships.png
+##   fig_elements_quantile_scorecard.png (quantile scorecard for the elements models)
 ##   fig_spatial_cv_quantile_shift.png
 
 source("R/02_load_data.R")
@@ -552,16 +553,25 @@ QS <- list(
   list(f = "quantile_gpboost_heldout_predictions.csv",      grp = "loc", lab = "GPBoost"),
   list(f = "quantile_gp_cov_heldout_predictions.csv",       grp = "cov", lab = "Quantile GP + cov"),
   list(f = "quantile_gp_cov_gauss_heldout_predictions.csv", grp = "cov", lab = "GP + cov"),
-  list(f = "quantile_gpboost_cov_heldout_predictions.csv",  grp = "cov", lab = "GPBoost + cov"))
+  list(f = "quantile_gpboost_cov_heldout_predictions.csv",  grp = "cov", lab = "GPBoost + cov"),
+  ## co-located elements (22), with the coords-only GP as reference -> fig_elements_quantile_scorecard
+  list(f = "quantile_gp_heldout_predictions.csv",       grp = "el", lab = "Quantile GP, coords only (ALD)", fixed = TRUE),
+  list(f = "quantile_gp_gauss_heldout_predictions.csv", grp = "el", lab = "GP, coords only (Gauss)", fixed = TRUE),
+  list(f = "elements_quantile_gplin_gauss_heldout_predictions.csv",   grp = "el", lab = "GP + elements (Gauss)", fixed = TRUE),
+  list(f = "elements_quantile_gpboost_gauss_heldout_predictions.csv", grp = "el", lab = "GPBoost + elements (Gauss)", fixed = TRUE),
+  list(f = "elements_quantile_qboost_heldout_predictions.csv",        grp = "el", lab = "Boosting + elements (quantile loss)", fixed = TRUE),
+  list(f = "elements_quantile_boost_conf_heldout_predictions.csv",    grp = "el", lab = "Boosting + elements (conformal)", fixed = TRUE),
+  list(f = "elements_quantile_gpboost_conf_heldout_predictions.csv",  grp = "el", lab = "GPBoost + elements (conformal)", fixed = TRUE))
 TAU_Q <- c(0.25, 0.75)
 pinb <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
 qrows <- list()
 for (s in QS) if (have(s$f)) {
   h <- read.csv(file.path(OUT_DIR, s$f)); y <- h$observed_log10; lo <- h$qlo_log10; hi <- h$qhi_log10
   meth <- if (!is.null(h$method)) h$method[1] else "ald"
-  lab  <- if (meth == "gaussian") paste(s$lab, "(Gauss)") else paste(s$lab, "(ALD)")
-  if (meth != "gaussian" && !grepl("^Quantile", lab)) lab <- paste("Quantile", lab)
-  qrows[[lab]] <- data.frame(model = lab, grp = s$grp, method = meth, n = length(y),
+  if (isTRUE(s$fixed)) lab <- s$lab else {
+    lab <- if (meth == "gaussian") paste(s$lab, "(Gauss)") else paste(s$lab, "(ALD)")
+    if (meth != "gaussian" && !grepl("^Quantile", lab)) lab <- paste("Quantile", lab) }
+  qrows[[paste(s$grp, lab)]] <- data.frame(model = lab, grp = s$grp, method = meth, n = length(y),
     folds = length(unique(h$repeat_id)),
     pinball_q25 = pinb(y, lo, TAU_Q[1]), pinball_q75 = pinb(y, hi, TAU_Q[2]),
     pinball_mean = mean(c(pinb(y, lo, TAU_Q[1]), pinb(y, hi, TAU_Q[2]))),
@@ -631,7 +641,8 @@ if (length(qrows)) {
     ggsave(fig_file(file),
            ((pa_ | pc_) / pb_) + patchwork::plot_annotation(
              title = sprintf("Quantile models -- %s (%d random-holdout repeats)", grouplab, max(sub$folds)),
-             subtitle = "ALD = asymmetric-Laplace quantile model; Gauss = mu +- 0.674 x predictive SD of the Gaussian model",
+             subtitle = paste0("ALD = asymmetric-Laplace quantile model; Gauss = mu +- 0.674 x predictive SD of the Gaussian model",
+               if (any(grepl("conformal|quantile loss", sub$model))) "; quantile loss = boosting with the pinball loss; conformal = mu + out-of-fold residual quantiles" else ""),
              theme = theme(plot.title = element_text(face = "bold", size = 12),
                            plot.subtitle = element_text(size = 9, colour = MUTED))),
            width = 13, height = 2 * hh + 0.8, dpi = 150)
@@ -639,6 +650,8 @@ if (length(qrows)) {
   }
   quant_fig(QT[QT$grp == "loc", ], "fig_quantile_scorecard_loconly.png", "location-only models")
   quant_fig(QT[QT$grp == "cov", ], "fig_quantile_scorecard_cov.png",     "covariate models")
+  quant_fig(QT[QT$grp == "el", ],  "fig_elements_quantile_scorecard.png",
+            "co-located elements (22) vs coordinates-only references")
 }
 
 ## ===========================================================================
