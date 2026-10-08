@@ -105,7 +105,7 @@ pmap <- pmap +
   theme(panel.grid = element_blank(), legend.position = "right",
         plot.title = element_text(face = "bold", size = 11),
         plot.subtitle = element_text(size = 9, colour = "#6b6b6b"))
-ggsave(file.path(FIG, "fig_geologic_validation.png"), pmap, width = 9, height = 7.5, dpi = 150)
+ggsave(fig_file("fig_geologic_validation.png"), pmap, width = 9, height = 7.5, dpi = 150)
 cat("fig_geologic_validation.png written\n")
 
 ## ---- (2) quantitative check: predicted Cu AT mapped features vs everywhere --
@@ -140,7 +140,7 @@ if (requireNamespace("FNN", quietly = TRUE) && (!is.null(mining) || !is.null(alt
     theme(panel.grid.minor = element_blank(), legend.position = "bottom",
           plot.title = element_text(face = "bold", size = 11),
           plot.subtitle = element_text(size = 9, colour = "#6b6b6b"))
-  ggsave(file.path(FIG, "fig_geologic_validation_quant.png"), pq, width = 8.5, height = 5, dpi = 150)
+  ggsave(fig_file("fig_geologic_validation_quant.png"), pq, width = 8.5, height = 5, dpi = 150)
   cat("fig_geologic_validation_quant.png written\n")
 }
 cat("\nGeologic validation done ->", FIG, "\n")

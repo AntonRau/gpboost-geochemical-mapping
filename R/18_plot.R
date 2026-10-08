@@ -32,8 +32,8 @@ p2 <- ggplot(g, aes(X / 1000, Y / 1000, fill = gp_sd_log10)) +
   scale_fill_viridis_c(option = "magma", name = "SD (log10)") +
   labs(title = "GP predictive uncertainty", x = XLAB, y = YLAB) + base_theme
 
-ggsave(file.path(FIG, "gp_prediction_ppm.png"), p1, width = 6, height = 6, dpi = 160)
-ggsave(file.path(FIG, "gp_uncertainty_sd.png"), p2, width = 6, height = 6, dpi = 160)
+ggsave(fig_file("gp_prediction_ppm.png"), p1, width = 6, height = 6, dpi = 160)
+ggsave(fig_file("gp_uncertainty_sd.png"), p2, width = 6, height = 6, dpi = 160)
 
 ## 3) GP - IDW (log10 difference) -- only if an IDW comparison exists (GRID_M = 100)
 if (any(is.finite(g$log10_diff))) {
@@ -42,7 +42,7 @@ if (any(is.finite(g$log10_diff))) {
     geom_raster() + coord_equal() +
     scale_fill_gradient2(name = "GP - IDW\n(log10)", limits = c(-lim, lim)) +
     labs(title = "Difference GP - IDW", x = XLAB, y = YLAB) + base_theme
-  ggsave(file.path(FIG, "gp_minus_idw.png"), p3, width = 6, height = 6, dpi = 160)
+  ggsave(fig_file("gp_minus_idw.png"), p3, width = 6, height = 6, dpi = 160)
   cat("3 maps saved in", FIG, "\n")
 } else {
   cat("2 maps saved (no IDW comparison at GRID_M != 100) in", FIG, "\n")

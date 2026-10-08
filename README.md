@@ -55,6 +55,9 @@ data/
   raw/                     # raw case-study CSV (source of the target)
   processed/               # reproduced copper_model.csv + folds, grid, IDW baseline, covariates
 output/                    # generated results incl. output/figures/ (git-ignored)
+                           #   figures sorted into topic subfolders: 01_data, 02_model_comparison,
+                           #   03_gp, 04_gpboost, 05_quantile, 06_spatial_cv, 07_elements,
+                           #   08_geologic_validation (mapping: FIG_GROUPS in R/00_setup.R)
 run_all.R                  # one entry point that runs the whole pipeline in order
 ```
 

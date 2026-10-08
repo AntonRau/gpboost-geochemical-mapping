@@ -127,6 +127,7 @@ if (RUN_GEOVALID)
 if (RUN_ELEMENTS)
   run_step("R/22_gpboost_elements.R", "22  GPBoost with co-located elements (CV only)")
 
+organize_figures()   # sort any loose figures into the topic subfolders of output/figures/
 cat("\n", strrep("=", 70), "\n",
     sprintf("  PIPELINE COMPLETE in %.1f s. Outputs in %s\n",
             as.numeric(difftime(Sys.time(), t_all, units = "secs")), OUT_DIR),

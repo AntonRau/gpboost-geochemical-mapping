@@ -205,8 +205,11 @@ if (isTRUE(COV_WRITE) && requireNamespace("ggplot2", quietly = TRUE)) {
           axis.ticks = element_blank(), strip.text = element_text(face = "bold"),
           plot.title = element_text(face = "bold"),
           plot.subtitle = element_text(colour = "#6b6b6b", size = 9))
-  ggsave(file.path(FIGDIR, "fig_covariate_cu_correlation.png"), p, width = 8.5, height = 7, dpi = 150)
-  cat("fig_covariate_cu_correlation.png written ->", FIGDIR, "\n")
+  tryCatch({
+    ggsave(fig_file("fig_covariate_cu_correlation.png"), p, width = 8.5, height = 7, dpi = 150)
+    cat("fig_covariate_cu_correlation.png written ->", FIGDIR, "\n")
+  }, error = function(e) message("could NOT write fig_covariate_cu_correlation.png (",
+       conditionMessage(e), ") -- is it open in a viewer or mid-OneDrive-sync?"))
 }
 
 ## ---- co-located geochemical elements vs copper (the CONTRAST) -------------
@@ -273,8 +276,11 @@ if (file.exists(ESPEC_PATH)) {
       theme(panel.grid = element_blank(), axis.text.x = element_blank(), axis.ticks = element_blank(),
             strip.text = element_text(face = "bold", size = 8), plot.title = element_text(face = "bold"),
             plot.subtitle = element_text(colour = "#6b6b6b", size = 8.5))
-    ggsave(file.path(FIGDIR, "fig_cu_predictor_contrast.png"), pc, width = 8.5, height = 10.5, dpi = 150)
-    cat("fig_cu_predictor_contrast.png written ->", FIGDIR, "\n")
+    tryCatch({
+      ggsave(fig_file("fig_cu_predictor_contrast.png"), pc, width = 8.5, height = 10.5, dpi = 150)
+      cat("fig_cu_predictor_contrast.png written ->", FIGDIR, "\n")
+    }, error = function(e) message("could NOT write fig_cu_predictor_contrast.png (",
+         conditionMessage(e), ") -- is it open in a viewer or mid-OneDrive-sync?"))
   }
 } else {
   cat("\nE-spec raw table not found (", ESPEC_PATH, ") -- skipping element correlation.\n")

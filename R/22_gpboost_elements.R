@@ -168,7 +168,7 @@ if (requireNamespace("ggplot2", quietly = TRUE) && requireNamespace("patchwork",
     labs(title = "GPBoost + elements: importance", subtitle = "Gain (%), top 15", x = NULL, y = "Gain (%)") + th
   p <- ((mbar("rmse_log10", "Pooled RMSE (log10)") / mbar("mae_log10", "Pooled MAE (log10)")) | pim) +
     plot_layout(widths = c(1.4, 1), guides = "collect") & theme(legend.position = "bottom")
-  ggsave(file.path(FIG, "fig_elements_models.png"),
+  ggsave(fig_file("fig_elements_models.png"),
          p + plot_annotation(title = "Predicting Cu from co-located E-spec elements (20 random folds)",
                subtitle = "NOT a mapping model (elements only at sampled localities); grey = coordinates-only references",
                theme = theme(plot.title = element_text(face = "bold", size = 12),

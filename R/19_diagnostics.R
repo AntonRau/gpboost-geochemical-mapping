@@ -7,7 +7,8 @@
 ##   PART B: per-model diagnostics for the Matern-shape GP, the GPBoost models and the
 ##           quantile models, plus the pooled RMSE / MAE / pinball comparison bars (per group).
 ##
-## Figures in output/figures/ ( _loconly = coords only, _cov = terrain + Sentinel ):
+## Figures in output/figures/<topic subfolder>/ (see FIG_GROUPS in 00_setup.R)
+## ( _loconly = coords only, _cov = terrain + Sentinel ):
 ##   fig01_copper_overview.png        fig02_holdout_design.png      fig03_support.png
 ##   fig04_heldout_perf_<key>.png     fig05_error_by_distance_{loconly,cov}.png
 ##   fig06_surfaces_{loconly,cov}.png fig07_uncertainty_{loconly,cov}.png
@@ -28,6 +29,7 @@ for (pkg in c("ggplot2", "patchwork", "sf", "FNN"))
 library(ggplot2); library(patchwork)
 
 FIG  <- file.path(OUT_DIR, "figures"); dir.create(FIG, showWarnings = FALSE, recursive = TRUE)
+organize_figures()   # one-off: sort figures written before the subfolders existed
 XLAB <- "Easting (km; NAD83 / UTM 11N)"; YLAB <- "Northing (km)"
 have <- function(f) file.exists(file.path(OUT_DIR, f))
 
@@ -153,7 +155,7 @@ mp <- ggplot(loc, aes(X / 1000, Y / 1000, colour = cu_ppm)) +
 ec <- ggplot(loc, aes(cu_ppm)) + stat_ecdf(geom = "step", colour = PAL["GP"], linewidth = .6) +
   scale_x_log10() + labs(title = "Empirical CDF", x = "Cu (ppm, log scale)",
                          y = "Fraction <= x") + base_theme
-ggsave(file.path(FIG, "fig01_copper_overview.png"), (h | mp | ec), width = 15, height = 5, dpi = 150)
+ggsave(fig_file("fig01_copper_overview.png"), (h | mp | ec), width = 15, height = 5, dpi = 150)
 
 ## ---- fig 02: hold-out design (shared) -------------------------------------
 design_panel <- function(scheme, rep, title) {
@@ -165,7 +167,7 @@ design_panel <- function(scheme, rep, title) {
     labs(title = title, x = XLAB, y = YLAB) + map_theme
 }
 gap_scheme <- if ("spatial_gap" %in% splits$scheme) "spatial_gap" else "random"
-ggsave(file.path(FIG, "fig02_holdout_design.png"),
+ggsave(fig_file("fig02_holdout_design.png"),
        design_panel("random", 0, "Random 80/20 hold-out (repeat 0)") |
        design_panel(gap_scheme, 0, sprintf("%s hold-out (repeat 0)", gap_scheme)),
        width = 11, height = 5.5, dpi = 150)
@@ -179,7 +181,7 @@ h_panel <- ggplot(support_df, aes(X / 1000, Y / 1000, fill = factor(inside_hull)
   coord_equal() + scale_fill_manual(values = c("0" = "grey85", "1" = "grey25"),
                     name = NULL, labels = c("outside", "inside")) +
   labs(title = "Inside sample convex hull", x = XLAB, y = YLAB) + map_theme
-ggsave(file.path(FIG, "fig03_support.png"), (d_panel | h_panel), width = 10, height = 5, dpi = 150)
+ggsave(fig_file("fig03_support.png"), (d_panel | h_panel), width = 10, height = 5, dpi = 150)
 
 ## ---- fig 04: held-out performance, per registry model ---------------------
 perf_fig <- function(m) {
@@ -213,7 +215,7 @@ perf_fig <- function(m) {
       theme = theme(plot.title = element_text(face = "bold", size = 12)))
 }
 for (m in REG)
-  ggsave(file.path(FIG, sprintf("fig04_heldout_perf_%s.png", gsub("[^A-Za-z0-9]", "", m$key))),
+  ggsave(fig_file(sprintf("fig04_heldout_perf_%s.png", gsub("[^A-Za-z0-9]", "", m$key))),
          perf_fig(m), width = 15, height = 5, dpi = 150)
 
 ## ---- fig 05: error by distance to nearest TRAINING locality (ALL models) --
@@ -247,7 +249,7 @@ fig05_build <- function(reg, file, grouplab) {
     labs(title = sprintf("Held-out error vs. distance to nearest training locality -- %s", grouplab),
          subtitle = "Lower is better; large distances are where covariates could in principle help",
          x = "Distance to nearest training locality (m)", y = "RMSE (log10)") + base_theme
-  ggsave(file.path(FIG, file), p, width = 8.5, height = 5.2, dpi = 150); cat(file, "written\n")
+  ggsave(fig_file(file), p, width = 8.5, height = 5.2, dpi = 150); cat(file, "written\n")
 }
 fig05_build(REG_LOC, "fig05_error_by_distance_loconly.png", "location-only models")
 fig05_build(REG_COV, "fig05_error_by_distance_cov.png",     "covariate models")
@@ -266,7 +268,7 @@ surf_only <- function(m) {
 fig06_build <- function(reg, file, grouplab) {
   if (!length(reg)) return(invisible())
   nc <- min(length(reg), 3)
-  ggsave(file.path(FIG, file),
+  ggsave(fig_file(file),
          patchwork::wrap_plots(lapply(reg, surf_only), ncol = nc, guides = "collect") +
            patchwork::plot_annotation(
              title = sprintf("Predicted copper surface -- %s (shared colour scale)", grouplab),
@@ -290,7 +292,7 @@ if (length(REG_SD)) {
   fig07_build <- function(reg_sd, file, grouplab) {
     if (!length(reg_sd)) return(invisible())
     nc <- min(length(reg_sd), 3)
-    ggsave(file.path(FIG, file),
+    ggsave(fig_file(file),
            patchwork::wrap_plots(lapply(reg_sd, sd_panel), ncol = nc, guides = "collect") +
              patchwork::plot_annotation(title = sprintf("Predictive uncertainty -- %s", grouplab),
                theme = theme(plot.title = element_text(face = "bold", size = 11))),
@@ -338,7 +340,7 @@ perf_panel <- function(pred_file, title, col = ACCENT) {
 
 ## ---- Matern-estimate-shape GP (fig10) -------------------------------------
 if (have("gp_maternshape_heldout_predictions.csv")) {
-  ggsave(file.path(FIG, "fig10_maternshape_perf.png"),
+  ggsave(fig_file("fig10_maternshape_perf.png"),
          perf_panel("gp_maternshape_heldout_predictions.csv", "GP (Matern, estimated shape)"),
          width = 15, height = 5, dpi = 150)
   cat("fig10_maternshape_perf.png written\n")
@@ -352,7 +354,7 @@ gpboost_block <- function(suffix, title, col) {
   ppmc  <- sprintf("gpboost%s_ppm", suffix); sdc <- sprintf("gpboost%s_sd_log10", suffix)
   tag   <- if (suffix == "_cov") "_cov" else ""
   if (have(predf)) {
-    ggsave(file.path(FIG, sprintf("fig12_gpboost_perf%s.png", tag)),
+    ggsave(fig_file(sprintf("fig12_gpboost_perf%s.png", tag)),
            perf_panel(predf, title, col), width = 15, height = 5, dpi = 150)
     cat(sprintf("fig12_gpboost_perf%s.png written\n", tag))
   }
@@ -371,7 +373,7 @@ gpboost_block <- function(suffix, title, col) {
         labs(title = "Predictive SD", x = XLAB, y = YLAB) + map_theme
       panels <- s | u
     }
-    ggsave(file.path(FIG, sprintf("fig12_gpboost_surface%s.png", tag)),
+    ggsave(fig_file(sprintf("fig12_gpboost_surface%s.png", tag)),
            panels + patchwork::plot_annotation(title = title,
              theme = theme(plot.title = element_text(face = "bold", size = 12))),
            width = 11, height = 5.4, dpi = 150)
@@ -384,7 +386,7 @@ gpboost_block <- function(suffix, title, col) {
     imp <- imp[order(imp[[gcol]]), ]; imp$Feature <- factor(imp$Feature, levels = imp$Feature)
     p <- ggplot(imp, aes(Feature, .data[[gcol]])) + geom_col(fill = col, width = .7) + coord_flip() +
       labs(title = paste(title, "- feature gain"), x = NULL, y = "Gain (%)") + base_theme
-    ggsave(file.path(FIG, sprintf("fig12_gpboost_importance%s.png", tag)), p,
+    ggsave(fig_file(sprintf("fig12_gpboost_importance%s.png", tag)), p,
            width = 6.5, height = max(3, 0.32 * nrow(imp)), dpi = 150)
     cat(sprintf("fig12_gpboost_importance%s.png written\n", tag))
   }
@@ -405,7 +407,7 @@ quantile_block <- function(gridf, heldf, cvf, tag, title) {
     bmap <- ggplot(g, aes(X / 1000, Y / 1000, fill = iqr_log10)) + geom_raster() + coord_equal() +
       scale_fill_viridis_c(option = "magma", name = "log10") +
       labs(title = "IQR width (Q75-Q25)", x = NULL, y = NULL) + map_theme
-    ggsave(file.path(FIG, sprintf("fig11_quantile_surfaces%s.png", tag)),
+    ggsave(fig_file(sprintf("fig11_quantile_surfaces%s.png", tag)),
            (qmap("lo_ppm", "Lower (Q25)") | qmap("hi_ppm", "Upper (Q75)") | bmap) +
              patchwork::plot_layout(guides = "collect") +
              patchwork::plot_annotation(title = title,
@@ -418,7 +420,7 @@ quantile_block <- function(gridf, heldf, cvf, tag, title) {
         geom_raster() + coord_equal() +
         scale_fill_viridis_c(option = "magma", name = "SE (log10)", limits = se_lim) +
         labs(title = ttl, x = NULL, y = NULL) + map_theme
-      ggsave(file.path(FIG, sprintf("fig11_quantile_se%s.png", tag)),
+      ggsave(fig_file(sprintf("fig11_quantile_se%s.png", tag)),
              (smap("lo_se", "SE of Q25") | smap("hi_se", "SE of Q75")) +
                patchwork::plot_layout(guides = "collect") + patchwork::plot_annotation(
                  title = paste(title, "- posterior SE of each quantile (how well we know the line)"),
@@ -448,10 +450,10 @@ quantile_block <- function(gridf, heldf, cvf, tag, title) {
         geom_line(colour = ACCENT) + geom_point(size = 1, colour = ACCENT) +
         labs(title = "Per-fold IQR coverage (nominal 50%)", x = "Random split repeat",
              y = "Coverage (%)") + base_theme
-      ggsave(file.path(FIG, sprintf("fig11_quantile_calibration%s.png", tag)), (iv | cvp),
+      ggsave(fig_file(sprintf("fig11_quantile_calibration%s.png", tag)), (iv | cvp),
              width = 14, height = 5, dpi = 150)
     } else {
-      ggsave(file.path(FIG, sprintf("fig11_quantile_calibration%s.png", tag)), iv,
+      ggsave(fig_file(sprintf("fig11_quantile_calibration%s.png", tag)), iv,
              width = 8, height = 5, dpi = 150)
     }
     cat(sprintf("fig11_quantile_calibration%s.png written\n", tag))
@@ -520,10 +522,10 @@ if (length(rows)) {
   bars_for <- function(sub, tag, grouplab, note_file) {
     if (!nrow(sub)) return(invisible())
     note <- foldnote(nfold(note_file))
-    ggsave(file.path(FIG, sprintf("fig_models_%s_rmse.png", tag)),
+    ggsave(fig_file(sprintf("fig_models_%s_rmse.png", tag)),
            bar_shape(sub, "rmse", sprintf("Pooled RMSE(log10) -- %s (rewards the MEAN; lower is better)", grouplab),
                "RMSE (log10)", sub2 = note), width = 9, height = 0.5 * nrow(sub) + 1.7, dpi = 150)
-    ggsave(file.path(FIG, sprintf("fig_models_%s_mae.png", tag)),
+    ggsave(fig_file(sprintf("fig_models_%s_mae.png", tag)),
            bar_shape(sub, "mae", sprintf("Pooled MAE(log10) -- %s (rewards the MEDIAN; lower is better)", grouplab),
                "MAE (log10)", sub2 = note), width = 9, height = 0.5 * nrow(sub) + 1.7, dpi = 150)
     cat(sprintf("fig_models_%s_rmse.png + fig_models_%s_mae.png written\n", tag, tag))
@@ -626,7 +628,7 @@ if (length(qrows)) {
            x = NULL, y = "width (log10)") +
       base_theme + theme(panel.grid.major.y = element_blank())
     hh <- 0.45 * nrow(sub) + 2.2
-    ggsave(file.path(FIG, file),
+    ggsave(fig_file(file),
            ((pa_ | pc_) / pb_) + patchwork::plot_annotation(
              title = sprintf("Quantile models -- %s (%d random-holdout repeats)", grouplab, max(sub$folds)),
              subtitle = "ALD = asymmetric-Laplace quantile model; Gauss = mu +- 0.674 x predictive SD of the Gaussian model",
@@ -696,7 +698,7 @@ if (all(vapply(EL_MODELS, function(m) have(m$f), logical(1)))) {
     labs(title = "GPBoost + elements minus each other model, per fold",
          subtitle = "< 0 = GPBoost + elements better in that fold; bar = mean",
          x = "RMSE difference (log10)", y = NULL) + base_theme
-  ggsave(file.path(FIG, "fig_elements_folds.png"),
+  ggsave(fig_file("fig_elements_folds.png"),
          (c1a | c1b) + patchwork::plot_layout(widths = c(1.15, 1)) +
            patchwork::plot_annotation(title = "Cu from co-located elements: is the ranking robust across folds? (20 random folds)",
              theme = theme(plot.title = element_text(face = "bold", size = 12))),
@@ -729,7 +731,7 @@ if (all(vapply(EL_MODELS, function(m) have(m$f), logical(1)))) {
     patchwork::plot_layout(guides = "collect") +
     patchwork::plot_annotation(title = "Where do the co-located elements help? Error by observed copper level",
       theme = theme(plot.title = element_text(face = "bold", size = 12))) & theme(legend.position = "bottom")
-  ggsave(file.path(FIG, "fig_elements_error_by_level.png"), c2, width = 13.5, height = 5.6, dpi = 150)
+  ggsave(fig_file("fig_elements_error_by_level.png"), c2, width = 13.5, height = 5.6, dpi = 150)
   cat("fig_elements_error_by_level.png written\n")
 }
 
@@ -775,7 +777,7 @@ if (have("elements_gpboost_importance.csv") && file.exists(RAW_CSV)) {
            subtitle = "point = median log10 Cu per measured E-spec level (only levels with >= 5 samples), bar = IQR; dashed = overall median; open = below detection",
            x = "element concentration level (E-spec steps, increasing ->)", y = "log10 Cu (ppm)") +
       base_theme + theme(panel.grid.major.x = element_blank())
-    ggsave(file.path(FIG, "fig_elements_relationships.png"), c3, width = 12.5, height = 7.2, dpi = 150)
+    ggsave(fig_file("fig_elements_relationships.png"), c3, width = 12.5, height = 7.2, dpi = 150)
     cat("fig_elements_relationships.png written\n")
   }
 }
@@ -810,7 +812,7 @@ if (have("spatial_cv_quantile_metrics.csv")) {
          subtitle = "arrow = random -> spatial. The ALD quantile models COLLAPSE (narrower intervals, coverage far below 50 %); the Gauss intervals stay near nominal",
          x = NULL, y = NULL) +
     base_theme + theme(strip.text = element_text(face = "bold", size = 9), panel.spacing = grid::unit(1, "lines"))
-  ggsave(file.path(FIG, "fig_spatial_cv_quantile_shift.png"), c4, width = 13.5, height = 5.4, dpi = 150)
+  ggsave(fig_file("fig_spatial_cv_quantile_shift.png"), c4, width = 13.5, height = 5.4, dpi = 150)
   cat("fig_spatial_cv_quantile_shift.png written\n")
 }
 

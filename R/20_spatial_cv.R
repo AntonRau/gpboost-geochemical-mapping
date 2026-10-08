@@ -207,7 +207,7 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {
                               BLOCK_KM, BUFFER_KM, SPATIAL_REPS),
            x = NULL, y = ylab) +
       base_theme + theme(panel.grid.major.y = element_blank())
-    ggsave(file.path(FIG, file), p, width = 8.5, height = 4.8, dpi = 150)
+    ggsave(fig_file(file), p, width = 8.5, height = 4.8, dpi = 150)
     cat(file, "written\n")
   }
   LOC_M <- c("GP", "GP (est. shape)", "IDW", "GPBoost")   # coordinates only
@@ -242,7 +242,7 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {
          subtitle = sprintf("test = whole %g km blocks; grey = training points dropped within %g km of test",
                             BLOCK_KM, BUFFER_KM),
          x = "Easting (km)", y = "Northing (km)") + base_theme
-  ggsave(file.path(FIG, "fig_spatial_cv_folds.png"), pm, width = 7, height = 6, dpi = 150)
+  ggsave(fig_file("fig_spatial_cv_folds.png"), pm, width = 7, height = 6, dpi = 150)
   cat("fig_spatial_cv_folds.png written\n")
 
   ## (4) distance from each held-out point to its nearest TRAINING point, by scheme
@@ -267,7 +267,7 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {
          subtitle = sprintf("median: random %.0f m vs spatial %.0f m -- spatial CV truly extrapolates",
                             med[1], med[2]),
          x = "Distance to nearest training locality (m)", y = "density") + base_theme
-  ggsave(file.path(FIG, "fig_spatial_cv_distance.png"), pd, width = 8, height = 4.6, dpi = 150)
+  ggsave(fig_file("fig_spatial_cv_distance.png"), pd, width = 8, height = 4.6, dpi = 150)
   cat("fig_spatial_cv_distance.png written\n")
 }
 
@@ -406,7 +406,7 @@ if (RUN_QUANTILE) {
         labs(title = "Calibration: empirical vs nominal (dashed)",
              subtitle = "% of held-out observations, +- 2 binomial SE", x = "%", y = NULL) +
         base_theme + theme(panel.spacing.x = unit(1.2, "lines"))
-      ggsave(file.path(FIG, file),
+      ggsave(fig_file(file),
              (pa / pb) + plot_layout(heights = c(1, 1.3), guides = "collect") +
                plot_annotation(title = sprintf("Quantile models under random vs spatial-block CV -- %s", grouplab),
                  subtitle = sprintf("random: %d repeats; spatial: block %g km, buffer %g km, %d repeats",
