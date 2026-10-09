@@ -14,6 +14,7 @@
 ##   fig06_surfaces_{loconly,cov}.png fig07_uncertainty_{loconly,cov}.png
 ##   fig10_maternshape_perf.png
 ##   fig11_quantile_surfaces[_cov].png   fig11_quantile_se[_cov].png  fig11_quantile_calibration[_cov].png
+##   fig11_quantile_surfaces_ald_vs_gauss.png (ALD vs Gauss quantile maps, shared scales)
 ##   fig12_gpboost_perf[_cov].png        fig12_gpboost_surface[_cov].png  fig12_gpboost_importance[_cov].png
 ##   fig_models_{loconly,cov}_rmse.png   fig_models_{loconly,cov}_mae.png
 ##   fig_quantile_scorecard_{loconly,cov}.png  (pinball per tau + calibration + width + crossing)
@@ -464,6 +465,34 @@ quantile_block("quantile_gp_prediction_grid.csv", "quantile_gp_heldout_predictio
                "quantile_gp_cv_summary.csv", "", "Quantile GP (location-only)")
 quantile_block("quantile_gp_cov_prediction_grid.csv", "quantile_gp_cov_heldout_predictions.csv",
                "quantile_gp_cov_cv_summary.csv", "_cov", "Quantile GP + terrain + Sentinel")
+
+## ---- ALD vs Gauss quantile maps side by side (location-only), shared colour scales ----
+## Top row: quantile GP (ALD), each quantile its own GP -> width varies in space.
+## Bottom row: Gaussian GP, Q25/Q75 = mu -+ 0.674 * predictive SD -> width nearly constant.
+if (have("quantile_gp_prediction_grid.csv") && have("quantile_gp_gauss_prediction_grid.csv")) {
+  ga <- read.csv(file.path(OUT_DIR, "quantile_gp_prediction_grid.csv"))
+  gs <- read.csv(file.path(OUT_DIR, "quantile_gp_gauss_prediction_grid.csv"))
+  if (is.null(ga$iqr_log10)) ga$iqr_log10 <- ga$hi_log10 - ga$lo_log10
+  qlim <- range(c(ga$lo_ppm, ga$hi_ppm, gs$lo_ppm, gs$hi_ppm), na.rm = TRUE)
+  wlim <- range(c(ga$iqr_log10, gs$iqr_log10), na.rm = TRUE)
+  qmap2 <- function(d, col, ttl) ggplot(d, aes(X / 1000, Y / 1000, fill = .data[[col]])) + geom_raster() +
+    coord_equal() + scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)", limits = qlim) +
+    labs(title = ttl, x = NULL, y = NULL) + map_theme
+  wmap2 <- function(d, ttl) ggplot(d, aes(X / 1000, Y / 1000, fill = iqr_log10)) + geom_raster() +
+    coord_equal() + scale_fill_viridis_c(option = "magma", name = "width (log10)", limits = wlim) +
+    labs(title = ttl, x = NULL, y = NULL) + map_theme
+  p_ag <- (qmap2(ga, "lo_ppm", "ALD: Q25") | qmap2(ga, "hi_ppm", "ALD: Q75") | wmap2(ga, "ALD: width Q75 - Q25")) /
+          (qmap2(gs, "lo_ppm", "Gauss: Q25") | qmap2(gs, "hi_ppm", "Gauss: Q75") | wmap2(gs, "Gauss: width Q75 - Q25")) +
+    patchwork::plot_layout(guides = "collect") +
+    patchwork::plot_annotation(
+      title = "Quantile maps, location-only: ALD quantile GP (top) vs Gaussian GP (bottom)",
+      subtitle = sprintf("same colour scales; median width ALD %.2f vs Gauss %.2f (log10)",
+                         median(ga$iqr_log10, na.rm = TRUE), median(gs$iqr_log10, na.rm = TRUE)),
+      theme = theme(plot.title = element_text(face = "bold", size = 12),
+                    plot.subtitle = element_text(size = 9, colour = MUTED)))
+  ggsave(fig_file("fig11_quantile_surfaces_ald_vs_gauss.png"), p_ag, width = 14, height = 9.5, dpi = 150)
+  cat("fig11_quantile_surfaces_ald_vs_gauss.png written\n")
+}
 
 ## ---- pooled comparison: RMSE + MAE (mean-prediction models), pinball (quantile) --
 ## The quantile models produce only an interval (Q25/Q75), no point prediction, so they are

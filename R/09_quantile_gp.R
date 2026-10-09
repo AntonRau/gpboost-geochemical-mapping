@@ -28,6 +28,7 @@
 ##   quantile_gp_coverage.csv             TABLE: empirical vs nominal coverage + error
 ##   quantile_gp_se_summary.csv           TABLE: posterior SE per quantile (held-out + grid)
 ##   quantile_gp_prediction_grid.csv      Q25/Q75 surfaces + SEs + IQR
+##   quantile_gp_gauss_prediction_grid.csv  Gauss reference on the grid: Q25/Q75/width from mu +- 0.674 SD
 ##   quantile_gp_gauss_heldout_predictions.csv  REFERENCE "GP + Gauss": the Gaussian GP (= 04) on the
 ##                                        SAME folds, q_tau = mu + qnorm(tau) * sd (sd = predictive SD
 ##                                        incl. nugget). Separates the effect of the distributional
@@ -146,6 +147,21 @@ g$iqr_ppm_ratio <- g$hi_ppm / g$lo_ppm
 out <- g[, c("X", "Y", "lo_ppm", "hi_ppm", "lo_log10", "hi_log10",
              "lo_se", "hi_se", "iqr_log10", "iqr_ppm_ratio")]
 write.csv(out, file.path(OUT_DIR, "quantile_gp_prediction_grid.csv"), row.names = FALSE)
+
+## ---- Gauss reference on the same grid: Gaussian GP (= 05), q = mu +- 0.674 * predictive SD ----
+## Written next to the ALD grid so 19 can draw both side by side (fig11_quantile_surfaces_ald_vs_gauss).
+if (RUN_GAUSS_REF) {
+  gp_all <- fit_gp(as.matrix(model[, c("X_km", "Y_km")]), model$y_log10, make_X(model))
+  pg <- predict(gp_all, gp_coords_pred = as.matrix(g[, c("X_km", "Y_km")]), X_pred = make_X(g),
+                predict_var = TRUE, predict_response = TRUE)                    # var incl. nugget
+  mu <- as.numeric(pg$mu); sd <- sqrt(pmax(as.numeric(pg$var), 0))
+  gg <- data.frame(X = g$X, Y = g$Y, lo_log10 = mu + qnorm(TAU_LO) * sd, hi_log10 = mu + qnorm(TAU_HI) * sd,
+                   sd_log10 = sd)
+  gg$lo_ppm <- 10^gg$lo_log10; gg$hi_ppm <- 10^gg$hi_log10; gg$iqr_log10 <- gg$hi_log10 - gg$lo_log10
+  write.csv(gg, file.path(OUT_DIR, "quantile_gp_gauss_prediction_grid.csv"), row.names = FALSE)
+  cat(sprintf("Gauss grid saved (width log10: min=%.3f median=%.3f max=%.3f)\n",
+              min(gg$iqr_log10), median(gg$iqr_log10), max(gg$iqr_log10)))
+}
 
 ## sanity: the interval midpoint should sit near the ~44 ppm background, not ~1 ppm
 mid_chk <- 10^((g$lo_log10 + g$hi_log10) / 2)
