@@ -26,7 +26,8 @@
 ## Expect well under a minute per booster instead of hours.
 ##
 ## QUANTILE_METHOD (which way the tau-quantiles are produced):
-##   "gaussian" : ONE Gaussian GPBoost per fold with the tuned config of 10_gpboost.R (gpboost_config.rds);
+##   "gaussian" : ONE Gaussian GPBoost per fold, configured by NESTED CV (the fold's own tuning,
+##                shared with 10 via output/nested_tuning/; the full-data config of 10 only for the grid);
 ##                its predictive distribution on the log10 scale is N(mu, sd^2) (sd incl. nugget,
 ##                predict_var = TRUE) -> q_tau = mu + qnorm(tau) * sd. Stable, fast, never crosses.
 ##   "ald"      : the asymmetric-Laplace quantile GPBoost (one booster per tau, latent predictor).
@@ -40,6 +41,7 @@
 source("R/02_load_data.R")
 source("functions/gp_helpers.R")
 source("functions/build_grid.R")
+source("functions/tuning.R")
 
 QUANTILE_METHOD <- "gaussian"  # "gaussian" (from Gaussian GPBoost, model 10) | "ald" (asymmetric Laplace)
 TAU_LO <- 0.25; TAU_HI <- 0.75   # median (tau = 0.5) dropped: no insight, and 1/3 fewer fits
@@ -85,17 +87,17 @@ if (QUANTILE_METHOD == "gaussian") {
   cat(sprintf("QUANTILE_METHOD = gaussian: GPBoost config of 10 (nrounds=%d, gp_cov=%s)\n",
               CFG$nrounds, CFG$gp_cov))
 }
-gauss_q <- function(tr, df) {
+gauss_q <- function(tr, df, cfg = CFG) {
   fit1 <- function(cf) gpboost(data = feat(tr), label = tr$y_log10,
                                gp_model = make_gpb_gpm(feat(tr), cf),
-                               nrounds = CFG$nrounds, params = CFG$params, verbose = 0)
+                               nrounds = cfg$nrounds, params = cfg$params, verbose = 0)
   run <- function(cf) {
     bst <- fit1(cf); on.exit(try(bst$finalize(), silent = TRUE), add = TRUE)
     predict(bst, data = feat(df), gp_coords_pred = feat(df), predict_var = TRUE, pred_latent = FALSE)
   }
   ok <- function(p) !is.null(p) && all(is.finite(p$response_mean)) && all(is.finite(p$response_var))
-  p <- if (identical(CFG$gp_cov, "matern_estimate_shape"))
-         tryCatch(run(CFG$gp_cov), error = function(e) NULL) else run("matern")
+  p <- if (identical(cfg$gp_cov, "matern_estimate_shape"))
+         tryCatch(run(cfg$gp_cov), error = function(e) NULL) else run("matern")
   if (!ok(p)) p <- run("matern")             # nu-estimation failed (error or non-finite) -> 3/2
   invisible(gc(FALSE))
   mu <- as.numeric(p$response_mean); sd <- sqrt(pmax(as.numeric(p$response_var), 0))
@@ -165,8 +167,8 @@ qpred <- function(tr, df, nm) {
   q
 }
 ## both quantiles for the rows of df, by the chosen method
-qpred_both <- function(tr, df)
-  if (QUANTILE_METHOD == "gaussian") gauss_q(tr, df) else
+qpred_both <- function(tr, df, cfg = if (exists("CFG")) CFG else NULL)
+  if (QUANTILE_METHOD == "gaussian") gauss_q(tr, df, cfg) else
     list(lo = qpred(tr, df, "lo"), hi = qpred(tr, df, "hi"))
 
 ## ---- CV on the random folds (first CV_REPS of them) -----------------------
@@ -181,7 +183,12 @@ for (r in reps) {
   ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
   it <- model$CLUSTER_ID %in% ids_test
   tr <- model[!it, ]; te <- model[it, ]
-  qq <- qpred_both(tr, te); qlo <- qq$lo; qhi <- qq$hi
+  ## nested CV: the fold's own config, tuned on its training rows (same cache as 10)
+  cfg_r <- if (QUANTILE_METHOD == "gaussian")
+    nested_cfg("gpboost", "random", r, tr$CLUSTER_ID,
+               function() tune_gpb(feat(tr), tr$y_log10, gp_coords = feat(tr), gp_cov = CFG$gp_cov)) else NULL
+  if (!is.null(cfg_r)) cfg_r$gp_cov <- CFG$gp_cov
+  qq <- qpred_both(tr, te, cfg_r); qlo <- qq$lo; qhi <- qq$hi
   yl <- te$y_log10
   pa <- rbind(pa, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
               observed_ppm = te$cu_ppm, observed_log10 = yl,

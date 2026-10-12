@@ -3,17 +3,17 @@
 ##                             tuned by gpb.grid.search.tune.parameters()
 ##   random effect f(coords) : Matern GP on the coordinates
 ## Location-only (no Sentinel) -> comparable to the GP/IDW and griddable.
-## Same 20 random folds for the final comparison (-> vs GP est-shape 0.622, 3/2 0.627).
+## Same 20 random folds for the final comparison.
 ##
-## NOTE on honesty of the number: the hyperparameters are tuned by the tuner's own
-## internal 5-fold CV on ALL localities, then the model is re-evaluated on our 20
-## random folds. That re-use makes the 20-fold RMSE a mild under-estimate (tuning
-## saw the test localities). For a fully unbiased figure one would tune inside each
-## outer fold (nested CV) -- heavier; we can add it if the gain looks worth it.
+## NESTED CV (functions/tuning.R): the CV score uses, in every outer fold, hyperparameters
+## tuned on that fold's TRAINING rows only (inner 5-fold random search, NUM_TRY_NESTED combos),
+## so the held-out localities never influence the tuning. The tuning on ALL localities below
+## (NUM_TRY combos) is used only for the full-data fit (grid surface, importance).
 
 source("R/02_load_data.R")
 source("functions/gp_helpers.R")
 source("functions/build_grid.R")
+source("functions/tuning.R")
 
 feat <- function(df) as.matrix(df[, c("X_km", "Y_km")])
 
@@ -25,16 +25,10 @@ record_shape("gpboost", if (GP_COV == "matern") "fixed" else "estimated",
 make_gpm <- function(coords) make_gpb_gpm(coords, GP_COV)
 
 ## ---- tune the booster -----------------------------------------------------
-param_grid <- list(
-  learning_rate    = c(0.01, 0.05, 0.10),
-  max_depth        = c(2L, 3L, 5L),
-  num_leaves       = c(7L, 15L, 31L),
-  min_data_in_leaf = c(10L, 20L, 50L),
-  lambda_l2        = c(0, 1, 10),
-  bagging_fraction = c(0.7, 1.0))
-NUM_TRY <- 25L                                    # random-search budget (combos)
+param_grid <- PARAM_GRID                          # functions/tuning.R
+NUM_TRY <- 25L                                    # random-search budget (combos), full-data fit only
 
-cat("Tuning the booster via gpb.grid.search.tune.parameters (random search)...\n")
+cat("Tuning the booster on ALL localities (full-data fit only) ...\n")
 best_params <- list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L,
                     min_data_in_leaf = 20L)        # fallback if the tuner errors
 best_nrounds <- 50L
@@ -55,10 +49,11 @@ params <- c(best_params, list(verbose = -1L))
 cat("Best params: ",
     paste(sprintf("%s=%s", names(best_params), unlist(best_params)), collapse = ", "),
     sprintf(" | nrounds=%d\n", best_nrounds))
-## persist the config actually used -> 20_spatial_cv.R re-scores exactly this model
+## full-data config (grid / importance; 11 uses it for its grid only)
 save_gpb_config("gpboost", params = params, nrounds = best_nrounds, gp_cov = GP_COV)
 
-## ---- CV on the same 20 random folds (tuned params) ------------------------
+## ---- NESTED CV on the same 20 random folds ----------------------------------
+## each fold: tune on its training rows (cached in output/nested_tuning/, shared with 11 / 20)
 random_splits <- splits[splits$scheme == "random", ]
 reps <- sort(unique(random_splits$rep_id))
 pred_all <- data.frame()
@@ -66,8 +61,10 @@ for (r in reps) {
   ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
   it <- model$CLUSTER_ID %in% ids_test
   tr <- model[!it, ]; te <- model[it, ]
+  cfg <- nested_cfg("gpboost", "random", r, tr$CLUSTER_ID,
+                    function() tune_gpb(feat(tr), tr$y_log10, gp_coords = feat(tr), gp_cov = GP_COV))
   bst <- gpboost(data = feat(tr), label = tr$y_log10, gp_model = make_gpm(feat(tr)),
-                 nrounds = best_nrounds, params = params, verbose = 0)
+                 nrounds = cfg$nrounds, params = cfg$params, verbose = 0)
   pr <- predict(bst, data = feat(te), gp_coords_pred = feat(te),
                 predict_var = FALSE, pred_latent = FALSE)
   pred_all <- rbind(pred_all, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
@@ -75,9 +72,12 @@ for (r in reps) {
   cat(sprintf("repeat %2d done\n", r))
 }
 write.csv(pred_all, file.path(OUT_DIR, "gpboost_heldout_predictions.csv"), row.names = FALSE)
+ns <- nested_summary(); ns <- ns[ns$model == "gpboost" & ns$scheme == "random", ]
+cat(sprintf("Nested tuning: nrounds per fold median %s (range %s)\n",
+            median(as.numeric(ns$nrounds)), paste(range(as.numeric(ns$nrounds)), collapse = "-")))
 
 m <- metrics(pred_all$observed_ppm, pred_all$predicted_ppm)
-cat("\n== GPBoost (tuned, trees on coordinates + Matern GP): POOLED ==\n")
+cat("\n== GPBoost (nested CV: tuned inside each fold): POOLED ==\n")
 print(round(m[, c("n", "rmse_log10", "rmse_ppm", "mae_ppm", "r2")], 3))
 cat("\nReference (pooled RMSE log10): GP est-shape 0.622 | GP 3/2 0.627 | IDW 0.662\n")
 

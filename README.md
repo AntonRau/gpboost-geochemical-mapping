@@ -51,6 +51,8 @@ functions/
   idw.R                    # native inverse-distance-weighting predictor
   covariates.R             # terrain + Sentinel (+ PCA) covariates: load/merge, standardise, X
   spatial_folds.R          # spatially buffered block cross-validation folds
+  tuning.R                 # nested CV: booster tuned inside every outer fold (inner random folds,
+                           #   or inner 2 km blocks for spatial folds); per-fold cache output/nested_tuning/
 data/
   raw/                     # raw case-study CSV (source of the target)
   processed/               # reproduced copper_model.csv + folds, grid, IDW baseline, covariates

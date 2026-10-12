@@ -29,7 +29,9 @@
 ## localities and >= 3 distinct values (E-spec is semi-quantitative: few discrete steps).
 ## 0 = below detection: kept as 0 for the trees (monotone-invariant), half the smallest
 ## positive value before log10 for the linear mean. Standardisation on the training fold only.
-## Tuning like 10/14 (grid search on all localities -> the same mild optimism, stated there).
+## NESTED CV (functions/tuning.R): every outer fold is scored with boosters tuned on that fold's
+## training rows only (cached in output/nested_tuning/, re-used by 20). The tuning on ALL
+## localities (tune_one) is used only for the full-data importance and as the 20 switch.
 ##
 ## Outputs: elements_models_metrics.csv, elements_{gplin,boost,gpboost}_heldout_predictions.csv,
 ##          elements_gpboost_importance.csv, elements_used.csv,
@@ -40,6 +42,7 @@
 source("R/02_load_data.R")
 source("functions/gp_helpers.R")
 source("functions/elements.R")
+source("functions/tuning.R")
 
 GP_COV  <- "matern"     # fixed nu = 3/2 (stable; matern_estimate_shape gave silent NaNs in CV)
 NUM_TRY <- 25L
@@ -55,9 +58,7 @@ cat(sprintf("Elements used (%d): %s\n", length(ELEM), paste(SYM, collapse = ", "
 make_gpm <- function(co) make_gpb_gpm(co, GP_COV)
 
 ## ---- tune both boosters (with and without GP) -----------------------------
-param_grid <- list(learning_rate = c(0.01, 0.05, 0.10), max_depth = c(2L, 3L, 5L),
-                   num_leaves = c(7L, 15L, 31L), min_data_in_leaf = c(10L, 20L, 50L),
-                   lambda_l2 = c(0, 1, 10), bagging_fraction = c(0.7, 1.0))
+param_grid <- PARAM_GRID                          # functions/tuning.R
 FALLBACK <- list(params = list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L,
                                min_data_in_leaf = 20L), nrounds = 100L)
 tune_one <- function(with_gp, X = ftree(me)) {
@@ -82,7 +83,13 @@ CFG_GPB  <- tune_one(TRUE)
 CFG_BST  <- tune_one(FALSE)
 save_gpb_config("gpboost_elements", params = CFG_GPB$params, nrounds = CFG_GPB$nrounds, gp_cov = GP_COV)
 save_gpb_config("boost_elements",   params = CFG_BST$params, nrounds = CFG_BST$nrounds)   # -> 20 (spatial CV)
-## kriged-neighbour-Cu variant (RUN_KRIG): tune on the leave-one-out kriged feature of ALL localities
+
+## nested CV: the fold's own configs, tuned on its training rows only (shared cache with 20)
+cfg_gpb_fold <- function(r, tr) nested_cfg("gpboost_elements", "random", r, tr$CLUSTER_ID,
+  function() tune_gpb(ftree(tr), tr$y_log10, gp_coords = coords(tr), gp_cov = GP_COV))
+cfg_bst_fold <- function(r, tr) { cf <- nested_cfg("boost_elements", "random", r, tr$CLUSTER_ID,
+  function() tune_gpb(ftree(tr), tr$y_log10)); cf$params$objective <- "regression"; cf }
+## kriged-neighbour-Cu variant (RUN_KRIG, off): tuned on ALL localities, NOT nested
 if (RUN_KRIG) {
   fkrig  <- function(df, kf) cbind(ftree(df), krig_cu = kf)
   KF_ALL <- krige_feature(me, me[0, ])$tr
@@ -101,6 +108,7 @@ for (r in reps) {
   ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
   it <- me$CLUSTER_ID %in% ids_test; tr <- me[!it, ]; te <- me[it, ]
   base <- data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID, observed_ppm = te$cu_ppm)
+  cfg_g <- cfg_gpb_fold(r, tr); cfg_b <- cfg_bst_fold(r, tr)
   ## GP + elements (linear mean)
   st <- lin_stats(tr)
   gp <- fit_gp(coords(tr), tr$y_log10, Xlin(tr, st))
@@ -108,13 +116,13 @@ for (r in reps) {
                            predict_var = FALSE, predict_response = TRUE)$mu)
   P$gplin <- rbind(P$gplin, cbind(base, predicted_ppm = 10^mu))
   ## boosting without GP
-  b <- gpboost(data = ftree(tr), label = tr$y_log10, nrounds = CFG_BST$nrounds,
-               params = CFG_BST$params, verbose = 0)
+  b <- gpboost(data = ftree(tr), label = tr$y_log10, nrounds = cfg_b$nrounds,
+               params = cfg_b$params, verbose = 0)
   P$boost <- rbind(P$boost, cbind(base, predicted_ppm = 10^pred_vec(predict(b, data = ftree(te)))))
   try(b$finalize(), silent = TRUE)
   ## GPBoost with elements
   g <- gpboost(data = ftree(tr), label = tr$y_log10, gp_model = make_gpm(coords(tr)),
-               nrounds = CFG_GPB$nrounds, params = CFG_GPB$params, verbose = 0)
+               nrounds = cfg_g$nrounds, params = cfg_g$params, verbose = 0)
   pg <- predict(g, data = ftree(te), gp_coords_pred = coords(te), predict_var = FALSE, pred_latent = FALSE)
   P$gpboost <- rbind(P$gpboost, cbind(base, predicted_ppm = 10^as.numeric(pg$response_mean)))
   try(g$finalize(), silent = TRUE)
@@ -201,8 +209,8 @@ if (requireNamespace("ggplot2", quietly = TRUE) && requireNamespace("patchwork",
 ##   GP + elements (Gauss)           q = mu + qnorm(tau) * predictive SD (incl. nugget)
 ##   GPBoost + elements (Gauss)      same, from the Gaussian GPBoost
 ##   Boosting + elements (quantile)  trees with the pinball (quantile) loss, one booster per tau,
-##                                   NO GP (stable: no Laplace approximation). nrounds per tau by
-##                                   5-fold CV with early stopping on all localities (as tuning)
+##                                   NO GP (stable: no Laplace approximation). Tree params = the fold's
+##                                   boosting config; nrounds per tau by inner CV on the fold's training rows
 ##   Boosting / GPBoost + elements (conformal)
 ##                                   q = mu + empirical tau-quantile of OUT-OF-FOLD residuals from an
 ##                                   inner CONF_K-fold split of the TRAINING fold only (no test leakage);
@@ -221,15 +229,16 @@ if (RUN_QUANTILE) {
                   predict_var = var, predict_response = TRUE)
     list(mu = as.numeric(p$mu), var = if (var) as.numeric(p$var) else NULL)
   }
-  fit_boost <- function(tr, te, var = FALSE) {
-    b <- gpboost(data = ftree(tr), label = tr$y_log10, nrounds = CFG_BST$nrounds,
-                 params = CFG_BST$params, verbose = 0)
+  ## cfg = the outer fold's nested config (also used for the inner conformal refits)
+  fit_boost <- function(tr, te, var = FALSE, cfg = CFG_BST) {
+    b <- gpboost(data = ftree(tr), label = tr$y_log10, nrounds = cfg$nrounds,
+                 params = cfg$params, verbose = 0)
     on.exit(try(b$finalize(), silent = TRUE), add = TRUE)
     list(mu = pred_vec(predict(b, data = ftree(te))), var = NULL)
   }
-  fit_gpboost <- function(tr, te, var = FALSE) {
+  fit_gpboost <- function(tr, te, var = FALSE, cfg = CFG_GPB) {
     g <- gpboost(data = ftree(tr), label = tr$y_log10, gp_model = make_gpm(coords(tr)),
-                 nrounds = CFG_GPB$nrounds, params = CFG_GPB$params, verbose = 0)
+                 nrounds = cfg$nrounds, params = cfg$params, verbose = 0)
     on.exit(try(g$finalize(), silent = TRUE), add = TRUE)
     p <- predict(g, data = ftree(te), gp_coords_pred = coords(te), predict_var = var, pred_latent = FALSE)
     list(mu = as.numeric(p$response_mean), var = if (var) as.numeric(p$response_var) else NULL)
@@ -245,20 +254,17 @@ if (RUN_QUANTILE) {
   conf_q <- function(mu, r) list(lo = mu + unname(quantile(r, TAU_Q[["lo"]])),
                                  hi = mu + unname(quantile(r, TAU_Q[["hi"]])))
 
-  ## ---- quantile boosting: nrounds per tau by CV on all localities ---------------
-  qb_params <- function(tau) { p <- CFG_BST$params; p$objective <- "quantile"; p$alpha <- tau
+  ## ---- quantile boosting: tree params of the fold's boosting config, nrounds per tau by
+  ##      inner CV on the fold's training rows (nested) ------------------------------------
+  qb_params <- function(tau, params) { p <- params; p$objective <- "quantile"; p$alpha <- tau
     p$metric <- "quantile"; p }
-  QB_N <- vapply(TAU_Q, function(tau) {
-    cv <- tryCatch(gpb.cv(params = qb_params(tau), data = gpb.Dataset(data = ftree(me), label = me$y_log10),
-                          nrounds = 2000L, nfold = 5L, early_stopping_rounds = 50L, verbose = 0),
-                   error = function(e) { message("  gpb.cv (tau ", tau, ") failed: ", conditionMessage(e)); NULL })
-    n <- if (!is.null(cv) && length(cv$best_iter) && is.finite(cv$best_iter) && cv$best_iter > 0) cv$best_iter else 300L
-    as.integer(n) }, integer(1))
-  cat(sprintf("Quantile boosting: nrounds tau=0.25 -> %d, tau=0.75 -> %d\n", QB_N[["lo"]], QB_N[["hi"]]))
-  save_gpb_config("qboost_elements", nrounds = QB_N)                                         # -> 20 (spatial CV)
-  fit_qboost <- function(tr, te) setNames(lapply(names(TAU_Q), function(nm) {
-    b <- gpboost(data = ftree(tr), label = tr$y_log10, nrounds = QB_N[[nm]],
-                 params = qb_params(TAU_Q[[nm]]), verbose = 0)
+  cfg_qb_fold <- function(r, tr, cfg_b) nested_cfg("qboost_elements", "random", r, tr$CLUSTER_ID,
+    function() list(params = cfg_b$params,
+                    nrounds = vapply(TAU_Q, function(tau) tune_nrounds_q(ftree(tr), tr$y_log10, cfg_b$params, tau),
+                                     integer(1))))
+  fit_qboost <- function(tr, te, cfg) setNames(lapply(names(TAU_Q), function(nm) {
+    b <- gpboost(data = ftree(tr), label = tr$y_log10, nrounds = cfg$nrounds[[nm]],
+                 params = qb_params(TAU_Q[[nm]], cfg$params), verbose = 0)
     on.exit(try(b$finalize(), silent = TRUE), add = TRUE)
     pred_vec(predict(b, data = ftree(te))) }), names(TAU_Q))
 
@@ -279,12 +285,15 @@ if (RUN_QUANTILE) {
     add <- function(key, q) QP[[key]] <<- rbind(QP[[key]], data.frame(repeat_id = r,
       CLUSTER_ID = te$CLUSTER_ID, observed_ppm = te$cu_ppm, observed_log10 = te$y_log10,
       qlo_log10 = q$lo, qhi_log10 = q$hi, method = QMETH[[key]]))
-    f_gl <- fit_gplin(tr, te, var = TRUE);   add("gplin_gauss",   gauss_q(f_gl))
-    f_gb <- fit_gpboost(tr, te, var = TRUE); add("gpboost_gauss", gauss_q(f_gb))
-    add("qboost", fit_qboost(tr, te))
-    f_b  <- fit_boost(tr, te)
-    add("boost_conf",   conf_q(f_b$mu,  oof_resid(tr, fit_boost,   SEED + r)))
-    add("gpboost_conf", conf_q(f_gb$mu, oof_resid(tr, fit_gpboost, SEED + r)))
+    cfg_g <- cfg_gpb_fold(r, tr); cfg_b <- cfg_bst_fold(r, tr)        # nested (cached from above)
+    fb  <- function(a, b, var = FALSE) fit_boost(a, b, var, cfg_b)
+    fgb <- function(a, b, var = FALSE) fit_gpboost(a, b, var, cfg_g)
+    f_gl <- fit_gplin(tr, te, var = TRUE); add("gplin_gauss",   gauss_q(f_gl))
+    f_gb <- fgb(tr, te, var = TRUE);       add("gpboost_gauss", gauss_q(f_gb))
+    add("qboost", fit_qboost(tr, te, cfg_qb_fold(r, tr, cfg_b)))
+    f_b  <- fb(tr, te)
+    add("boost_conf",   conf_q(f_b$mu,  oof_resid(tr, fb,  SEED + r)))
+    add("gpboost_conf", conf_q(f_gb$mu, oof_resid(tr, fgb, SEED + r)))
     invisible(gc(FALSE))
     cat(sprintf("  repeat %2d done (%.0fs)\n", r, as.numeric(difftime(Sys.time(), t0, units = "secs"))))
   }

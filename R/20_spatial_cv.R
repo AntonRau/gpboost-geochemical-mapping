@@ -6,10 +6,12 @@
 ## Every model is fitted here EXACTLY as in the main pipeline, so the "random 80/20" bars
 ## reproduce the main RMSE bars (checked at the end against the main held-out CSVs):
 ##   GP / GP (est. shape) / IDW / GP + cov : same fit code as 04 / 08 / 07 / 13 (no tuning).
-##   GPBoost / GPBoost + cov : the tuned params, nrounds, GP covariance and (for + cov) the
-##     FEATURES set (in-fold PCA) that 10 / 14 saved to output/gpboost[_cov]_config.rds.
-##     Caveat: those hyperparameters were tuned on ALL localities (incl. the spatial test
-##     blocks) -> the GPBoost spatial numbers carry the same mild optimism as the main bars.
+##   GPBoost / GPBoost + cov / boosted element models: NESTED CV (functions/tuning.R). In every
+##     outer fold the booster is tuned on that fold's TRAINING rows only; for spatial folds the
+##     inner tuning folds are 2 km blocks as well. The GP covariance type and (for + cov) the
+##     FEATURES set come from the configs 10 / 14 / 22 saved; their hyperparameters are not used.
+##     Random-scheme fold configs are shared with 10 / 14 / 22 (output/nested_tuning/), so the
+##     random bars reproduce the main pipeline.
 ## Mean-prediction models (+ the covariate ones if 12 has run, + the co-located-elements models
 ## of 22 if 22 has run: GP + elements, boosting without GP, GPBoost + elements; and their quantile
 ## versions in the quantile section). For the elements the features are KNOWN at the held-out
@@ -29,6 +31,7 @@ source("functions/idw.R")
 source("functions/covariates.R")
 source("functions/spatial_folds.R")
 source("functions/elements.R")
+source("functions/tuning.R")
 
 BLOCK_KM <- 2; BUFFER_KM <- "auto"; TEST_FRAC <- 0.20; SPATIAL_REPS <- 15L
 EFF_LEVEL <- 0.05                      # "auto" buffer: latent correlation level
@@ -49,7 +52,7 @@ if (identical(BUFFER_KM, "auto")) {
 }
 if (BLOCK_KM < BUFFER_KM) message("NB: block (", BLOCK_KM, " km) smaller than buffer (", BUFFER_KM, " km)")
 
-## ---- GPBoost configs: exactly what 10 / 14 used -----------------------------
+## ---- GPBoost configs of 10 / 14: GP covariance type + FEATURES (hyperparameters: nested) ----
 FALLBACK <- list(params = list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L,
                                min_data_in_leaf = 20L, verbose = -1L),
                  nrounds = 50L, gp_cov = "matern", features = "pca", n_pc = 3L)
@@ -76,6 +79,24 @@ if (have_el) {
               length(EL$ELEM), CFG_GPB_EL$nrounds, CFG_BST_EL$nrounds))
 } else message("22_gpboost_elements has not run (no *_elements_config.rds) -> elements models skipped")
 N_FALLBACK <- c(gp_est = 0L, gpboost = 0L)          # folds where nu-estimation had to fall back
+
+## ---- nested tuning: the current outer fold (set by run_cv / run_cv_q) ------
+CUR <- list(scheme = "random", rep = 0L)
+fold_cfg <- function(name, tr, tune_fun) nested_cfg(name, CUR$scheme, CUR$rep, tr$CLUSTER_ID, tune_fun)
+ifolds   <- function(tr) inner_folds(tr, CUR$scheme)       # inner spatial blocks for spatial folds
+cfg_gpb <- function(tr) { cf <- fold_cfg("gpboost", tr, function()
+    tune_gpb(feat(tr), tr$y_log10, gp_coords = feat(tr), gp_cov = CFG_GPB$gp_cov, folds = ifolds(tr)))
+  cf$gp_cov <- CFG_GPB$gp_cov; cf }
+cfg_gpb_cov <- function(tr, ctx) { cf <- fold_cfg("gpboost_cov", tr, function()
+    tune_gpb(gpb_feat(tr, ctx, CFG_GPB_COV$features), tr$y_log10, gp_coords = feat(tr),
+             gp_cov = CFG_GPB_COV$gp_cov, folds = ifolds(tr)))
+  cf$gp_cov <- CFG_GPB_COV$gp_cov; cf }
+cfg_gpb_el <- function(tr) { cf <- fold_cfg("gpboost_elements", tr, function()
+    tune_gpb(EL$ftree(tr), tr$y_log10, gp_coords = feat(tr), gp_cov = CFG_GPB_EL$gp_cov, folds = ifolds(tr)))
+  cf$gp_cov <- CFG_GPB_EL$gp_cov; cf }
+cfg_bst_el <- function(tr) { cf <- fold_cfg("boost_elements", tr, function()
+    tune_gpb(EL$ftree(tr), tr$y_log10, folds = ifolds(tr)))
+  cf$params$objective <- "regression"; cf }
 
 pred_gp <- function(tr, te) {                                           # = 04
   gp <- fit_gp(feat(tr), tr$y_log10, make_X(tr))
@@ -117,8 +138,8 @@ gpb_predict <- function(Xtr, ytr, cotr, Xte, cote, cfg) {
   if (!all(is.finite(mu))) { N_FALLBACK[["gpboost"]] <<- N_FALLBACK[["gpboost"]] + 1L; mu <- run("matern") }
   10^mu
 }
-pred_gpboost <- function(tr, te)                                        # = 10
-  gpb_predict(feat(tr), tr$y_log10, feat(tr), feat(te), feat(te), CFG_GPB)
+pred_gpboost <- function(tr, te)                                        # = 10 (nested)
+  gpb_predict(feat(tr), tr$y_log10, feat(tr), feat(te), feat(te), cfg_gpb(tr))
 pred_gp_cov <- function(tr, te) {                                       # = 13
   st <- cov_stats(tr)
   gp <- fit_gp(feat(tr), tr$y_log10, make_Xcov(tr, st$center, st$scale))
@@ -128,7 +149,7 @@ pred_gp_cov <- function(tr, te) {                                       # = 13
 pred_gpboost_cov <- function(tr, te) {                                  # = 14 (same FEATURES)
   ctx <- gpb_feat_ctx(tr, CFG_GPB_COV$features, CFG_GPB_COV$n_pc)        # PCA on the training fold
   gpb_predict(gpb_feat(tr, ctx, CFG_GPB_COV$features), tr$y_log10, feat(tr),
-              gpb_feat(te, ctx, CFG_GPB_COV$features), feat(te), CFG_GPB_COV)
+              gpb_feat(te, ctx, CFG_GPB_COV$features), feat(te), cfg_gpb_cov(tr, ctx))
 }
 ## co-located elements (= 22). NB the elements are KNOWN at the held-out points (they are
 ## sampled localities) -- spatial CV here tests prediction AWAY FROM OTHER SAMPLES, not mapping.
@@ -136,14 +157,15 @@ pred_gplin_el <- function(tr, te) { st <- EL$lin_stats(tr)
   gp <- fit_gp(feat(tr), tr$y_log10, EL$Xlin(tr, st))
   10^as.numeric(predict(gp, gp_coords_pred = feat(te), X_pred = EL$Xlin(te, st),
                         predict_var = FALSE, predict_response = TRUE)$mu) }
-pred_boost_el <- function(tr, te) {
-  b <- gpboost(data = EL$ftree(tr), label = tr$y_log10, nrounds = CFG_BST_EL$nrounds,
-               params = CFG_BST_EL$params, verbose = 0)
+## cfg: the OUTER fold's nested config (passed explicitly for the inner conformal refits)
+pred_boost_el <- function(tr, te, cfg = cfg_bst_el(tr)) {
+  b <- gpboost(data = EL$ftree(tr), label = tr$y_log10, nrounds = cfg$nrounds,
+               params = cfg$params, verbose = 0)
   on.exit(try(b$finalize(), silent = TRUE), add = TRUE)
   10^pred_vec(predict(b, data = EL$ftree(te))) }
-pred_gpboost_el <- function(tr, te)
-  gpb_predict(EL$ftree(tr), tr$y_log10, feat(tr), EL$ftree(te), feat(te), CFG_GPB_EL)
-## + kriged neighbour Cu feature (LOO on the training fold, kriged from training Cu at the test
+pred_gpboost_el <- function(tr, te, cfg = cfg_gpb_el(tr))
+  gpb_predict(EL$ftree(tr), tr$y_log10, feat(tr), EL$ftree(te), feat(te), cfg)
+## + kriged neighbour Cu feature (RUN_KRIG, off; full-data config, NOT nested). LOO on the training fold, kriged from training Cu at the test
 ## points). Under spatial CV the test points are far from training Cu -> the feature flattens to
 ## the mean, so this shows how much of the gain is "neighbour Cu" vs the elements themselves.
 pred_krig_el <- function(tr, te) {
@@ -180,6 +202,7 @@ cat(sprintf("Spatial folds: %d repeats, block %g km, buffer %g km; mean test n =
 run_cv <- function(folds, dat, fn) {
   pa <- data.frame()
   for (r in sort(unique(folds$rep_id))) {
+    CUR <<- list(scheme = if ("scheme" %in% names(folds)) folds$scheme[1] else "random", rep = r)            # -> nested fold configs
     fr <- folds[folds$rep_id == r, ]
     tr <- dat[dat$CLUSTER_ID %in% fr$CLUSTER_ID[fr$role == "train"], ]
     te <- dat[dat$CLUSTER_ID %in% fr$CLUSTER_ID[fr$role == "test"],  ]
@@ -379,11 +402,11 @@ if (RUN_QUANTILE) {
     if (!ok(p)) p <- run("matern")
     gq(as.numeric(p$response_mean), sqrt(pmax(as.numeric(p$response_var), 0)))
   }
-  q_gpb     <- function(tr, te) gpb_q(feat(tr), tr$y_log10, feat(tr), feat(te), feat(te), CFG_GPB)
+  q_gpb     <- function(tr, te) gpb_q(feat(tr), tr$y_log10, feat(tr), feat(te), feat(te), cfg_gpb(tr))
   q_gpb_cov <- function(tr, te) {
     ctx <- gpb_feat_ctx(tr, CFG_GPB_COV$features, CFG_GPB_COV$n_pc)
     gpb_q(gpb_feat(tr, ctx, CFG_GPB_COV$features), tr$y_log10, feat(tr),
-          gpb_feat(te, ctx, CFG_GPB_COV$features), feat(te), CFG_GPB_COV)
+          gpb_feat(te, ctx, CFG_GPB_COV$features), feat(te), cfg_gpb_cov(tr, ctx))
   }
   QMODELS <- list(
     list(name = "Quantile GP (ALD)", grp = "loc", dat = model, fn = q_ald(X_int)),
@@ -399,33 +422,42 @@ if (RUN_QUANTILE) {
   ## interpolation; under spatial CV this tests whether that calibration survives extrapolation.
   CONF_K <- 5L
   if (have_el) {
-    QB_EL <- load_gpb_config("qboost_elements", list(nrounds = c(lo = 300L, hi = 300L)))$nrounds
     X_el  <- function(tr, te) { st <- EL$lin_stats(tr); list(tr = EL$Xlin(tr, st), te = EL$Xlin(te, st)) }
-    q_gpb_el <- function(tr, te) gpb_q(EL$ftree(tr), tr$y_log10, feat(tr), EL$ftree(te), feat(te), CFG_GPB_EL)
-    qb_par <- function(tau) { p <- CFG_BST_EL$params; p$objective <- "quantile"; p$alpha <- tau; p }
-    q_qboost_el <- function(tr, te) setNames(lapply(names(TAU_Q), function(nm) {
-      b <- gpboost(data = EL$ftree(tr), label = tr$y_log10, nrounds = QB_EL[[nm]],
-                   params = qb_par(TAU_Q[[nm]]), verbose = 0)
-      on.exit(try(b$finalize(), silent = TRUE), add = TRUE)
-      pred_vec(predict(b, data = EL$ftree(te))) }), names(TAU_Q))
-    q_conf <- function(pred_ppm) function(tr, te) {
-      mu <- log10(pred_ppm(tr, te))
+    q_gpb_el <- function(tr, te) gpb_q(EL$ftree(tr), tr$y_log10, feat(tr), EL$ftree(te), feat(te), cfg_gpb_el(tr))
+    qb_par <- function(tau, params) { p <- params; p$objective <- "quantile"; p$alpha <- tau; p }
+    ## nested: tree params of the fold's boosting config, nrounds per tau by inner CV (inner
+    ## spatial blocks for spatial folds) on the fold's training rows
+    cfg_qb_el <- function(tr) { cb <- cfg_bst_el(tr)
+      fold_cfg("qboost_elements", tr, function() list(params = cb$params,
+        nrounds = vapply(TAU_Q, function(tau) tune_nrounds_q(EL$ftree(tr), tr$y_log10, cb$params, tau,
+                                                              folds = ifolds(tr)), integer(1)))) }
+    q_qboost_el <- function(tr, te) { cq <- cfg_qb_el(tr)
+      setNames(lapply(names(TAU_Q), function(nm) {
+        b <- gpboost(data = EL$ftree(tr), label = tr$y_log10, nrounds = cq$nrounds[[nm]],
+                     params = qb_par(TAU_Q[[nm]], cq$params), verbose = 0)
+        on.exit(try(b$finalize(), silent = TRUE), add = TRUE)
+        pred_vec(predict(b, data = EL$ftree(te))) }), names(TAU_Q)) }
+    ## conformal: the OUTER fold's config is tuned once and re-used for the inner refits
+    q_conf <- function(pred_ppm, cfg_fun) function(tr, te) {
+      cf <- cfg_fun(tr)
+      mu <- log10(pred_ppm(tr, te, cf))
       set.seed(SEED + nrow(tr)); k <- sample(rep_len(seq_len(CONF_K), nrow(tr)))
       r  <- unlist(lapply(seq_len(CONF_K), function(j) {
-        a <- tr[k != j, ]; b <- tr[k == j, ]; b$y_log10 - log10(pred_ppm(a, b)) }))
+        a <- tr[k != j, ]; b <- tr[k == j, ]; b$y_log10 - log10(pred_ppm(a, b, cf)) }))
       list(lo = mu + unname(quantile(r, TAU_Q[["lo"]])), hi = mu + unname(quantile(r, TAU_Q[["hi"]])))
     }
     QMODELS <- c(QMODELS, list(
       list(name = "GP + elements (Gauss)",               grp = "el", dat = mel, fn = q_gpg(X_el)),
       list(name = "GPBoost + elements (Gauss)",          grp = "el", dat = mel, fn = q_gpb_el),
       list(name = "Boosting + elements (quantile loss)", grp = "el", dat = mel, fn = q_qboost_el),
-      list(name = "Boosting + elements (conformal)",     grp = "el", dat = mel, fn = q_conf(pred_boost_el)),
-      list(name = "GPBoost + elements (conformal)",      grp = "el", dat = mel, fn = q_conf(pred_gpboost_el))))
+      list(name = "Boosting + elements (conformal)",     grp = "el", dat = mel, fn = q_conf(pred_boost_el, cfg_bst_el)),
+      list(name = "GPBoost + elements (conformal)",      grp = "el", dat = mel, fn = q_conf(pred_gpboost_el, cfg_gpb_el))))
   }
 
   run_cv_q <- function(folds, dat, fn) {
     out <- data.frame()
     for (r in sort(unique(folds$rep_id))) {
+      CUR <<- list(scheme = if ("scheme" %in% names(folds)) folds$scheme[1] else "random", rep = r)
       fr <- folds[folds$rep_id == r, ]
       tr <- dat[dat$CLUSTER_ID %in% fr$CLUSTER_ID[fr$role == "train"], ]
       te <- dat[dat$CLUSTER_ID %in% fr$CLUSTER_ID[fr$role == "test"],  ]

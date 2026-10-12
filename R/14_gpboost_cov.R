@@ -15,13 +15,15 @@
 ## The covariates carry ~no signal, so trimming them brings this model back toward the
 ## 0.623 location baseline rather than beating it.
 ##
-## Honesty caveat (unchanged): hyperparameters are tuned by the tuner's own 5-fold CV on
-## all localities, then re-scored on our 20 folds -> a mild optimistic bias.
+## NESTED CV (functions/tuning.R): every outer fold is scored with hyperparameters tuned on
+## its own training rows (same FEATURES, PCA fitted on those rows). The tuning on ALL
+## localities is used only for the full-data fit (grid, importance).
 
 source("R/02_load_data.R")
 source("functions/gp_helpers.R")
 source("functions/covariates.R")
 source("functions/build_grid.R")
+source("functions/tuning.R")
 
 FEATURES <- "pca"      # "all" | "pca" | "elevation" | "coords"
 N_PC     <- 3L         # covariate PCs when FEATURES = "pca"
@@ -43,14 +45,8 @@ cat(sprintf("FEATURES = %s%s\n", FEATURES,
 ctx_all <- feat_ctx(mc)
 
 ## ---- tune the booster -----------------------------------------------------
-param_grid <- list(
-  learning_rate    = c(0.01, 0.05, 0.10),
-  max_depth        = c(2L, 3L, 5L),
-  num_leaves       = c(7L, 15L, 31L),
-  min_data_in_leaf = c(10L, 20L, 50L),
-  lambda_l2        = c(0, 1, 10),
-  bagging_fraction = c(0.7, 1.0))
-NUM_TRY <- 25L
+param_grid <- PARAM_GRID                          # functions/tuning.R
+NUM_TRY <- 25L                                    # full-data fit only
 
 cat("Tuning the booster (with covariates) via gpb.grid.search.tune.parameters...\n")
 best_params  <- list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L, min_data_in_leaf = 20L)
@@ -72,11 +68,11 @@ params <- c(best_params, list(verbose = -1L))
 cat("Best params: ",
     paste(sprintf("%s=%s", names(best_params), unlist(best_params)), collapse = ", "),
     sprintf(" | nrounds=%d\n", best_nrounds))
-## persist the config actually used -> 20_spatial_cv.R re-scores exactly this model
+## full-data config (grid / importance; FEATURES + N_PC are read by 16 and 20)
 save_gpb_config("gpboost_cov", params = params, nrounds = best_nrounds, gp_cov = GP_COV,
                 features = FEATURES, n_pc = N_PC)
 
-## ---- CV on the same 20 random folds ---------------------------------------
+## ---- NESTED CV on the same 20 random folds (fold configs shared with 16 / 20) ----
 random_splits <- splits[splits$scheme == "random", ]
 reps <- sort(unique(random_splits$rep_id))
 pred_all <- data.frame()
@@ -85,8 +81,10 @@ for (r in reps) {
   it <- mc$CLUSTER_ID %in% ids_test
   tr <- mc[!it, ]; te <- mc[it, ]
   ctx <- feat_ctx(tr)
+  cfg <- nested_cfg("gpboost_cov", "random", r, tr$CLUSTER_ID,
+                    function() tune_gpb(feat_sel(tr, ctx), tr$y_log10, gp_coords = coords(tr), gp_cov = GP_COV))
   bst <- gpboost(data = feat_sel(tr, ctx), label = tr$y_log10, gp_model = make_gpm(coords(tr)),
-                 nrounds = best_nrounds, params = params, verbose = 0)
+                 nrounds = cfg$nrounds, params = cfg$params, verbose = 0)
   pr <- predict(bst, data = feat_sel(te, ctx), gp_coords_pred = coords(te),
                 predict_var = FALSE, pred_latent = FALSE)
   pred_all <- rbind(pred_all, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
@@ -96,7 +94,7 @@ for (r in reps) {
 write.csv(pred_all, file.path(OUT_DIR, "gpboost_cov_heldout_predictions.csv"), row.names = FALSE)
 
 m <- metrics(pred_all$observed_ppm, pred_all$predicted_ppm)
-cat("\n== GPBoost + terrain + Sentinel (tuned): POOLED ==\n")
+cat("\n== GPBoost + terrain + Sentinel (nested CV): POOLED ==\n")
 print(round(m[, c("n", "rmse_log10", "rmse_ppm", "mae_ppm", "r2")], 3))
 cat("Reference (pooled RMSE log10): GPBoost location-only 0.624 | GP 3/2 0.627 | IDW 0.662\n")
 

@@ -28,7 +28,8 @@
 ##                           SHAPE_SOURCE toggle: fixed 3/2 or nu estimated on the Gaussian GP.
 ##
 ##   GPBOOST (the thesis model: boosted trees + Matern GP)
-##     10_gpboost            trees on (X,Y) + Matern GP, booster tuned by grid-search CV
+##     10_gpboost            trees on (X,Y) + Matern GP; scored by NESTED CV (booster re-tuned inside
+##                           every outer fold, functions/tuning.R; cache in output/nested_tuning/)
 ##     11_gpboost_quantile   quantile GPBoost (boosted mean x asymmetric-Laplace GP); SHAPE_SOURCE
 ##
 ##   COVARIATE MODELS (terrain + Sentinel added; baselines above left untouched)
