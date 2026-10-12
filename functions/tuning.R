@@ -32,6 +32,7 @@ INNER_K        <- 5L           # inner folds
 INNER_BLOCK_KM <- 2            # inner block size for spatial outer folds (= BLOCK_KM of 20)
 NEST_DIR       <- file.path(OUT_DIR, "nested_tuning")
 if (!exists("NESTED_RETUNE")) NESTED_RETUNE <- FALSE
+if (!exists("TUNE_THREADS"))  TUNE_THREADS  <- NULL   # NULL = GPBoost default (all cores); 1 in the parallel prefill workers
 TUNE_FALLBACK  <- list(params = list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L,
                                      min_data_in_leaf = 20L), nrounds = 50L)
 
@@ -59,6 +60,7 @@ tune_gpb <- function(X, y, gp_coords = NULL, gp_cov = "matern", folds = NULL,
                  data = gpb.Dataset(data = X, label = y), nrounds = nrounds_max,
                  early_stopping_rounds = 20L, metric = "l2", verbose_eval = 0L, cv_seed = seed)
     if (is.null(folds)) args$nfold <- INNER_K else args$folds <- folds
+    if (!is.null(TUNE_THREADS)) args$params <- list(num_threads = TUNE_THREADS)
     if (!is.null(gp_coords)) args$gp_model <- make_gpb_gpm(gp_coords, cov)
     tr <- try(do.call(gpb.grid.search.tune.parameters, args), silent = TRUE)
     if (inherits(tr, "try-error") || is.null(tr$best_params) || !length(tr$best_params) ||
@@ -77,6 +79,7 @@ tune_gpb <- function(X, y, gp_coords = NULL, gp_cov = "matern", folds = NULL,
 ## nrounds of a quantile-loss booster (objective "quantile", alpha = tau) by inner CV
 tune_nrounds_q <- function(X, y, params, tau, folds = NULL, nrounds_max = 2000L, default = 300L) {
   p <- params; p$objective <- "quantile"; p$alpha <- tau; p$metric <- "quantile"
+  if (!is.null(TUNE_THREADS)) p$num_threads <- TUNE_THREADS
   args <- list(params = p, data = gpb.Dataset(data = X, label = y), nrounds = nrounds_max,
                early_stopping_rounds = 50L, verbose = 0)
   if (is.null(folds)) args$nfold <- INNER_K else args$folds <- folds
