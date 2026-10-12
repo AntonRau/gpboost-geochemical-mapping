@@ -70,7 +70,7 @@ if (have_el) {
   EL <- elements_data(model); mel <- EL$me
   CFG_GPB_EL <- load_gpb_config("gpboost_elements", FALLBACK)
   CFG_BST_EL <- load_gpb_config("boost_elements",   FALLBACK)
-  have_krig  <- file.exists(file.path(OUT_DIR, "krig_elements_config.rds"))
+  have_krig  <- RUN_KRIG && file.exists(file.path(OUT_DIR, "krig_elements_config.rds"))   # 00_setup.R
   if (have_krig) CFG_KRG_EL <- load_gpb_config("krig_elements", FALLBACK)
   cat(sprintf("Elements models: %d elements | GPBoost nrounds=%d | boosting nrounds=%d\n",
               length(EL$ELEM), CFG_GPB_EL$nrounds, CFG_BST_EL$nrounds))
@@ -268,11 +268,11 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {
   }
 
   EL_M <- c("GP", "GP + elements (linear)", "Boosting + elements (no GP)", "GPBoost + elements",
-            "Boosting + elements + kriged Cu")
+            if (RUN_KRIG) "Boosting + elements + kriged Cu")
   if (any(EL_M[-1] %in% res$model)) {
-    metric_bar("rmse_log10", "Random vs. spatial-block CV (RMSE) -- co-located elements (GP = coords-only reference)",
+    metric_bar("rmse_log10", "Random vs. spatial-block CV (RMSE) -- elements (GP = coords only)",
                "Pooled RMSE (log10, lower is better)", "fig_spatial_cv_rmse_elements.png", EL_M)
-    metric_bar("mae_log10",  "Random vs. spatial-block CV (MAE) -- co-located elements (GP = coords-only reference)",
+    metric_bar("mae_log10",  "Random vs. spatial-block CV (MAE) -- elements (GP = coords only)",
                "Pooled MAE (log10, lower is better)",  "fig_spatial_cv_mae_elements.png",  EL_M)
   }
 

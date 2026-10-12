@@ -17,7 +17,7 @@
 ##   Boosting (no GP)        trees on coords + elements, NO random effect   (plain boosting)
 ##   GPBoost + elements      trees on coords + elements + Matern GP (GP = kriging of the
 ##                           neighbouring Cu residuals, ADDED on top of the trees)
-##   Boosting + elements + kriged Cu
+##   Boosting + elements + kriged Cu   (only if RUN_KRIG, 00_setup.R; off by default)
 ##                           trees on coords + elements + a "kriged neighbour Cu" feature: Cu at the
 ##                           point kriged from the SURROUNDING training Cu (leave-one-out for training
 ##                           rows -> the point's own Cu never enters). Unlike GPBoost, the trees can
@@ -82,18 +82,21 @@ CFG_GPB  <- tune_one(TRUE)
 CFG_BST  <- tune_one(FALSE)
 save_gpb_config("gpboost_elements", params = CFG_GPB$params, nrounds = CFG_GPB$nrounds, gp_cov = GP_COV)
 save_gpb_config("boost_elements",   params = CFG_BST$params, nrounds = CFG_BST$nrounds)   # -> 20 (spatial CV)
-## kriged-neighbour-Cu variant: tune on the leave-one-out kriged feature of ALL localities
-fkrig  <- function(df, kf) cbind(ftree(df), krig_cu = kf)
-KF_ALL <- krige_feature(me, me[0, ])$tr
-cat(sprintf("Kriged neighbour Cu (LOO): cor with observed log10 Cu = %.3f\n", cor(KF_ALL, me$y_log10)))
-CFG_KRG <- tune_one(FALSE, fkrig(me, KF_ALL))
-save_gpb_config("krig_elements",    params = CFG_KRG$params, nrounds = CFG_KRG$nrounds)   # -> 20 (spatial CV)
+## kriged-neighbour-Cu variant (RUN_KRIG): tune on the leave-one-out kriged feature of ALL localities
+if (RUN_KRIG) {
+  fkrig  <- function(df, kf) cbind(ftree(df), krig_cu = kf)
+  KF_ALL <- krige_feature(me, me[0, ])$tr
+  cat(sprintf("Kriged neighbour Cu (LOO): cor with observed log10 Cu = %.3f\n", cor(KF_ALL, me$y_log10)))
+  CFG_KRG <- tune_one(FALSE, fkrig(me, KF_ALL))
+  save_gpb_config("krig_elements",    params = CFG_KRG$params, nrounds = CFG_KRG$nrounds)   # -> 20 (spatial CV)
+}
 
 
 ## ---- CV on the same 20 random folds ---------------------------------------
 random_splits <- splits[splits$scheme == "random", ]
 reps <- sort(unique(random_splits$rep_id))
-P <- list(gplin = data.frame(), boost = data.frame(), gpboost = data.frame(), krig = data.frame())
+P <- list(gplin = data.frame(), boost = data.frame(), gpboost = data.frame())
+if (RUN_KRIG) P$krig <- data.frame()
 for (r in reps) {
   ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
   it <- me$CLUSTER_ID %in% ids_test; tr <- me[!it, ]; te <- me[it, ]
@@ -116,11 +119,14 @@ for (r in reps) {
   P$gpboost <- rbind(P$gpboost, cbind(base, predicted_ppm = 10^as.numeric(pg$response_mean)))
   try(g$finalize(), silent = TRUE)
   ## boosting with elements + kriged neighbour Cu (feature built from the TRAINING Cu only)
-  kf <- krige_feature(tr, te)
-  k  <- gpboost(data = fkrig(tr, kf$tr), label = tr$y_log10, nrounds = CFG_KRG$nrounds,
-                params = CFG_KRG$params, verbose = 0)
-  P$krig <- rbind(P$krig, cbind(base, predicted_ppm = 10^pred_vec(predict(k, data = fkrig(te, kf$te)))))
-  try(k$finalize(), silent = TRUE); invisible(gc(FALSE))
+  if (RUN_KRIG) {
+    kf <- krige_feature(tr, te)
+    k  <- gpboost(data = fkrig(tr, kf$tr), label = tr$y_log10, nrounds = CFG_KRG$nrounds,
+                  params = CFG_KRG$params, verbose = 0)
+    P$krig <- rbind(P$krig, cbind(base, predicted_ppm = 10^pred_vec(predict(k, data = fkrig(te, kf$te)))))
+    try(k$finalize(), silent = TRUE)
+  }
+  invisible(gc(FALSE))
   cat(sprintf("repeat %2d done\n", r))
 }
 for (k in names(P))
@@ -130,7 +136,8 @@ for (k in names(P))
 score <- function(d, name) { e <- log10(d$predicted_ppm) - log10(d$observed_ppm)
   data.frame(model = name, n = nrow(d), rmse_log10 = sqrt(mean(e^2)), mae_log10 = mean(abs(e))) }
 res <- rbind(score(P$gplin, "GP + elements (linear)"), score(P$boost, "Boosting + elements (no GP)"),
-             score(P$gpboost, "GPBoost + elements"), score(P$krig, "Boosting + elements + kriged Cu"))
+             score(P$gpboost, "GPBoost + elements"))
+if (RUN_KRIG) res <- rbind(res, score(P$krig, "Boosting + elements + kriged Cu"))
 for (ref in list(c("GP (coords only)", "gp_random_heldout_predictions.csv"),
                  c("GPBoost (coords only)", "gpboost_heldout_predictions.csv")))
   if (file.exists(file.path(OUT_DIR, ref[2]))) res <- rbind(res, score(read.csv(file.path(OUT_DIR, ref[2])), ref[1]))
@@ -146,11 +153,13 @@ imp <- gpb.importance(gf, percentage = TRUE)
 write.csv(imp, file.path(OUT_DIR, "elements_gpboost_importance.csv"), row.names = FALSE)
 cat("\n== GPBoost + elements: feature importance (Gain %) ==\n"); print(head(imp, 15))
 try({ cat("\nGP covariance (full-data GPBoost):\n"); print(gf$get_gp_model()$get_cov_pars()) }, silent = TRUE)
-kfull <- gpboost(data = fkrig(me, KF_ALL), label = me$y_log10, nrounds = CFG_KRG$nrounds,
-                 params = CFG_KRG$params, verbose = 0)
-imp_k <- gpb.importance(kfull, percentage = TRUE)
-write.csv(imp_k, file.path(OUT_DIR, "elements_krig_importance.csv"), row.names = FALSE)
-cat("\n== Boosting + elements + kriged Cu: feature importance (Gain %) ==\n"); print(head(imp_k, 10))
+if (RUN_KRIG) {
+  kfull <- gpboost(data = fkrig(me, KF_ALL), label = me$y_log10, nrounds = CFG_KRG$nrounds,
+                   params = CFG_KRG$params, verbose = 0)
+  imp_k <- gpb.importance(kfull, percentage = TRUE)
+  write.csv(imp_k, file.path(OUT_DIR, "elements_krig_importance.csv"), row.names = FALSE)
+  cat("\n== Boosting + elements + kriged Cu: feature importance (Gain %) ==\n"); print(head(imp_k, 10))
+}
 
 ## ---- figure ----------------------------------------------------------------
 if (requireNamespace("ggplot2", quietly = TRUE) && requireNamespace("patchwork", quietly = TRUE)) {

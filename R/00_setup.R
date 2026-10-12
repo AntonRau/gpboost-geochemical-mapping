@@ -28,6 +28,8 @@ SEED         <- 42L      # same seed as the demo
 MATERN_SHAPE <- 1.5      # Matern 3/2; alternatives: 0.5 (exponential), 2.5
 COORD_SCALE  <- 1000     # metres -> kilometres (better-conditioned range params)
 GRID_M       <- 100      # prediction-grid resolution in metres (05_predict_grid.R)
+RUN_KRIG     <- FALSE    # "Boosting + elements + kriged Cu" (22 -> 20 -> 19). Dropped from the
+                         # report (ad-hoc stacking outside y = F(X) + b(s) + eps); TRUE brings it back
 
 set.seed(SEED)
 

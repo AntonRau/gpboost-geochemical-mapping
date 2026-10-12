@@ -703,7 +703,7 @@ EL_PAL <- c(`GP (coords only)` = "#0072B2", `GP + elements (linear)` = "#56B4E9"
 EL_SHP <- c(`GP (coords only)` = 16, `GP + elements (linear)` = 17,
             `Boosting + elements (no GP)` = 15, `GPBoost + elements` = 18,
             `Boosting + elements + kriged Cu` = 8)
-EL_MODELS <- Filter(function(m) have(m$f) || !isTRUE(m$optional), EL_MODELS)   # kriged variant only if run
+EL_MODELS <- Filter(function(m) !isTRUE(m$optional) || (RUN_KRIG && have(m$f)), EL_MODELS)   # kriged only if RUN_KRIG
 EL_PAL <- EL_PAL[vapply(EL_MODELS, `[[`, "", "name")]
 if (all(vapply(EL_MODELS, function(m) have(m$f), logical(1)))) {
   EL <- do.call(rbind, lapply(EL_MODELS, function(m) {
