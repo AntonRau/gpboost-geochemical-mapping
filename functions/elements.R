@@ -1,4 +1,4 @@
-## elements.R -- the co-located E-spec elements as features (shared by 22 and 20).
+## elements.R -- the co-located E-spec elements as features (shared by 30 and 40).
 ## elements_data(model) returns
 ##   me          model localities + the selected element columns (same rows/order as model)
 ##   ELEM, SYM   selected raw column names and their element symbols (e.g. "VPPM_S" -> "V")
@@ -39,7 +39,7 @@ elements_data <- function(model, raw_csv = RAW_CSV, min_finite = 0.90, min_level
 pred_vec <- function(p) as.numeric(if (is.list(p)) (if (!is.null(p$response_mean)) p$response_mean else p[[1]]) else p)
 
 ## ---- kriged neighbour Cu as a FEATURE (for "Boosting + elements + kriged Cu") -------------
-## A Matern-3/2 GP with intercept (= the GP of 04) is fitted on the TRAINING rows; then
+## A Matern-3/2 GP with intercept (= the GP of 12) is fitted on the TRAINING rows; then
 ##   train rows: LEAVE-ONE-OUT kriging prediction (each point predicted from all OTHER training
 ##               points; closed form mu_i = y_i - [K^-1 r]_i / [K^-1]_ii) -> no self-leakage
 ##   new rows  : ordinary GP prediction from all training points (gpboost's own predict)

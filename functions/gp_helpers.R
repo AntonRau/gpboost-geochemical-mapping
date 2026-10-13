@@ -77,7 +77,7 @@ resolve_matern_shape <- function(coords, y, source = "fixed_32",
 ## output/model_shape_sources.csv. source in {"fixed","estimated","none"}; nu the value used
 ## (NA for "none"/IDW or when nu is estimated inside the fit). Called by the model scripts.
 record_shape <- function(key, source, nu = NA_real_) {
-  f   <- file.path(OUT_DIR, "model_shape_sources.csv")
+  f   <- out_file("model_shape_sources.csv")
   row <- data.frame(key = key, shape_source = source, nu = as.numeric(nu),
                     stringsAsFactors = FALSE)
   if (file.exists(f)) {
@@ -88,7 +88,7 @@ record_shape <- function(key, source, nu = NA_real_) {
   invisible(row)
 }
 
-## ---- shared GPBoost plumbing (10, 14 and 20 use the SAME code path) -------------------
+## ---- shared GPBoost plumbing (15, 18 and 40 use the SAME code path) -------------------
 ## GP random effect for a GPBoost booster; gp_cov in {"matern", "matern_estimate_shape"}.
 make_gpb_gpm <- function(coords, gp_cov = "matern", shape = MATERN_SHAPE) {
   if (identical(gp_cov, "matern_estimate_shape"))
@@ -98,12 +98,12 @@ make_gpb_gpm <- function(coords, gp_cov = "matern", shape = MATERN_SHAPE) {
             likelihood = "gaussian")
 }
 ## Persist / reload the configuration a GPBoost script actually used (tuned params, nrounds,
-## GP covariance, feature set), so 20_spatial_cv.R re-scores EXACTLY the main-pipeline model.
+## GP covariance, feature set), so 40_spatial_cv.R re-scores EXACTLY the main-pipeline model.
 save_gpb_config <- function(name, ...) {
-  saveRDS(list(...), file.path(OUT_DIR, paste0(name, "_config.rds")))
+  saveRDS(list(...), out_file(paste0(name, "_config.rds")))
 }
 load_gpb_config <- function(name, default) {
-  f <- file.path(OUT_DIR, paste0(name, "_config.rds"))
+  f <- out_file(paste0(name, "_config.rds"))
   if (file.exists(f)) { cfg <- readRDS(f); default[names(cfg)] <- cfg; return(default) }
   message("  ", basename(f), " not found -> fallback config (run the main script first ",
           "so the spatial CV re-scores the tuned model)")

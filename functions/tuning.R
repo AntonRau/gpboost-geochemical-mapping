@@ -10,13 +10,13 @@
 ##
 ## Inner folds: random INNER_K-fold for random outer folds; for SPATIAL outer folds the inner
 ## folds are whole INNER_BLOCK_KM blocks (grouped K-fold, no buffer), so the tuning also targets
-## extrapolation. The configs tuned on ALL localities (10/14/22) are kept only for the full-data
+## extrapolation. The configs tuned on ALL localities (15/18/30) are kept only for the full-data
 ## fits (prediction grids, feature importance), never for scoring.
 ##
 ## nested_cfg() caches each fold's config under output/nested_tuning/<model>_<scheme>_rep<rr>.rds
-## together with the training IDs it was tuned on. 10/11, 14/16, 22 and 20 share the same
-## outer folds, so a fold is tuned once and re-used (11 re-uses 10's folds, 20's random scheme
-## re-uses 10/14/22's). Changed training rows (new folds, new data) -> automatic re-tune;
+## together with the training IDs it was tuned on. 15/22, 18/23, 30 and 40 share the same
+## outer folds, so a fold is tuned once and re-used (22 re-uses 15's folds, 40's random scheme
+## re-uses 15/18/30's). Changed training rows (new folds, new data) -> automatic re-tune;
 ## NESTED_RETUNE <- TRUE forces a fresh tuning everywhere.
 ## Needs gp_helpers.R (make_gpb_gpm) and 00_setup.R (OUT_DIR, SEED).
 
@@ -29,7 +29,7 @@ PARAM_GRID <- list(
   bagging_fraction = c(0.7, 1.0))
 NUM_TRY_NESTED <- 10L          # random-search combinations per inner tuning
 INNER_K        <- 5L           # inner folds
-INNER_BLOCK_KM <- 2            # inner block size for spatial outer folds (= BLOCK_KM of 20)
+INNER_BLOCK_KM <- 2            # inner block size for spatial outer folds (= BLOCK_KM of 40)
 NEST_DIR       <- file.path(OUT_DIR, "nested_tuning")
 if (!exists("NESTED_RETUNE")) NESTED_RETUNE <- FALSE
 if (!exists("TUNE_THREADS"))  TUNE_THREADS  <- NULL   # NULL = GPBoost default (all cores); 1 in the parallel prefill workers

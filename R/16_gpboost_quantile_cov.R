@@ -89,7 +89,7 @@ gauss_q <- function(tr, df, cfg = CFG) {
 .cov_warned <- FALSE
 build_gpm <- function(crd, tau, init = NULL) {
   gpm <- GPModel(gp_coords = crd, cov_function = "matern", cov_fct_shape = SHAPE,
-                 likelihood = "quantile_regression", likelihood_additional_param = tau)
+                 likelihood = QR_LIK, likelihood_additional_param = tau)
   if (SEED_COV_PARS && !is.null(init)) {
     ok <- tryCatch({ gpm$set_optim_params(params = list(init_cov_pars = init)); TRUE },
                    error = function(e) FALSE)
@@ -109,7 +109,7 @@ if (QUANTILE_METHOD == "ald" && FREEZE_COV && SEED_COV_PARS) {
     INIT[[nm]] <- tryCatch({
       g0 <- fitGPModel(gp_coords = coords(mc), cov_function = "matern",
                        cov_fct_shape = SHAPE, X = matrix(1, nrow(mc), 1),
-                       y = mc$y_log10, likelihood = "quantile_regression",
+                       y = mc$y_log10, likelihood = QR_LIK,
                        likelihood_additional_param = TAUS[[nm]])
       cp <- g0$get_cov_pars(); if (is.matrix(cp)) cp <- cp[1, ]; cp <- as.numeric(cp)
       cat(sprintf("  tau %.2f -> init cov pars: %s\n", TAUS[[nm]],

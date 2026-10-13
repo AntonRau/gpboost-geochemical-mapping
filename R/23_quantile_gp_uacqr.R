@@ -1,4 +1,5 @@
-## 23_quantile_gp_uacqr.R -- uncertainty-aware conformal intervals for the ALD quantile GP.
+## 23_quantile_gp_uacqr.R -- uncertainty-aware conformal intervals for the ALD quantile GP
+## and the ALD quantile GPBoost (location only and + terrain/Sentinel covariates).
 ##
 ## Why: the raw ALD interval [q25(x), q75(x)] is built from the two predicted quartiles only. Far
 ## from data both fall back to their intercepts and ignore the GP's uncertainty, so the interval
@@ -17,6 +18,16 @@
 ##   spatial outer folds: calibration = whole CAL_BLOCK_KM blocks (~CAL_FRAC of the rows), so t is
 ##                        learned on extrapolation, like the outer test blocks
 ## Same outer folds as 09/15 (first 10 random) and 20 (15 spatial-block repeats); likelihood = QR_LIK.
+##
+## Quantile GPBoost (ALD): trees (coordinates, or coordinates + 3 in-fold covariate PCs as in 14/16)
+## + Matern 3/2 GP with the same QR_LIK likelihood, one booster per tau. As in 11/16 the GP covariance
+## is estimated once (here: intercept ALD GP on the proper training rows of the fold) and then held
+## fixed while the trees are boosted; fixed boosting settings QGB_PARAMS / QGB_NROUNDS (= 11/16, not
+## tuned: tuning on the calibration rows would break the conformal split). s = posterior SD of the
+## GP part only (the trees carry no uncertainty), so UA-CQR widens where the GP is uncertain.
+##
+## RUN_FAMILIES selects what is (re)fitted, e.g. RUN_FAMILIES <- "gpboost" before source() adds the
+## GPBoost rows to the existing CSVs without refitting the GP models.
 ##
 ## Evaluation: same outer folds, pooled metrics and log10 scale as 09 / 15 / 20. The ALD GPs are fitted
 ## on the proper-training part only (75 % of each outer training set), so the "raw ALD" row here differs
@@ -41,6 +52,11 @@ CAL_FRAC      <- 0.25         # share of the outer training rows used for calibr
 CAL_BLOCK_KM  <- 2            # calibration blocks for spatial outer folds (= BLOCK_KM of 20)
 INCLUDE_COV   <- TRUE         # also the quantile GP + terrain + Sentinel (= 15)
 MAKE_MAP      <- TRUE         # grid surfaces + fig11_quantile_surfaces_uacqr.png (location-only model)
+INCLUDE_GPBOOST <- TRUE       # also the ALD quantile GPBoost (+ cov if INCLUDE_COV)
+if (!exists("RUN_FAMILIES")) RUN_FAMILIES <- c("gp", "gpboost")   # model families (re)fitted in this run
+QGB_NROUNDS <- 30L            # quantile GPBoost: boosting rounds (= 11/16)
+QGB_PARAMS  <- list(learning_rate = 0.05, max_depth = 3L, min_data_in_leaf = 20L, num_leaves = 7L,
+                    verbose = -1L, train_gp_model_cov_pars = FALSE)    # GP covariance held fixed
 if (!exists("RUN_CV")) RUN_CV <- TRUE   # FALSE: skip the CV (uses the existing CSVs) and only redraw the map
 if (!exists("QR_LIK")) QR_LIK <- "quantile_regression_tkc"
 cat(sprintf("UA-CQR for the ALD quantile GP | likelihood = %s | calibration share %.0f %%\n",
@@ -55,9 +71,18 @@ dat_cov <- if (INCLUDE_COV) add_cov_localities(model) else NULL
 X_int <- function(tr, te_list) c(list(tr = make_X(tr)), lapply(te_list, make_X))
 X_cov <- function(tr, te_list) { st <- cov_stats(tr)
   c(list(tr = make_Xcov(tr, st$center, st$scale)), lapply(te_list, function(d) make_Xcov(d, st$center, st$scale))) }
-MODELS <- list(list(name = "Quantile GP (ALD)",       grp = "loc", dat = dat_loc, Xf = X_int))
-if (INCLUDE_COV)
-  MODELS[[2]] <- list(name = "Quantile GP + cov (ALD)", grp = "cov", dat = dat_cov, Xf = X_cov)
+MODELS <- list(list(name = "Quantile GP (ALD)", grp = "loc", fam = "gp", dat = dat_loc, Xf = X_int))
+if (INCLUDE_COV) MODELS <- c(MODELS, list(
+  list(name = "Quantile GP + cov (ALD)", grp = "cov", fam = "gp", dat = dat_cov, Xf = X_cov)))
+if (INCLUDE_GPBOOST) {          # booster features: ctx() fitted on the proper training rows
+  MODELS <- c(MODELS, list(list(name = "Quantile GPBoost (ALD)", grp = "loc", fam = "gpboost",
+    dat = dat_loc, ctx = function(tr) list(), Ff = function(d, ctx) feat(d))))
+  if (INCLUDE_COV) MODELS <- c(MODELS, list(list(name = "Quantile GPBoost + cov (ALD)", grp = "cov",
+    fam = "gpboost", dat = dat_cov, ctx = function(tr) gpb_feat_ctx(tr, "pca", 3L),
+    Ff = function(d, ctx) gpb_feat(d, ctx, "pca"))))
+}
+MODELS <- Filter(function(m) m$fam %in% RUN_FAMILIES, MODELS)
+cat("models:", paste(vapply(MODELS, `[[`, "", "name"), collapse = " | "), "\n")
 
 ## ---- outer folds -----------------------------------------------------------------------------
 rs <- splits[splits$scheme == "random", ]
@@ -91,14 +116,11 @@ t_hat <- function(y, qlo, qhi, slo = 1, shi = 1) {
   as.numeric(quantile(e, lev, type = 1))
 }
 
-## ---- one fold: fit the two ALD GPs on the proper training rows, predict cal + test ---------
-fit_pred <- function(m, fo) {
-  tr_all <- m$dat[m$dat$CLUSTER_ID %in% fo$train, ]
-  te     <- m$dat[m$dat$CLUSTER_ID %in% fo$test, ]
-  ic     <- cal_split(tr_all, fo$scheme, fo$rep)
-  tr <- tr_all[!ic, ]; ca <- tr_all[ic, ]
+## ---- quartiles of one model: latent q and posterior SD s on the calibration + test rows ------
+## quantile GP: two ALD GPs (intercept or linear covariates), latent posterior mean and SD
+gp_quartiles <- function(m, tr, ca, te) {
   xs <- m$Xf(tr, list(ca = ca, te = te))
-  pq <- lapply(c(lo = TAU_LO, hi = TAU_HI), function(tau) {
+  lapply(c(lo = TAU_LO, hi = TAU_HI), function(tau) {
     gp <- fitGPModel(gp_coords = feat(tr), cov_function = "matern", cov_fct_shape = MATERN_SHAPE,
                      X = xs$tr, y = tr$y_log10, likelihood = QR_LIK,
                      likelihood_additional_param = tau)
@@ -107,6 +129,38 @@ fit_pred <- function(m, fo) {
       list(q = as.numeric(p$mu), s = sqrt(pmax(as.numeric(p$var), 1e-12))) }
     list(ca = pr(ca, xs$ca), te = pr(te, xs$te))
   })
+}
+## quantile GPBoost: GP covariance from an intercept ALD GP on the proper training rows, then frozen;
+## q = trees + GP posterior mean (latent), s = posterior SD of the GP part
+gpb_quartiles <- function(m, tr, ca, te) {
+  ctx <- m$ctx(tr)
+  lapply(c(lo = TAU_LO, hi = TAU_HI), function(tau) {
+    g0 <- fitGPModel(gp_coords = feat(tr), cov_function = "matern", cov_fct_shape = MATERN_SHAPE,
+                     X = make_X(tr), y = tr$y_log10, likelihood = QR_LIK,
+                     likelihood_additional_param = tau)
+    cp <- g0$get_cov_pars(); if (is.matrix(cp)) cp <- cp[1, ]
+    gpm <- GPModel(gp_coords = feat(tr), cov_function = "matern", cov_fct_shape = MATERN_SHAPE,
+                   likelihood = QR_LIK, likelihood_additional_param = tau)
+    gpm$set_optim_params(params = list(init_cov_pars = as.numeric(cp)))
+    bst <- gpboost(data = m$Ff(tr, ctx), label = tr$y_log10, gp_model = gpm,
+                   nrounds = QGB_NROUNDS, params = QGB_PARAMS, verbose = 0)
+    pr <- function(d) { p <- predict(bst, data = m$Ff(d, ctx), gp_coords_pred = feat(d),
+                                     predict_var = TRUE, pred_latent = TRUE)
+      list(q = as.numeric(p$fixed_effect + p$random_effect_mean),
+           s = sqrt(pmax(as.numeric(p$random_effect_cov), 1e-12))) }
+    out <- list(ca = pr(ca), te = pr(te))
+    try(bst$finalize(), silent = TRUE); rm(bst, g0); invisible(gc(FALSE))   # free the C++ handles
+    out
+  })
+}
+
+## ---- one fold: fit the quartile models on the proper training rows, predict cal + test -------
+fit_pred <- function(m, fo) {
+  tr_all <- m$dat[m$dat$CLUSTER_ID %in% fo$train, ]
+  te     <- m$dat[m$dat$CLUSTER_ID %in% fo$test, ]
+  ic     <- cal_split(tr_all, fo$scheme, fo$rep)
+  tr <- tr_all[!ic, ]; ca <- tr_all[ic, ]
+  pq <- if (m$fam == "gpboost") gpb_quartiles(m, tr, ca, te) else gp_quartiles(m, tr, ca, te)
   yc <- ca$y_log10; n_c <- length(yc)
   t_cqr <- t_hat(yc, pq$lo$ca$q, pq$hi$ca$q)
   t_ua  <- t_hat(yc, pq$lo$ca$q, pq$hi$ca$q, pq$lo$ca$s, pq$hi$ca$s)
@@ -124,12 +178,18 @@ t0 <- Sys.time()
 if (RUN_CV) {
 res <- list()
 for (m in MODELS) for (fo in OUTER) {
-  res[[length(res) + 1]] <- fit_pred(m, fo)
+  res[[length(res) + 1]] <- tryCatch(fit_pred(m, fo), error = function(e) {
+    message(sprintf("  %s %s rep %d FAILED: %s", m$name, fo$scheme, as.integer(fo$rep), conditionMessage(e)))
+    NULL })
   cat(sprintf("  %-24s %-7s rep %2d done (%.1f min)\n", m$name, fo$scheme, as.integer(fo$rep),
               as.numeric(difftime(Sys.time(), t0, units = "mins"))))
 }
 P <- do.call(rbind, res)
-write.csv(P, file.path(OUT_DIR, "quantile_gp_uacqr_heldout_predictions.csv"), row.names = FALSE)
+fp <- file.path(OUT_DIR, "quantile_gp_uacqr_heldout_predictions.csv")
+if (file.exists(fp)) {                        # keep the rows of models not refitted in this run
+  P0 <- read.csv(fp); P <- rbind(P0[!P0$model %in% vapply(MODELS, `[[`, "", "name"), names(P)], P)
+}
+write.csv(P, fp, row.names = FALSE)
 
 ## ---- metrics (pooled over all held-out points of a model x scheme x method) ------------------
 M <- do.call(rbind, lapply(split(P, list(P$model, P$scheme, P$method), drop = TRUE), function(d)
@@ -142,9 +202,9 @@ M <- do.call(rbind, lapply(split(P, list(P$model, P$scheme, P$method), drop = TR
              width_median = median(d$hi - d$lo), crossing = mean(d$lo > d$hi),
              t_median = median(tapply(d$t, d$rep, `[`, 1)))))
 M$method <- factor(M$method, levels = c("raw ALD", "CQR", "uncertainty-aware CQR"))
-M <- M[order(M$grp, M$scheme, M$method), ]; rownames(M) <- NULL
+M <- M[order(M$grp, M$model, M$scheme, M$method), ]; rownames(M) <- NULL
 write.csv(M, file.path(OUT_DIR, "quantile_gp_uacqr_metrics.csv"), row.names = FALSE)
-cat("\n== ALD quantile GP: raw interval vs CQR vs uncertainty-aware CQR (nominal coverage 50 %) ==\n")
+cat("\n== ALD quantile GP / GPBoost: raw interval vs CQR vs uncertainty-aware CQR (nominal coverage 50 %) ==\n")
 print(within(M[, c("model", "scheme", "method", "pinball_mean", "p_below_q25", "p_below_q75",
                    "coverage_50", "width_median", "crossing", "t_median")],
              { pinball_mean <- round(pinball_mean, 3); p_below_q25 <- round(p_below_q25, 3)
@@ -154,14 +214,14 @@ print(within(M[, c("model", "scheme", "method", "pinball_mean", "p_below_q25", "
 } else cat("RUN_CV = FALSE: CV skipped, existing quantile_gp_uacqr_*.csv kept\n")
 
 ## ---- map: ALD + uncertainty-aware CQR vs Gauss on the grid of 09 ------------------------------
-## With RUN_CV = FALSE and an existing quantile_gp_uacqr_prediction_grid.csv only the figure is redrawn.
+## With RUN_CV = FALSE (or RUN_FAMILIES without "gp") and an existing grid CSV only the figure is redrawn.
 if (MAKE_MAP) {
   fg <- file.path(OUT_DIR, "quantile_gp_prediction_grid.csv")
   fs <- file.path(OUT_DIR, "quantile_gp_gauss_prediction_grid.csv")
   if (!file.exists(fg) || !file.exists(fs)) stop("run 09_quantile_gp.R first (grid files missing)")
   library(ggplot2); library(patchwork)
   fu <- file.path(OUT_DIR, "quantile_gp_uacqr_prediction_grid.csv")
-  if (!RUN_CV && file.exists(fu)) {
+  if ((!RUN_CV || !"gp" %in% RUN_FAMILIES) && file.exists(fu)) {
     G <- read.csv(fu); t_map <- G$t[1]; cat("map redrawn from", basename(fu), "\n")
   } else {
   g <- read.csv(fg)[, c("X", "Y")]; g$X_km <- g$X / COORD_SCALE; g$Y_km <- g$Y / COORD_SCALE
