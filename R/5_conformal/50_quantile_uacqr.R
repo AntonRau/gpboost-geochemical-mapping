@@ -33,11 +33,12 @@
 ## on the proper-training part only (75 % of each outer training set), so the "raw ALD" row here differs
 ## slightly from 20 / 40 -- compare the three methods within this script.
 ##
-## Map (MAKE_MAP): the two ALD GPs fitted on all localities except spatial calibration blocks, t from
-## those blocks, predicted on the grid of 20 -> fig11_quantile_surfaces_uacqr.png (ALD + uncertainty-
-## aware CQR / Gauss, 2 x 3, shared colour scales). The raw ALD bounds stay in the grid CSV.
-## RUN_CV = FALSE skips the cross-validation and only draws the maps (set it before source()).
-## MAP_FAMILIES (default both) selects the maps: "gp" and / or "gpboost" (see the map section).
+## Maps (MAKE_MAP): ALD + uncertainty-aware CQR vs Gauss, 2 x 3, for the quantile GP, GPBoost and
+## GPBoost + cov (fitted on all localities except the spatial calibration blocks, t from those blocks;
+## shared colour scales; see the map section). The raw ALD bounds stay in the grid CSVs.
+## RUN_CV = FALSE skips the cross-validation and only draws the maps. RUN_CV, RUN_FAMILIES and
+## MAP_FAMILIES can be set before source(); they apply to that run only (removed at the end).
+## MAP_FAMILIES (default all) selects the maps: any of "gp", "gpboost", "gpboost_cov".
 ##
 ## Outputs: quantile_gp_uacqr_heldout_predictions.csv (one row per model x scheme x method x point)
 ##          quantile_gp_uacqr_metrics.csv             (pinball, P(y<=lo), P(y<=hi), coverage, width, crossing)
@@ -219,10 +220,12 @@ print(within(M[, c("model", "scheme", "method", "pinball_mean", "p_below_q25", "
 ## One figure per family in MAP_FAMILIES, same layout and the same colour scales for both:
 ##   gp      : quantile GP (ALD) + UA-CQR  vs  Gauss GP        -> fig11_quantile_surfaces_uacqr.png
 ##   gpboost : quantile GPBoost (ALD) + UA-CQR vs Gauss GPBoost -> fig11_quantile_surfaces_uacqr_gpboost.png
+##   gpboost_cov : the same with covariates (trees on coords + 3 PCs, as in 23)
+##                                                      -> fig11_quantile_surfaces_uacqr_gpboost_cov.png
 ## The ALD models are fitted on all localities except the spatial calibration blocks (~25 %), t on
 ## those blocks. A family is refitted only if its grid CSV is missing or it was refitted in this run
 ## (RUN_CV and in RUN_FAMILIES); otherwise the figure is redrawn from the CSV.
-if (!exists("MAP_FAMILIES")) MAP_FAMILIES <- c("gp", "gpboost")
+if (!exists("MAP_FAMILIES")) MAP_FAMILIES <- c("gp", "gpboost", "gpboost_cov")   # default: all maps
 if (MAKE_MAP) {
   library(ggplot2); library(patchwork)
   MAPS <- list(
@@ -231,8 +234,12 @@ if (MAKE_MAP) {
                    fig = "fig11_quantile_surfaces_uacqr.png", src = "20_quantile_gp.R"),
     gpboost = list(ald = "Quantile GPBoost (ALD)", gauss = "quantile_gpboost_prediction_grid.csv",
                    gauss_lab = "Gauss GPBoost", ua = "quantile_gpboost_uacqr_prediction_grid.csv",
-                   fig = "fig11_quantile_surfaces_uacqr_gpboost.png", src = "22_quantile_gpboost.R"))
+                   fig = "fig11_quantile_surfaces_uacqr_gpboost.png", src = "22_quantile_gpboost.R"),
+    gpboost_cov = list(ald = "Quantile GPBoost + cov (ALD)", gauss = "quantile_gpboost_cov_prediction_grid.csv",
+                   gauss_lab = "Gauss GPBoost + cov", ua = "quantile_gpboost_cov_uacqr_prediction_grid.csv",
+                   fig = "fig11_quantile_surfaces_uacqr_gpboost_cov.png", src = "23_quantile_gpboost_cov.R"))
   MAPS <- MAPS[intersect(MAP_FAMILIES, names(MAPS))]
+  if (!INCLUDE_COV) MAPS$gpboost_cov <- NULL
   fg <- out_file("quantile_gp_prediction_grid.csv")                 # the 100 m grid of 20 (= 22)
   if (!file.exists(fg)) stop("run 20_quantile_gp.R first (grid file missing)")
   g <- read.csv(fg)[, c("X", "Y")]; g$X_km <- g$X / COORD_SCALE; g$Y_km <- g$Y / COORD_SCALE
@@ -240,18 +247,26 @@ if (MAKE_MAP) {
   tr <- dat_loc[!ic, ]; ca <- dat_loc[ic, ]
   ## latent quartiles + posterior SDs on calibration rows and grid, per family
   map_quartiles <- function(fam) {
+    if (fam == "gpboost_cov") {                                      # covariates at localities + grid
+      dc <- dat_cov; icc <- cal_split(dc, "spatial", 999L); gc <- add_cov_grid(g)
+      m <- list(ctx = function(tr) gpb_feat_ctx(tr, "pca", 3L), Ff = function(d, ctx) gpb_feat(d, ctx, "pca"))
+      pq <- gpb_quartiles(m, dc[!icc, ], dc[icc, ], gc)
+      return(list(lo = list(ca = pq$lo$ca, g = pq$lo$te), hi = list(ca = pq$hi$ca, g = pq$hi$te),
+                  y_ca = dc$y_log10[icc]))
+    }
     if (fam == "gpboost") {
       m <- list(ctx = function(tr) list(), Ff = function(d, ctx) feat(d))
       pq <- gpb_quartiles(m, tr, ca, g)
-      return(list(lo = list(ca = pq$lo$ca, g = pq$lo$te), hi = list(ca = pq$hi$ca, g = pq$hi$te)))
+      return(list(lo = list(ca = pq$lo$ca, g = pq$lo$te), hi = list(ca = pq$hi$ca, g = pq$hi$te),
+                  y_ca = ca$y_log10))
     }
     pr <- function(gp, d) { p <- predict(gp, gp_coords_pred = feat(d), X_pred = make_X(d),
                                          predict_var = TRUE, predict_response = FALSE)
       list(q = as.numeric(p$mu), s = sqrt(pmax(as.numeric(p$var), 1e-12))) }
-    lapply(c(lo = TAU_LO, hi = TAU_HI), function(tau) {
+    c(lapply(c(lo = TAU_LO, hi = TAU_HI), function(tau) {
       gp <- fitGPModel(gp_coords = feat(tr), cov_function = "matern", cov_fct_shape = MATERN_SHAPE,
                        X = make_X(tr), y = tr$y_log10, likelihood = QR_LIK, likelihood_additional_param = tau)
-      list(ca = pr(gp, ca), g = pr(gp, g)) })
+      list(ca = pr(gp, ca), g = pr(gp, g)) }), list(y_ca = ca$y_log10))
   }
   for (fam in names(MAPS)) {
     mp <- MAPS[[fam]]; fu <- out_file(mp$ua); fs <- out_file(mp$gauss)
@@ -261,7 +276,7 @@ if (MAKE_MAP) {
       G <- read.csv(fu); cat("map", fam, ": redrawn from", basename(fu), "\n")
     } else {
       pq <- map_quartiles(fam)
-      t_map <- t_hat(ca$y_log10, pq$lo$ca$q, pq$hi$ca$q, pq$lo$ca$s, pq$hi$ca$s)
+      t_map <- t_hat(pq$y_ca, pq$lo$ca$q, pq$hi$ca$q, pq$lo$ca$s, pq$hi$ca$s)
       G <- data.frame(X = g$X, Y = g$Y,
                       raw_lo_log10 = pq$lo$g$q, raw_hi_log10 = pq$hi$g$q, se_lo = pq$lo$g$s, se_hi = pq$hi$g$s,
                       ua_lo_log10 = pq$lo$g$q - t_map * pq$lo$g$s, ua_hi_log10 = pq$hi$g$q + t_map * pq$hi$g$s,
@@ -301,3 +316,7 @@ if (MAKE_MAP) {
   }
 }
 cat(sprintf("\nDone in %.1f min -> %s\n", as.numeric(difftime(Sys.time(), t0, units = "mins")), OUT_DIR))
+## switches set before source() apply to this run only: drop them so the next source() or
+## run_all.R uses the defaults again (a leftover RUN_CV <- FALSE would silently skip the CV)
+suppressWarnings(rm(list = intersect(c("RUN_CV", "RUN_FAMILIES", "MAP_FAMILIES"), ls(globalenv())),
+                    envir = globalenv()))
