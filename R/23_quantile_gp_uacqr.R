@@ -23,8 +23,9 @@
 ## slightly from 09 / 20 -- compare the three methods within this script.
 ##
 ## Map (MAKE_MAP): the two ALD GPs fitted on all localities except spatial calibration blocks, t from
-## those blocks, predicted on the grid of 09 -> fig11_quantile_surfaces_uacqr.png (raw ALD / ALD +
-## uncertainty-aware CQR / Gauss, shared colour scales as in fig11_quantile_surfaces_ald_vs_gauss).
+## those blocks, predicted on the grid of 09 -> fig11_quantile_surfaces_uacqr.png (ALD + uncertainty-
+## aware CQR / Gauss, 2 x 3, shared colour scales). The raw ALD bounds stay in the grid CSV.
+## RUN_CV = FALSE skips the cross-validation and only redraws the map (set it before source()).
 ##
 ## Outputs: quantile_gp_uacqr_heldout_predictions.csv (one row per model x scheme x method x point)
 ##          quantile_gp_uacqr_metrics.csv             (pinball, P(y<=lo), P(y<=hi), coverage, width, crossing)
@@ -40,6 +41,7 @@ CAL_FRAC      <- 0.25         # share of the outer training rows used for calibr
 CAL_BLOCK_KM  <- 2            # calibration blocks for spatial outer folds (= BLOCK_KM of 20)
 INCLUDE_COV   <- TRUE         # also the quantile GP + terrain + Sentinel (= 15)
 MAKE_MAP      <- TRUE         # grid surfaces + fig11_quantile_surfaces_uacqr.png (location-only model)
+if (!exists("RUN_CV")) RUN_CV <- TRUE   # FALSE: skip the CV (uses the existing CSVs) and only redraw the map
 if (!exists("QR_LIK")) QR_LIK <- "quantile_regression_tkc"
 cat(sprintf("UA-CQR for the ALD quantile GP | likelihood = %s | calibration share %.0f %%\n",
             QR_LIK, 100 * CAL_FRAC))
@@ -118,7 +120,9 @@ fit_pred <- function(m, fo) {
 }
 
 ## ---- run all folds ------------------------------------------------------------------------
-t0 <- Sys.time(); res <- list()
+t0 <- Sys.time()
+if (RUN_CV) {
+res <- list()
 for (m in MODELS) for (fo in OUTER) {
   res[[length(res) + 1]] <- fit_pred(m, fo)
   cat(sprintf("  %-24s %-7s rep %2d done (%.1f min)\n", m$name, fo$scheme, as.integer(fo$rep),
@@ -147,13 +151,19 @@ print(within(M[, c("model", "scheme", "method", "pinball_mean", "p_below_q25", "
                p_below_q75 <- round(p_below_q75, 3); coverage_50 <- round(coverage_50, 3)
                width_median <- round(width_median, 2); crossing <- round(crossing, 3)
                t_median <- round(t_median, 2) }), row.names = FALSE)
+} else cat("RUN_CV = FALSE: CV skipped, existing quantile_gp_uacqr_*.csv kept\n")
 
-## ---- map: raw ALD vs ALD + uncertainty-aware CQR vs Gauss on the grid of 09 -------------------
+## ---- map: ALD + uncertainty-aware CQR vs Gauss on the grid of 09 ------------------------------
+## With RUN_CV = FALSE and an existing quantile_gp_uacqr_prediction_grid.csv only the figure is redrawn.
 if (MAKE_MAP) {
   fg <- file.path(OUT_DIR, "quantile_gp_prediction_grid.csv")
   fs <- file.path(OUT_DIR, "quantile_gp_gauss_prediction_grid.csv")
   if (!file.exists(fg) || !file.exists(fs)) stop("run 09_quantile_gp.R first (grid files missing)")
   library(ggplot2); library(patchwork)
+  fu <- file.path(OUT_DIR, "quantile_gp_uacqr_prediction_grid.csv")
+  if (!RUN_CV && file.exists(fu)) {
+    G <- read.csv(fu); t_map <- G$t[1]; cat("map redrawn from", basename(fu), "\n")
+  } else {
   g <- read.csv(fg)[, c("X", "Y")]; g$X_km <- g$X / COORD_SCALE; g$Y_km <- g$Y / COORD_SCALE
   ic <- cal_split(dat_loc, "spatial", 999L)               # calibration = whole 2 km blocks (~25 %)
   tr <- dat_loc[!ic, ]; ca <- dat_loc[ic, ]
@@ -168,12 +178,12 @@ if (MAKE_MAP) {
   G <- data.frame(X = g$X, Y = g$Y,
                   raw_lo_log10 = pg$lo$q, raw_hi_log10 = pg$hi$q, se_lo = pg$lo$s, se_hi = pg$hi$s,
                   ua_lo_log10 = pg$lo$q - t_map * pg$lo$s, ua_hi_log10 = pg$hi$q + t_map * pg$hi$s, t = t_map)
-  write.csv(G, file.path(OUT_DIR, "quantile_gp_uacqr_prediction_grid.csv"), row.names = FALSE)
+  write.csv(G, fu, row.names = FALSE)
+  }
   gs <- read.csv(fs)
-  rows <- list(list(lab = "ALD raw", lo = G$raw_lo_log10, hi = G$raw_hi_log10),
-               list(lab = "ALD + UA-CQR", lo = G$ua_lo_log10, hi = G$ua_hi_log10),
+  rows <- list(list(lab = "ALD + UA-CQR", lo = G$ua_lo_log10, hi = G$ua_hi_log10),
                list(lab = "Gauss", lo = gs$lo_log10, hi = gs$hi_log10))
-  gx <- list(G, G, gs)
+  gx <- list(G, gs)
   qlim <- 10^range(unlist(lapply(rows, function(r) c(r$lo, r$hi))), na.rm = TRUE)
   wlim <- range(unlist(lapply(rows, function(r) r$hi - r$lo)), na.rm = TRUE)
   mt <- theme_minimal(base_size = 9) + theme(panel.grid = element_blank(), plot.title = element_text(face = "bold"))
@@ -186,13 +196,12 @@ if (MAKE_MAP) {
   pl <- lapply(seq_along(rows), function(i) { r <- rows[[i]]; d <- gx[[i]]
     qmap(d, r$lo, paste0(r$lab, ": lower (Q25)")) | qmap(d, r$hi, paste0(r$lab, ": upper (Q75)")) |
       wmap(d, r$hi - r$lo, paste0(r$lab, ": width")) })
-  p <- (pl[[1]] / pl[[2]] / pl[[3]]) + plot_layout(guides = "collect") +
-    plot_annotation(title = "50 % intervals, location-only: raw ALD vs ALD + uncertainty-aware CQR vs Gauss",
-      subtitle = sprintf("UA-CQR: [Q25 - t*s25, Q75 + t*s75], t = %.2f from spatial calibration blocks; median width raw %.2f | UA-CQR %.2f | Gauss %.2f (log10)",
-                         t_map, median(G$raw_hi_log10 - G$raw_lo_log10), median(G$ua_hi_log10 - G$ua_lo_log10),
-                         median(gs$hi_log10 - gs$lo_log10)),
+  p <- (pl[[1]] / pl[[2]]) + plot_layout(guides = "collect") +
+    plot_annotation(title = "50 % intervals, location-only: ALD + uncertainty-aware CQR vs Gauss",
+      subtitle = sprintf("UA-CQR: [Q25 - t*s25, Q75 + t*s75], t = %.2f from spatial calibration blocks; median width UA-CQR %.2f | Gauss %.2f (log10)",
+                         t_map, median(G$ua_hi_log10 - G$ua_lo_log10), median(gs$hi_log10 - gs$lo_log10)),
       theme = theme(plot.title = element_text(face = "bold", size = 12), plot.subtitle = element_text(size = 9, colour = "grey40")))
-  ggsave(fig_file("fig11_quantile_surfaces_uacqr.png"), p, width = 14, height = 13.5, dpi = 150, bg = "white")
+  ggsave(fig_file("fig11_quantile_surfaces_uacqr.png"), p, width = 14, height = 9.2, dpi = 150, bg = "white")
   cat(sprintf("fig11_quantile_surfaces_uacqr.png written (t = %.2f)\n", t_map))
 }
 cat(sprintf("\nDone in %.1f min -> %s\n", as.numeric(difftime(Sys.time(), t0, units = "mins")), OUT_DIR))
