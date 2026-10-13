@@ -374,7 +374,7 @@ if (RUN_QUANTILE) {
     xs <- Xf(tr, te)
     lapply(TAU_Q, function(tau) {
       gp <- fitGPModel(gp_coords = feat(tr), cov_function = "matern", cov_fct_shape = MATERN_SHAPE,
-                       X = xs$tr, y = tr$y_log10, likelihood = "quantile_regression",
+                       X = xs$tr, y = tr$y_log10, likelihood = QR_LIK,   # QR_LIK: 00_setup.R
                        likelihood_additional_param = tau)
       as.numeric(predict(gp, gp_coords_pred = feat(te), X_pred = xs$te,
                          predict_var = FALSE, predict_response = FALSE)$mu) })

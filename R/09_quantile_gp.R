@@ -49,14 +49,14 @@ pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q
 
 ## resolve the (fixed) Matern smoothness ONCE on all localities, then reuse for every tau/fold
 SHAPE <- resolve_matern_shape(as.matrix(model[, c("X_km", "Y_km")]), model$y_log10, SHAPE_SOURCE)
-cat(sprintf("Quantile GP: using Matern nu = %.2f (SHAPE_SOURCE = %s)\n", SHAPE, SHAPE_SOURCE))
+cat(sprintf("Quantile GP: using Matern nu = %.2f (SHAPE_SOURCE = %s), likelihood = %s\n", SHAPE, SHAPE_SOURCE, QR_LIK))
 record_shape("qgp", if (SHAPE_SOURCE == "fixed_32") "fixed" else "estimated", SHAPE)
 
 fit_qgp <- function(tr, tau) {
   fitGPModel(gp_coords = as.matrix(tr[, c("X_km", "Y_km")]),
              cov_function = "matern", cov_fct_shape = SHAPE,   # fixed nu (SHAPE_SOURCE above)
              X = make_X(tr), y = tr$y_log10,
-             likelihood = "quantile_regression", likelihood_additional_param = tau)
+             likelihood = QR_LIK, likelihood_additional_param = tau)   # QR_LIK: 00_setup.R
 }
 ## predict the tau-quantile (latent location) + its posterior SE, on the log10 scale
 predict_q <- function(gp, df) {

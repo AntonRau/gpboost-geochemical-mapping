@@ -78,7 +78,7 @@ if (file.exists(.scf)) {
 ## map the figure's model identifiers -> a shape key
 reg_shapekey <- c(GP="gp32", `GP+cov`="gpcov", IDW="idw", GPBoost="gpboost",
                   `GPBoost+cov`="gpboostcov", `GP cov m+k`="gpkernelcov")
-bar_shapekey <- c("GP (Matern 3/2)"="gp32", "GP (est. shape)"="gpest", "GP + cov"="gpcov",
+bar_shapekey <- c("GP (Matern 3/2)"="gp32", "GP (est. shape)"="gpest", "GP + cov (Matern 3/2)"="gpcov",
                   "GPBoost"="gpboost", "GPBoost + cov"="gpboostcov", "GP + cov (est. shape)"="gpcovest",
                   "GP (cov mean+kernel)"="gpkernelcov", "IDW"="idw")
 shp_row <- function(key) { r <- shp_tbl[shp_tbl$key == key, ]; if (nrow(r)) r[1, ] else NULL }
@@ -508,7 +508,7 @@ addf("GP (Matern 3/2)",      "gp_random_heldout_predictions.csv",      "loc")
 addf("GP (est. shape)",      "gp_maternshape_heldout_predictions.csv", "loc")
 addf("GPBoost",              "gpboost_heldout_predictions.csv",         "loc")
 addf("IDW",                  "idw_random_heldout_predictions.csv",      "loc")
-addf("GP + cov",             "gp_cov_heldout_predictions.csv",          "cov")
+addf("GP + cov (Matern 3/2)", "gp_cov_heldout_predictions.csv",        "cov")
 addf("GP + cov (est. shape)", "gp_cov_maternshape_heldout_predictions.csv", "cov")
 addf("GPBoost + cov",        "gpboost_cov_heldout_predictions.csv",     "cov")
 if (RUN_ARD) addf("GP (cov mean+kernel)", "gp_kernelcov_heldout_predictions.csv", "cov")

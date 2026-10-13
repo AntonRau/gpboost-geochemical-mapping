@@ -30,7 +30,7 @@ fit_qgp <- function(tr, tau, st)
   fitGPModel(gp_coords = as.matrix(tr[, c("X_km", "Y_km")]),
              cov_function = "matern", cov_fct_shape = MATERN_SHAPE,
              X = make_Xcov(tr, st$center, st$scale), y = tr$y_log10,
-             likelihood = "quantile_regression", likelihood_additional_param = tau)
+             likelihood = QR_LIK, likelihood_additional_param = tau)   # QR_LIK: 00_setup.R
 predict_q <- function(gp, df, st) {
   p <- predict(gp, gp_coords_pred = as.matrix(df[, c("X_km", "Y_km")]),
                X_pred = make_Xcov(df, st$center, st$scale),

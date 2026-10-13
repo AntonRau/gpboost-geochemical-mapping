@@ -32,6 +32,9 @@ RUN_KRIG     <- FALSE    # "Boosting + elements + kriged Cu" (22 -> 20 -> 19). D
                          # report (ad-hoc stacking outside y = F(X) + b(s) + eps); TRUE brings it back
 RUN_ARD      <- FALSE    # "GP + cov, covariates in mean + ARD kernel" (17 -> 19). Not part of the
                          # report; TRUE runs 17 and puts the model back into the 19 figures
+QR_LIK       <- "quantile_regression_tkc"   # ALD quantile GP (09, 15, 20): Laplace curvature from the
+                         # triangular-kernel estimator (TKC; Nava & Sigrist 2026, Sec. 2.3), recommended
+                         # under misspecification. "quantile_regression" = GPBoost default (Fisher-Laplace)
 
 set.seed(SEED)
 
