@@ -129,6 +129,8 @@ if (RUN_GEOVALID)
   run_step("R/21_geologic_validation.R", "21  Geologic validation (predictions vs mapped geology)")
 if (RUN_ELEMENTS)
   run_step("R/22_gpboost_elements.R", "22  GPBoost with co-located elements (CV only)")
+if (RUN_SPATIAL_CV)        # needs data/processed/spatial_block_folds.csv from 20
+  run_step("R/23_quantile_gp_uacqr.R", "23  ALD quantile GP: raw vs CQR vs uncertainty-aware CQR intervals")
 
 organize_figures()   # sort any loose figures into the topic subfolders of output/figures/
 cat("\n", strrep("=", 70), "\n",

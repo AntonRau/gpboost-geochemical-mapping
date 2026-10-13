@@ -46,6 +46,7 @@ R/
                            #   (mean models + quantile calibration under extrapolation)
   21_geologic_validation.R # overlay predicted Cu with the independent interpretation shapefiles
   22_gpboost_elements.R    # Cu from co-located E-spec elements: GP+linear vs boosting vs GPBoost (CV only)
+  23_quantile_gp_uacqr.R   # ALD quantile GP intervals: raw vs CQR vs uncertainty-aware CQR (Nava & Sigrist 2026)
 functions/
   gp_helpers.R             # metrics(), fit_gp(), make_X(), resolve_matern_shape()
   build_grid.R             # regular prediction grid at GRID_M metres, masked to the quadrangle
