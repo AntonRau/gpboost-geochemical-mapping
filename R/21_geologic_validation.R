@@ -7,9 +7,11 @@
 ## Two outputs in output/figures/:
 ##   fig_geologic_validation.png   predicted Cu surface + mining/alteration/rock-contact overlay
 ##   fig_geologic_validation_quant.png  predicted Cu at mining / alteration points vs the whole grid
-## Needs sf + ggplot2 (+ patchwork, FNN). The predicted surface is taken from output/ (GP
-## preferred, then GPBoost, then IDW). The shapefiles folder is auto-located under 2_data/,
-## or set GEO_SHP_DIR. Every read is guarded, so a missing layer is skipped, not fatal.
+## Needs sf + ggplot2 (+ patchwork, FNN). The predicted surface is taken from output/:
+## GEO_SURFACE picks the model (default "gpboost_cov" = GPBoost + terrain + Sentinel, the map
+## shown in the summary); if its grid is missing, the next one in the list is used.
+## The shapefiles folder is auto-located under 2_data/, or set GEO_SHP_DIR. Every read is
+## guarded, so a missing layer is skipped, not fatal.
 
 source("R/02_load_data.R")                       # -> OUT_DIR, PROC_DIR, GRID_M, PROJECT_ROOT, model
 for (pkg in c("sf", "ggplot2"))
@@ -18,18 +20,23 @@ library(sf); library(ggplot2)
 CRS_PROJ <- 26911L
 FIG <- file.path(OUT_DIR, "figures"); dir.create(FIG, showWarnings = FALSE, recursive = TRUE)
 
-## ---- predicted surface (GP preferred, then GPBoost, then IDW) --------------
+## ---- predicted surface (GEO_SURFACE first, then the others as fallback) ----
+## set GEO_SURFACE <- "gp" (or "gpboost", "idw") before source() for another model
+if (!exists("GEO_SURFACE")) GEO_SURFACE <- "gpboost_cov"
 surf_spec <- list(
-  list(f = "gp_prediction_grid.csv",      col = "gp_ppm",      lab = "GP (Matern 3/2)"),
-  list(f = "gpboost_prediction_grid.csv", col = "gpboost_ppm", lab = "GPBoost"),
-  list(f = "idw_prediction_grid.csv",     col = "idw_ppm",     lab = "IDW"))
+  gpboost_cov = list(f = "gpboost_cov_prediction_grid.csv", col = "gpboost_cov_ppm",
+                     lab = "GPBoost + terrain + Sentinel"),
+  gp          = list(f = "gp_prediction_grid.csv",      col = "gp_ppm",      lab = "GP (Matern 3/2)"),
+  gpboost     = list(f = "gpboost_prediction_grid.csv", col = "gpboost_ppm", lab = "GPBoost"),
+  idw         = list(f = "idw_prediction_grid.csv",     col = "idw_ppm",     lab = "IDW"))
+surf_spec <- surf_spec[c(intersect(GEO_SURFACE, names(surf_spec)), setdiff(names(surf_spec), GEO_SURFACE))]
 surf <- NULL; SURF_LAB <- NA_character_
 for (s in surf_spec) {
   p <- file.path(OUT_DIR, s$f)
   if (file.exists(p)) { g <- read.csv(p)
     if (s$col %in% names(g)) { g$ppm <- g[[s$col]]; surf <- g; SURF_LAB <- s$lab; break } }
 }
-if (is.null(surf)) stop("No predicted-surface grid in ", OUT_DIR, " -- run 05 / 10 / 07 first.")
+if (is.null(surf)) stop("No predicted-surface grid in ", OUT_DIR, " -- run 14 / 05 / 10 / 07 first.")
 cat("Validation surface:", SURF_LAB, "(", nrow(surf), "cells )\n")
 
 ## ---- locate + read the interpretation shapefiles --------------------------
@@ -82,8 +89,7 @@ line_df <- function(x) { m <- as.data.frame(sf::st_coordinates(.geom(x, "LINESTR
   gc <- grep("^L", names(m), value = TRUE)
   m$grp <- if (length(gc)) do.call(paste, c(m[gc], sep = "_")) else "1"; m }
 pmap <- ggplot() +
-  geom_tile(data = surf, aes(X / 1000, Y / 1000, fill = ppm),
-            width = GRID_M / 1000, height = GRID_M / 1000)
+  geom_raster(data = surf, aes(X / 1000, Y / 1000, fill = ppm))   # regular 100 m grid; no tile seams
 if (!is.null(rockln)) pmap <- pmap + geom_path(data = line_df(rockln),
   aes(X / 1000, Y / 1000, group = grp, colour = "Rock contact"), linewidth = .2)
 if (!is.null(alter))  pmap <- pmap + geom_point(data = pts_df(alter),
@@ -98,14 +104,14 @@ if (length(present_labels))
     guides(colour = guide_legend(override.aes = list(linewidth = 1, size = 2)))
 pmap <- pmap +
   coord_equal() +
-  labs(title = sprintf("Predicted copper (%s) vs mapped geology -- independent validation", SURF_LAB),
-       subtitle = "Interpretation shapefiles are NOT predictors (withheld from fitting); do highs sit on known mineralisation?",
+  labs(title = sprintf("Predicted Cu (%s) vs mapped geology", SURF_LAB),
+       subtitle = "Independent validation: the interpretation shapefiles are NOT predictors (withheld from fitting).\nDo the predicted highs sit on known mineralisation?",
        x = "Easting (km; EPSG:26911)", y = "Northing (km)") +
   theme_minimal(base_size = 10.5) +
   theme(panel.grid = element_blank(), legend.position = "right",
         plot.title = element_text(face = "bold", size = 11),
         plot.subtitle = element_text(size = 9, colour = "#6b6b6b"))
-ggsave(fig_file("fig_geologic_validation.png"), pmap, width = 9, height = 7.5, dpi = 150)
+ggsave(fig_file("fig_geologic_validation.png"), pmap, width = 9, height = 7.5, dpi = 150, bg = "white")
 cat("fig_geologic_validation.png written\n")
 
 ## ---- (2) quantitative check: predicted Cu AT mapped features vs everywhere --
@@ -140,7 +146,7 @@ if (requireNamespace("FNN", quietly = TRUE) && (!is.null(mining) || !is.null(alt
     theme(panel.grid.minor = element_blank(), legend.position = "bottom",
           plot.title = element_text(face = "bold", size = 11),
           plot.subtitle = element_text(size = 9, colour = "#6b6b6b"))
-  ggsave(fig_file("fig_geologic_validation_quant.png"), pq, width = 8.5, height = 5, dpi = 150)
+  ggsave(fig_file("fig_geologic_validation_quant.png"), pq, width = 8.5, height = 5, dpi = 150, bg = "white")
   cat("fig_geologic_validation_quant.png written\n")
 }
 cat("\nGeologic validation done ->", FIG, "\n")

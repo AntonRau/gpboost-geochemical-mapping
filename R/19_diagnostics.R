@@ -79,7 +79,7 @@ if (file.exists(.scf)) {
 reg_shapekey <- c(GP="gp32", `GP+cov`="gpcov", IDW="idw", GPBoost="gpboost",
                   `GPBoost+cov`="gpboostcov", `GP cov m+k`="gpkernelcov")
 bar_shapekey <- c("GP (Matern 3/2)"="gp32", "GP (est. shape)"="gpest", "GP + cov"="gpcov",
-                  "GPBoost"="gpboost", "GPBoost + cov"="gpboostcov",
+                  "GPBoost"="gpboost", "GPBoost + cov"="gpboostcov", "GP + cov (est. shape)"="gpcovest",
                   "GP (cov mean+kernel)"="gpkernelcov", "IDW"="idw")
 shp_row <- function(key) { r <- shp_tbl[shp_tbl$key == key, ]; if (nrow(r)) r[1, ] else NULL }
 shp_cat <- function(key) {                                   # legend category
@@ -119,6 +119,7 @@ REG_ALL <- list(
   list(key = "GP cov m+k", grid = "gp_kernelcov_prediction_grid.csv", ppm = "gp_kernelcov_ppm",
        sd = "gp_kernelcov_sd_log10", heldout = "gp_kernelcov_heldout_predictions.csv",
        title = "GP + cov (mean + ARD kernel)"))
+if (!RUN_ARD) REG_ALL <- Filter(function(m) m$key != "GP cov m+k", REG_ALL)   # ARD only if RUN_ARD
 present <- function(m) file.exists(file.path(OUT_DIR, m$grid)) &&
                        file.exists(file.path(OUT_DIR, m$heldout))
 REG <- Filter(present, REG_ALL)
@@ -508,8 +509,9 @@ addf("GP (est. shape)",      "gp_maternshape_heldout_predictions.csv", "loc")
 addf("GPBoost",              "gpboost_heldout_predictions.csv",         "loc")
 addf("IDW",                  "idw_random_heldout_predictions.csv",      "loc")
 addf("GP + cov",             "gp_cov_heldout_predictions.csv",          "cov")
+addf("GP + cov (est. shape)", "gp_cov_maternshape_heldout_predictions.csv", "cov")
 addf("GPBoost + cov",        "gpboost_cov_heldout_predictions.csv",     "cov")
-addf("GP (cov mean+kernel)", "gp_kernelcov_heldout_predictions.csv",    "cov")
+if (RUN_ARD) addf("GP (cov mean+kernel)", "gp_kernelcov_heldout_predictions.csv", "cov")
 
 ## generic horizontal bar: lowest value highlighted, direct labels
 bar <- function(d, metric, ttl, xlab) {

@@ -30,6 +30,8 @@ COORD_SCALE  <- 1000     # metres -> kilometres (better-conditioned range params
 GRID_M       <- 100      # prediction-grid resolution in metres (05_predict_grid.R)
 RUN_KRIG     <- FALSE    # "Boosting + elements + kriged Cu" (22 -> 20 -> 19). Dropped from the
                          # report (ad-hoc stacking outside y = F(X) + b(s) + eps); TRUE brings it back
+RUN_ARD      <- FALSE    # "GP + cov, covariates in mean + ARD kernel" (17 -> 19). Not part of the
+                         # report; TRUE runs 17 and puts the model back into the 19 figures
 
 set.seed(SEED)
 

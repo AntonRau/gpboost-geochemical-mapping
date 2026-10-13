@@ -35,10 +35,11 @@ R/
                            #   localities + grid (needs terra); also the covariate/element-vs-Cu
                            #   correlation tables + the predictor-contrast figure
   13_gp_cov.R              # GP + covariates in the linear mean
+  13b_gp_cov_maternshape.R # same, Matern smoothness estimated (matern_estimate_shape)
   14_gpboost_cov.R         # GPBoost + covariates (FEATURES toggle: all/pca/elevation/coords)
   15_quantile_gp_cov.R     # quantile GP + covariates
   16_gpboost_quantile_cov.R# quantile GPBoost + covariates
-  17_gp_kernelcov.R        # GP with covariates in mean + ARD kernel (regularisation toggles)
+  17_gp_kernelcov.R        # GP with covariates in mean + ARD kernel (off: RUN_ARD <- FALSE)
   18_plot.R                # GP prediction / uncertainty / GP−IDW difference maps
   19_diagnostics.R         # full figure suite (cross-model registry + per-model + comparison bars)
   20_spatial_cv.R          # second evaluation: spatially buffered block CV vs random CV

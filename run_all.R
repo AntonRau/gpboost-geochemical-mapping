@@ -34,11 +34,12 @@
 ##
 ##   COVARIATE MODELS (terrain + Sentinel added; baselines above left untouched)
 ##     13_gp_cov             GP + covariates in the linear mean
+##     13b_gp_cov_maternshape  same, Matern smoothness nu estimated (matern_estimate_shape)
 ##     14_gpboost_cov        GPBoost + covariates; FEATURES toggle (all / pca / elevation / coords)
 ##     15_quantile_gp_cov    quantile GP + covariates
 ##     16_gpboost_quantile_cov quantile GPBoost + covariates; SHAPE_SOURCE toggle
-##     17_gp_kernelcov       GP with covariates in mean AND ARD kernel; regularisation toggles
-##                           (KERNEL_MODE / MEAN_MODE / ANCHOR_NUGGET) to curb overfitting
+##     17_gp_kernelcov       GP with covariates in mean AND ARD kernel -- OFF by default
+##                           (RUN_ARD in 00_setup.R); not part of the report
 ##
 ##   OUTPUTS
 ##     18_plot               GP prediction / uncertainty / GP-IDW difference maps
@@ -112,10 +113,11 @@ if (RUN_EXTRA) {
 if (RUN_COV_MODELS) {
   run_step("R/12_extract_covariates.R",   "12  Extract terrain + Sentinel covariates (terra)")
   run_step("R/13_gp_cov.R",                "13  GP + terrain + Sentinel (linear mean)")
+  run_step("R/13b_gp_cov_maternshape.R",   "13b GP + terrain + Sentinel, estimated Matern shape")
   run_step("R/14_gpboost_cov.R",           "14  GPBoost + terrain + Sentinel (FEATURES toggle)")
   run_step("R/15_quantile_gp_cov.R",       "15  Quantile GP + covariates")
   run_step("R/16_gpboost_quantile_cov.R",  "16  Quantile GPBoost + covariates")
-  run_step("R/17_gp_kernelcov.R",          "17  GP: covariates in mean + ARD kernel")
+  if (RUN_ARD) run_step("R/17_gp_kernelcov.R", "17  GP: covariates in mean + ARD kernel")
 }
 if (RUN_FIGURES) {
   run_step("R/18_plot.R",        "18  GP maps + GP-IDW difference")
