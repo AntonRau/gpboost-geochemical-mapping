@@ -231,13 +231,15 @@ if (MAKE_MAP) {
   MAPS <- list(
     gp      = list(ald = "Quantile GP (ALD)", gauss = "quantile_gp_gauss_prediction_grid.csv",
                    gauss_lab = "Gauss GP", ua = "quantile_gp_uacqr_prediction_grid.csv",
-                   fig = "fig11_quantile_surfaces_uacqr.png", src = "20_quantile_gp.R"),
+                   fig = "fig11_quantile_surfaces_uacqr.png", src = "20_quantile_gp.R", scope = "location-only"),
     gpboost = list(ald = "Quantile GPBoost (ALD)", gauss = "quantile_gpboost_prediction_grid.csv",
                    gauss_lab = "Gauss GPBoost", ua = "quantile_gpboost_uacqr_prediction_grid.csv",
-                   fig = "fig11_quantile_surfaces_uacqr_gpboost.png", src = "22_quantile_gpboost.R"),
+                   fig = "fig11_quantile_surfaces_uacqr_gpboost.png", src = "22_quantile_gpboost.R",
+                   scope = "location-only"),
     gpboost_cov = list(ald = "Quantile GPBoost + cov (ALD)", gauss = "quantile_gpboost_cov_prediction_grid.csv",
                    gauss_lab = "Gauss GPBoost + cov", ua = "quantile_gpboost_cov_uacqr_prediction_grid.csv",
-                   fig = "fig11_quantile_surfaces_uacqr_gpboost_cov.png", src = "23_quantile_gpboost_cov.R"))
+                   fig = "fig11_quantile_surfaces_uacqr_gpboost_cov.png", src = "23_quantile_gpboost_cov.R",
+                   scope = "terrain + Sentinel covariates"))
   MAPS <- MAPS[intersect(MAP_FAMILIES, names(MAPS))]
   if (!INCLUDE_COV) MAPS$gpboost_cov <- NULL
   fg <- out_file("quantile_gp_prediction_grid.csv")                 # the 100 m grid of 20 (= 22)
@@ -305,8 +307,8 @@ if (MAKE_MAP) {
       qmap(r$d, r$lo, paste0(r$lab, ": lower (Q25)")) | qmap(r$d, r$hi, paste0(r$lab, ": upper (Q75)")) |
         wmap(r$d, r$hi - r$lo, paste0(r$lab, ": width")))
     p <- (pl[[1]] / pl[[2]]) + plot_layout(guides = "collect") +
-      plot_annotation(title = sprintf("50 %% intervals, location-only: %s + uncertainty-aware CQR vs %s",
-                                      mp$ald, mp$gauss_lab),
+      plot_annotation(title = sprintf("50 %% intervals, %s: %s + uncertainty-aware CQR vs %s",
+                                      mp$scope, mp$ald, mp$gauss_lab),
         subtitle = sprintf("UA-CQR: [Q25 - t*s25, Q75 + t*s75], t = %.2f from spatial calibration blocks; median width UA-CQR %.2f | %s %.2f (log10)",
                            mp$t, median(rows[[1]]$hi - rows[[1]]$lo), mp$gauss_lab,
                            median(rows[[2]]$hi - rows[[2]]$lo, na.rm = TRUE)),
