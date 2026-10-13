@@ -36,11 +36,13 @@
 ## Map (MAKE_MAP): the two ALD GPs fitted on all localities except spatial calibration blocks, t from
 ## those blocks, predicted on the grid of 20 -> fig11_quantile_surfaces_uacqr.png (ALD + uncertainty-
 ## aware CQR / Gauss, 2 x 3, shared colour scales). The raw ALD bounds stay in the grid CSV.
-## RUN_CV = FALSE skips the cross-validation and only redraws the map (set it before source()).
+## RUN_CV = FALSE skips the cross-validation and only draws the maps (set it before source()).
+## MAP_FAMILIES (default both) selects the maps: "gp" and / or "gpboost" (see the map section).
 ##
 ## Outputs: quantile_gp_uacqr_heldout_predictions.csv (one row per model x scheme x method x point)
 ##          quantile_gp_uacqr_metrics.csv             (pinball, P(y<=lo), P(y<=hi), coverage, width, crossing)
-##          quantile_gp_uacqr_prediction_grid.csv     (map: raw + adjusted bounds, latent SDs, t)
+##          quantile_gp_uacqr_prediction_grid.csv, quantile_gpboost_uacqr_prediction_grid.csv
+##                                                    (maps: raw + adjusted bounds, latent SDs, t)
 
 source("R/0_data/02_load_data.R")
 source("functions/gp_helpers.R")
@@ -213,39 +215,68 @@ print(within(M[, c("model", "scheme", "method", "pinball_mean", "p_below_q25", "
                t_median <- round(t_median, 2) }), row.names = FALSE)
 } else cat("RUN_CV = FALSE: CV skipped, existing quantile_gp_uacqr_*.csv kept\n")
 
-## ---- map: ALD + uncertainty-aware CQR vs Gauss on the grid of 20 ------------------------------
-## With RUN_CV = FALSE (or RUN_FAMILIES without "gp") and an existing grid CSV only the figure is redrawn.
+## ---- maps: ALD + uncertainty-aware CQR vs Gauss on the grid of 20 / 22 ------------------------
+## One figure per family in MAP_FAMILIES, same layout and the same colour scales for both:
+##   gp      : quantile GP (ALD) + UA-CQR  vs  Gauss GP        -> fig11_quantile_surfaces_uacqr.png
+##   gpboost : quantile GPBoost (ALD) + UA-CQR vs Gauss GPBoost -> fig11_quantile_surfaces_uacqr_gpboost.png
+## The ALD models are fitted on all localities except the spatial calibration blocks (~25 %), t on
+## those blocks. A family is refitted only if its grid CSV is missing or it was refitted in this run
+## (RUN_CV and in RUN_FAMILIES); otherwise the figure is redrawn from the CSV.
+if (!exists("MAP_FAMILIES")) MAP_FAMILIES <- c("gp", "gpboost")
 if (MAKE_MAP) {
-  fg <- out_file("quantile_gp_prediction_grid.csv")
-  fs <- out_file("quantile_gp_gauss_prediction_grid.csv")
-  if (!file.exists(fg) || !file.exists(fs)) stop("run 20_quantile_gp.R first (grid files missing)")
   library(ggplot2); library(patchwork)
-  fu <- out_file("quantile_gp_uacqr_prediction_grid.csv")
-  if ((!RUN_CV || !"gp" %in% RUN_FAMILIES) && file.exists(fu)) {
-    G <- read.csv(fu); t_map <- G$t[1]; cat("map redrawn from", basename(fu), "\n")
-  } else {
+  MAPS <- list(
+    gp      = list(ald = "Quantile GP (ALD)", gauss = "quantile_gp_gauss_prediction_grid.csv",
+                   gauss_lab = "Gauss GP", ua = "quantile_gp_uacqr_prediction_grid.csv",
+                   fig = "fig11_quantile_surfaces_uacqr.png", src = "20_quantile_gp.R"),
+    gpboost = list(ald = "Quantile GPBoost (ALD)", gauss = "quantile_gpboost_prediction_grid.csv",
+                   gauss_lab = "Gauss GPBoost", ua = "quantile_gpboost_uacqr_prediction_grid.csv",
+                   fig = "fig11_quantile_surfaces_uacqr_gpboost.png", src = "22_quantile_gpboost.R"))
+  MAPS <- MAPS[intersect(MAP_FAMILIES, names(MAPS))]
+  fg <- out_file("quantile_gp_prediction_grid.csv")                 # the 100 m grid of 20 (= 22)
+  if (!file.exists(fg)) stop("run 20_quantile_gp.R first (grid file missing)")
   g <- read.csv(fg)[, c("X", "Y")]; g$X_km <- g$X / COORD_SCALE; g$Y_km <- g$Y / COORD_SCALE
-  ic <- cal_split(dat_loc, "spatial", 999L)               # calibration = whole 2 km blocks (~25 %)
+  ic <- cal_split(dat_loc, "spatial", 999L)                          # calibration = whole 2 km blocks
   tr <- dat_loc[!ic, ]; ca <- dat_loc[ic, ]
-  pr <- function(gp, d) { p <- predict(gp, gp_coords_pred = feat(d), X_pred = make_X(d),
-                                       predict_var = TRUE, predict_response = FALSE)
-    list(q = as.numeric(p$mu), s = sqrt(pmax(as.numeric(p$var), 1e-12))) }
-  fits <- lapply(c(lo = TAU_LO, hi = TAU_HI), function(tau)
-    fitGPModel(gp_coords = feat(tr), cov_function = "matern", cov_fct_shape = MATERN_SHAPE,
-               X = make_X(tr), y = tr$y_log10, likelihood = QR_LIK, likelihood_additional_param = tau))
-  pc <- lapply(fits, pr, d = ca); pg <- lapply(fits, pr, d = g)
-  t_map <- t_hat(ca$y_log10, pc$lo$q, pc$hi$q, pc$lo$s, pc$hi$s)
-  G <- data.frame(X = g$X, Y = g$Y,
-                  raw_lo_log10 = pg$lo$q, raw_hi_log10 = pg$hi$q, se_lo = pg$lo$s, se_hi = pg$hi$s,
-                  ua_lo_log10 = pg$lo$q - t_map * pg$lo$s, ua_hi_log10 = pg$hi$q + t_map * pg$hi$s, t = t_map)
-  write.csv(G, fu, row.names = FALSE)
+  ## latent quartiles + posterior SDs on calibration rows and grid, per family
+  map_quartiles <- function(fam) {
+    if (fam == "gpboost") {
+      m <- list(ctx = function(tr) list(), Ff = function(d, ctx) feat(d))
+      pq <- gpb_quartiles(m, tr, ca, g)
+      return(list(lo = list(ca = pq$lo$ca, g = pq$lo$te), hi = list(ca = pq$hi$ca, g = pq$hi$te)))
+    }
+    pr <- function(gp, d) { p <- predict(gp, gp_coords_pred = feat(d), X_pred = make_X(d),
+                                         predict_var = TRUE, predict_response = FALSE)
+      list(q = as.numeric(p$mu), s = sqrt(pmax(as.numeric(p$var), 1e-12))) }
+    lapply(c(lo = TAU_LO, hi = TAU_HI), function(tau) {
+      gp <- fitGPModel(gp_coords = feat(tr), cov_function = "matern", cov_fct_shape = MATERN_SHAPE,
+                       X = make_X(tr), y = tr$y_log10, likelihood = QR_LIK, likelihood_additional_param = tau)
+      list(ca = pr(gp, ca), g = pr(gp, g)) })
   }
-  gs <- read.csv(fs)
-  rows <- list(list(lab = "ALD + UA-CQR", lo = G$ua_lo_log10, hi = G$ua_hi_log10),
-               list(lab = "Gauss", lo = gs$lo_log10, hi = gs$hi_log10))
-  gx <- list(G, gs)
-  qlim <- 10^range(unlist(lapply(rows, function(r) c(r$lo, r$hi))), na.rm = TRUE)
-  wlim <- range(unlist(lapply(rows, function(r) r$hi - r$lo)), na.rm = TRUE)
+  for (fam in names(MAPS)) {
+    mp <- MAPS[[fam]]; fu <- out_file(mp$ua); fs <- out_file(mp$gauss)
+    if (!file.exists(fs)) { message("map ", fam, ": ", mp$gauss, " missing -> run ", mp$src, "; skipped")
+      MAPS[[fam]] <- NULL; next }
+    if (file.exists(fu) && !(RUN_CV && fam %in% RUN_FAMILIES)) {
+      G <- read.csv(fu); cat("map", fam, ": redrawn from", basename(fu), "\n")
+    } else {
+      pq <- map_quartiles(fam)
+      t_map <- t_hat(ca$y_log10, pq$lo$ca$q, pq$hi$ca$q, pq$lo$ca$s, pq$hi$ca$s)
+      G <- data.frame(X = g$X, Y = g$Y,
+                      raw_lo_log10 = pq$lo$g$q, raw_hi_log10 = pq$hi$g$q, se_lo = pq$lo$g$s, se_hi = pq$hi$g$s,
+                      ua_lo_log10 = pq$lo$g$q - t_map * pq$lo$g$s, ua_hi_log10 = pq$hi$g$q + t_map * pq$hi$g$s,
+                      t = t_map)
+      write.csv(G, fu, row.names = FALSE)
+    }
+    gs <- read.csv(fs); gs <- gs[match(paste(G$X, G$Y), paste(gs$X, gs$Y)), ]   # same cells, same order
+    MAPS[[fam]]$rows <- list(list(lab = "ALD + UA-CQR", d = G, lo = G$ua_lo_log10, hi = G$ua_hi_log10),
+                             list(lab = mp$gauss_lab, d = gs, lo = gs$lo_log10, hi = gs$hi_log10))
+    MAPS[[fam]]$t <- G$t[1]
+  }
+  ## shared colour scales across all maps drawn here
+  allr <- unlist(lapply(MAPS, `[[`, "rows"), recursive = FALSE)
+  qlim <- 10^range(unlist(lapply(allr, function(r) c(r$lo, r$hi))), na.rm = TRUE)
+  wlim <- range(unlist(lapply(allr, function(r) r$hi - r$lo)), na.rm = TRUE)
   mt <- theme_minimal(base_size = 9) + theme(panel.grid = element_blank(), plot.title = element_text(face = "bold"))
   qmap <- function(d, v, ttl) ggplot(cbind(d[, c("X", "Y")], v = 10^v), aes(X / 1000, Y / 1000, fill = v)) +
     geom_raster() + coord_equal() + labs(title = ttl, x = NULL, y = NULL) + mt +
@@ -253,15 +284,20 @@ if (MAKE_MAP) {
   wmap <- function(d, v, ttl) ggplot(cbind(d[, c("X", "Y")], v = v), aes(X / 1000, Y / 1000, fill = v)) +
     geom_raster() + coord_equal() + labs(title = ttl, x = NULL, y = NULL) + mt +
     scale_fill_viridis_c(option = "magma", name = "width (log10)", limits = wlim)
-  pl <- lapply(seq_along(rows), function(i) { r <- rows[[i]]; d <- gx[[i]]
-    qmap(d, r$lo, paste0(r$lab, ": lower (Q25)")) | qmap(d, r$hi, paste0(r$lab, ": upper (Q75)")) |
-      wmap(d, r$hi - r$lo, paste0(r$lab, ": width")) })
-  p <- (pl[[1]] / pl[[2]]) + plot_layout(guides = "collect") +
-    plot_annotation(title = "50 % intervals, location-only: ALD + uncertainty-aware CQR vs Gauss",
-      subtitle = sprintf("UA-CQR: [Q25 - t*s25, Q75 + t*s75], t = %.2f from spatial calibration blocks; median width UA-CQR %.2f | Gauss %.2f (log10)",
-                         t_map, median(G$ua_hi_log10 - G$ua_lo_log10), median(gs$hi_log10 - gs$lo_log10)),
-      theme = theme(plot.title = element_text(face = "bold", size = 12), plot.subtitle = element_text(size = 9, colour = "grey40")))
-  ggsave(fig_file("fig11_quantile_surfaces_uacqr.png"), p, width = 14, height = 9.2, dpi = 150, bg = "white")
-  cat(sprintf("fig11_quantile_surfaces_uacqr.png written (t = %.2f)\n", t_map))
+  for (fam in names(MAPS)) {
+    mp <- MAPS[[fam]]; rows <- mp$rows
+    pl <- lapply(rows, function(r)
+      qmap(r$d, r$lo, paste0(r$lab, ": lower (Q25)")) | qmap(r$d, r$hi, paste0(r$lab, ": upper (Q75)")) |
+        wmap(r$d, r$hi - r$lo, paste0(r$lab, ": width")))
+    p <- (pl[[1]] / pl[[2]]) + plot_layout(guides = "collect") +
+      plot_annotation(title = sprintf("50 %% intervals, location-only: %s + uncertainty-aware CQR vs %s",
+                                      mp$ald, mp$gauss_lab),
+        subtitle = sprintf("UA-CQR: [Q25 - t*s25, Q75 + t*s75], t = %.2f from spatial calibration blocks; median width UA-CQR %.2f | %s %.2f (log10)",
+                           mp$t, median(rows[[1]]$hi - rows[[1]]$lo), mp$gauss_lab,
+                           median(rows[[2]]$hi - rows[[2]]$lo, na.rm = TRUE)),
+        theme = theme(plot.title = element_text(face = "bold", size = 12), plot.subtitle = element_text(size = 9, colour = "grey40")))
+    ggsave(fig_file(mp$fig), p, width = 14, height = 9.2, dpi = 150, bg = "white")
+    cat(sprintf("%s written (t = %.2f)\n", mp$fig, mp$t))
+  }
 }
 cat(sprintf("\nDone in %.1f min -> %s\n", as.numeric(difftime(Sys.time(), t0, units = "mins")), OUT_DIR))

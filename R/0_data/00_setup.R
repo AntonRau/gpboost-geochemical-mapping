@@ -48,7 +48,7 @@ RES_ROOT <- file.path(OUT_DIR, "results")
 FIG_ROOT <- file.path(OUT_DIR, "figures")
 RES_GROUPS <- c(
   "3_elements"   = "^elements_|_elements_config\\.rds$",
-  "5_conformal"  = "^quantile_gp_uacqr_",
+  "5_conformal"  = "_uacqr_",
   "2_quantile"   = "^quantile_",
   "4_spatial_cv" = "^spatial_cv_",
   "1_mean"       = "^(gp_|idw_|gpboost_|model_shape_sources)")
