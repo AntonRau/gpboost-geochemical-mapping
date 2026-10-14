@@ -43,8 +43,10 @@
 ## Maps (MAKE_MAP): ALD + uncertainty-aware CQR vs Gauss, 2 x 3, for the quantile GP, GPBoost and
 ## GPBoost + cov (fitted on all localities except the spatial calibration blocks, t from those blocks;
 ## shared colour scales; see the map section). The raw ALD bounds stay in the grid CSVs.
-## RUN_CV = FALSE skips the cross-validation and only draws the maps. RUN_CV, RUN_FAMILIES and
-## MAP_FAMILIES can be set before source(); they apply to that run only (removed at the end).
+## RUN_CV = FALSE skips the cross-validation and only draws the maps. N_WORKERS > 1 runs the
+## model x fold jobs in parallel (single-threaded gpboost per worker; progress in
+## results/5_conformal/quantile_uacqr_progress.log). RUN_CV, RUN_FAMILIES, MAP_FAMILIES and
+## N_WORKERS can be set before source(); they apply to that run only (removed at the end).
 ## MAP_FAMILIES (default all) selects the maps: any of "gp", "gpboost", "gpboost_cov".
 ##
 ## Outputs: quantile_gp_uacqr_heldout_predictions.csv (one row per model x scheme x method x point)
@@ -73,6 +75,7 @@ NU_MIN      <- 0.1            # estimated nu below this is raised to NU_MIN (a n
                               #   in 22); every estimate and clamp is logged in quantile_gpboost_uacqr_shape.csv
 QGB_PARAMS  <- list(learning_rate = 0.05, max_depth = 3L, min_data_in_leaf = 20L, num_leaves = 7L,
                     verbose = -1L, train_gp_model_cov_pars = FALSE)    # GP covariance held fixed
+if (!exists("N_WORKERS")) N_WORKERS <- 1L   # > 1: folds in parallel (e.g. N_WORKERS <- parallel::detectCores() - 1)
 if (!exists("RUN_CV")) RUN_CV <- TRUE   # FALSE: skip the CV (uses the existing CSVs) and only redraw the map
 if (!exists("QR_LIK")) QR_LIK <- "quantile_regression_tkc"
 cat(sprintf("UA-CQR for the ALD quantile GP | likelihood = %s | calibration share %.0f %%\n",
@@ -238,15 +241,40 @@ fit_pred <- function(m, fo) {
 ## ---- run all folds ------------------------------------------------------------------------
 t0 <- Sys.time()
 if (RUN_CV) {
-res <- list()
-for (m in MODELS) for (fo in OUTER) {
-  res[[length(res) + 1]] <- tryCatch(fit_pred(m, fo), error = function(e) {
-    message(sprintf("  %s %s rep %d FAILED: %s", m$name, fo$scheme, as.integer(fo$rep), conditionMessage(e)))
-    NULL })
-  cat(sprintf("  %-24s %-7s rep %2d done (%.1f min)\n", m$name, fo$scheme, as.integer(fo$rep),
-              as.numeric(difftime(Sys.time(), t0, units = "mins"))))
+## one job = one model x one outer fold; returns its predictions + its nu-log rows
+JOBS <- expand.grid(f = seq_along(OUTER), m = seq_along(MODELS))
+run_job <- function(i) {
+  SHAPE_LOG <<- data.frame()
+  m <- MODELS[[JOBS$m[i]]]; fo <- OUTER[[JOBS$f[i]]]; t1 <- Sys.time()
+  r <- tryCatch(fit_pred(m, fo), error = function(e) structure(conditionMessage(e), class = "failed"))
+  msg <- sprintf("  %-34s %-7s rep %2d %s (%.1f min)", m$name, fo$scheme, as.integer(fo$rep),
+                 if (inherits(r, "failed")) paste("FAILED:", r) else "done",
+                 as.numeric(difftime(Sys.time(), t1, units = "mins")))
+  list(P = if (inherits(r, "failed")) NULL else r, log = SHAPE_LOG, msg = msg)
 }
-P <- do.call(rbind, res)
+if (N_WORKERS > 1) {
+  ## parallel over jobs (PSOCK cluster, works on Windows). Every worker runs gpboost single-threaded
+  ## (OMP_NUM_THREADS = 1, num_threads = 1): no oversubscription, and run-to-run reproducible fits.
+  library(parallel)
+  plog <- out_file("quantile_uacqr_progress.log"); cat("", file = plog)
+  cat(sprintf("%d jobs on %d workers -- progress in %s\n", nrow(JOBS), N_WORKERS, plog))
+  cl <- makeCluster(N_WORKERS)
+  res <- tryCatch({
+    root <- getwd()
+    clusterCall(cl, function(root) { Sys.setenv(OMP_NUM_THREADS = "1"); setwd(root)
+      suppressMessages(suppressWarnings(capture.output(source("R/0_data/02_load_data.R")))); invisible(NULL) }, root)
+    QGB_PARAMS$num_threads <- 1L
+    clusterExport(cl, setdiff(ls(globalenv(), all.names = TRUE), c("cl", ".Random.seed")))
+    parLapplyLB(cl, seq_len(nrow(JOBS)), function(i) { out <- run_job(i)
+      cat(out$msg, "\n", file = plog, append = TRUE); out })
+  }, finally = stopCluster(cl))
+  for (r in res) cat(r$msg, "\n")
+} else {
+  res <- lapply(seq_len(nrow(JOBS)), function(i) { out <- run_job(i); cat(out$msg, "\n"); out })
+}
+SHAPE_LOG <- do.call(rbind, c(list(data.frame()), lapply(res, `[[`, "log")))
+P <- do.call(rbind, lapply(res, `[[`, "P"))
+cat(sprintf("CV done in %.1f min\n", as.numeric(difftime(Sys.time(), t0, units = "mins"))))
 fp <- out_file("quantile_gp_uacqr_heldout_predictions.csv")
 if (file.exists(fp)) {                        # keep the rows of models not refitted in this run
   P0 <- read.csv(fp); P <- rbind(P0[!P0$model %in% vapply(MODELS, `[[`, "", "name"), names(P)], P)
@@ -382,5 +410,5 @@ if (MAKE_MAP) {
 cat(sprintf("\nDone in %.1f min -> %s\n", as.numeric(difftime(Sys.time(), t0, units = "mins")), OUT_DIR))
 ## switches set before source() apply to this run only: drop them so the next source() or
 ## run_all.R uses the defaults again (a leftover RUN_CV <- FALSE would silently skip the CV)
-suppressWarnings(rm(list = intersect(c("RUN_CV", "RUN_FAMILIES", "MAP_FAMILIES"), ls(globalenv())),
+suppressWarnings(rm(list = intersect(c("RUN_CV", "RUN_FAMILIES", "MAP_FAMILIES", "N_WORKERS"), ls(globalenv())),
                     envir = globalenv()))
