@@ -1,5 +1,5 @@
 ## 50_quantile_uacqr.R -- uncertainty-aware conformal intervals for the ALD quantile GP
-## and the ALD quantile GPBoost (location only and + terrain/Sentinel covariates).
+## and the ALD quantile GPBoost (location only, + terrain/Sentinel covariates, + co-located elements).
 ##
 ## Why: the raw ALD interval [q25(x), q75(x)] is built from the two predicted quartiles only. Far
 ## from data both fall back to their intercepts and ignore the GP's uncertainty, so the interval
@@ -26,8 +26,15 @@
 ## tuned: tuning on the calibration rows would break the conformal split). s = posterior SD of the
 ## GP part only (the trees carry no uncertainty), so UA-CQR widens where the GP is uncertain.
 ##
-## RUN_FAMILIES selects what is (re)fitted, e.g. RUN_FAMILIES <- "gpboost" before source() adds the
-## GPBoost rows to the existing CSVs without refitting the GP models.
+## Co-located elements (INCLUDE_ELEMENTS, family "elements"): the ALD counterparts of 30 --
+##   Quantile GP + elements (ALD)      intercept + standardised log10 elements (as GP + elements in 30)
+##   Quantile GPBoost + elements (ALD) trees on coordinates + raw elements (as GPBoost + elements in 30)
+## The elements are known at every held-out point (CV only, no map); for them spatial CV means
+## "far from other samples", not unsampled ground.
+##
+## RUN_FAMILIES selects what is (re)fitted: "gp", "gpboost" (location + cov) and / or "elements";
+## e.g. RUN_FAMILIES <- "elements" before source() adds the element rows to the existing CSVs
+## without refitting the other models.
 ##
 ## Evaluation: same outer folds, pooled metrics and log10 scale as 20 / 21 / 40. The ALD GPs are fitted
 ## on the proper-training part only (75 % of each outer training set), so the "raw ALD" row here differs
@@ -48,6 +55,7 @@
 source("R/0_data/02_load_data.R")
 source("functions/gp_helpers.R")
 source("functions/covariates.R")
+source("functions/elements.R")
 
 TAU_LO <- 0.25; TAU_HI <- 0.75; NOMINAL <- TAU_HI - TAU_LO
 Q_RANDOM_REPS <- 10L          # = 20 / 21 / 40 (quantile models use the first 10 random folds)
@@ -56,7 +64,8 @@ CAL_BLOCK_KM  <- 2            # calibration blocks for spatial outer folds (= BL
 INCLUDE_COV   <- TRUE         # also the quantile GP + terrain + Sentinel (= 21)
 MAKE_MAP      <- TRUE         # grid surfaces + fig11_quantile_surfaces_uacqr.png (location-only model)
 INCLUDE_GPBOOST <- TRUE       # also the ALD quantile GPBoost (+ cov if INCLUDE_COV)
-if (!exists("RUN_FAMILIES")) RUN_FAMILIES <- c("gp", "gpboost")   # model families (re)fitted in this run
+INCLUDE_ELEMENTS <- TRUE      # also the ALD quantile GP / GPBoost with the co-located elements (family "elements")
+if (!exists("RUN_FAMILIES")) RUN_FAMILIES <- c("gp", "gpboost", "elements")   # model families (re)fitted in this run
 QGB_NROUNDS <- 30L            # quantile GPBoost: boosting rounds (= 22/23)
 QGB_SHAPE   <- "estimate"     # quantile GPBoost Matern smoothness nu: "estimate" (matern_estimate_shape in the
                               #   one-off ALD GP g0, then held fixed while boosting) | "fixed" (nu = MATERN_SHAPE)
@@ -88,7 +97,18 @@ if (INCLUDE_GPBOOST) {          # booster features: ctx() fitted on the proper t
     fam = "gpboost", dat = dat_cov, ctx = function(tr) gpb_feat_ctx(tr, "pca", 3L),
     Ff = function(d, ctx) gpb_feat(d, ctx, "pca"))))
 }
-MODELS <- Filter(function(m) m$fam %in% RUN_FAMILIES, MODELS)
+if (INCLUDE_ELEMENTS && file.exists(RAW_CSV)) {   # elements as in 30 (functions/elements.R)
+  EL <- elements_data(model)
+  X_el <- function(tr, te_list) { st <- EL$lin_stats(tr)
+    c(list(tr = EL$Xlin(tr, st)), lapply(te_list, function(d) EL$Xlin(d, st))) }
+  MODELS <- c(MODELS, list(
+    list(name = "Quantile GP + elements (ALD)", grp = "el", fam = "gp", run = "elements",
+         dat = EL$me, Xf = X_el),
+    list(name = "Quantile GPBoost + elements (ALD)", grp = "el", fam = "gpboost", run = "elements",
+         dat = EL$me, ctx = function(tr) list(), Ff = function(d, ctx) EL$ftree(d))))
+}
+## family used by RUN_FAMILIES: "elements" for the element models, else the model type
+MODELS <- Filter(function(m) (if (is.null(m$run)) m$fam else m$run) %in% RUN_FAMILIES, MODELS)
 cat("models:", paste(vapply(MODELS, `[[`, "", "name"), collapse = " | "), "\n")
 
 ## ---- outer folds -----------------------------------------------------------------------------
