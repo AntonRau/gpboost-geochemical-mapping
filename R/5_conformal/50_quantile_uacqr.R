@@ -45,7 +45,9 @@
 ## shared colour scales; see the map section). The raw ALD bounds stay in the grid CSVs.
 ## RUN_CV = FALSE skips the cross-validation and only draws the maps. N_WORKERS > 1 runs the
 ## model x fold jobs in parallel (single-threaded gpboost per worker; progress in
-## results/5_conformal/quantile_uacqr_progress.log). RUN_CV, RUN_FAMILIES, MAP_FAMILIES and
+## results/5_conformal/quantile_uacqr_progress.log; a crashed worker only costs its job). Finished
+## jobs are cached in results/5_conformal/_jobs_<settings>/ until the run completes, so an aborted
+## run resumes. RUN_CV, RUN_FAMILIES, MAP_FAMILIES and
 ## N_WORKERS can be set before source(); they apply to that run only (removed at the end).
 ## MAP_FAMILIES (default all) selects the maps: any of "gp", "gpboost", "gpboost_cov".
 ##
@@ -71,8 +73,10 @@ if (!exists("RUN_FAMILIES")) RUN_FAMILIES <- c("gp", "gpboost", "elements")   # 
 QGB_NROUNDS <- 30L            # quantile GPBoost: boosting rounds (= 22/23)
 QGB_SHAPE   <- "estimate"     # quantile GPBoost Matern smoothness nu: "estimate" (matern_estimate_shape in the
                               #   one-off ALD GP g0, then held fixed while boosting) | "fixed" (nu = MATERN_SHAPE)
-NU_MIN      <- 0.1            # estimated nu below this is raised to NU_MIN (a near-zero nu made gpboost crash
-                              #   in 22); every estimate and clamp is logged in quantile_gpboost_uacqr_shape.csv
+NU_RANGE    <- c(0.5, 2.5)    # the estimated nu is clamped to this range (a near-zero nu crashed gpboost in 22)
+QGB_SNAP_NU <- TRUE           # ... and snapped to the nearest half-integer (0.5 / 1.5 / 2.5): closed-form Matern
+                              #   kernels; any other nu needs the Bessel kernel, which is slow and rebuilt every
+                              #   boosting round. nu_hat (raw) and nu_used are logged in quantile_gpboost_uacqr_shape.csv
 QGB_PARAMS  <- list(learning_rate = 0.05, max_depth = 3L, min_data_in_leaf = 20L, num_leaves = 7L,
                     verbose = -1L, train_gp_model_cov_pars = FALSE)    # GP covariance held fixed
 if (!exists("N_WORKERS")) N_WORKERS <- 1L   # > 1: folds in parallel (e.g. N_WORKERS <- parallel::detectCores() - 1)
@@ -164,8 +168,9 @@ gp_quartiles <- function(m, tr, ca, te) {
 ## q = trees + GP posterior mean (latent), s = posterior SD of the GP part.
 ## QGB_SHAPE = "estimate": g0 uses cov_function = "matern_estimate_shape", so variance, range AND the
 ## smoothness nu are estimated once; the booster's GP is then a Matern with that nu (cov_fct_shape),
-## held fixed together with variance and range (train_gp_model_cov_pars = FALSE). If the shape
-## estimate fails, the fold falls back to nu = MATERN_SHAPE (logged as "fallback").
+## held fixed together with variance and range (train_gp_model_cov_pars = FALSE); nu is clamped to
+## NU_RANGE and (QGB_SNAP_NU) snapped to the nearest half-integer. If the shape estimate fails, the
+## fold falls back to nu = MATERN_SHAPE (logged as "fallback").
 SHAPE_LOG <- data.frame()
 gpb_quartiles <- function(m, tr, ca, te, tag = list(model = m$name, scheme = NA, rep = NA)) {
   ctx <- m$ctx(tr)
@@ -177,6 +182,8 @@ gpb_quartiles <- function(m, tr, ca, te, tag = list(model = m$name, scheme = NA,
       do.call(fitGPModel, args)
     }
     nu_hat <- NA_real_; status <- "fixed"; nu <- MATERN_SHAPE
+    use_nu <- function(h) { v <- min(max(h, NU_RANGE[1]), NU_RANGE[2])
+      if (QGB_SNAP_NU) c(0.5, 1.5, 2.5)[which.min(abs(c(0.5, 1.5, 2.5) - v))] else v }
     g0 <- NULL
     if (QGB_SHAPE == "estimate") {
       g0 <- tryCatch(fit_g0("matern_estimate_shape"), error = function(e) NULL)
@@ -184,7 +191,7 @@ gpb_quartiles <- function(m, tr, ca, te, tag = list(model = m$name, scheme = NA,
       if (is.matrix(cp)) cp <- cp[1, ]
       nu_hat <- if (!is.null(cp)) as.numeric(cp[grepl("shape|smooth", names(cp), ignore.case = TRUE)][1]) else NA_real_
       if (is.finite(nu_hat)) {
-        nu <- max(nu_hat, NU_MIN); status <- if (nu_hat < NU_MIN) "clamped" else "estimated"
+        nu <- use_nu(nu_hat); status <- "estimated"
         cp <- as.numeric(cp[!grepl("shape|smooth", names(cp), ignore.case = TRUE)])      # variance, range
       } else { g0 <- NULL; status <- "fallback" }
     }
@@ -213,8 +220,9 @@ write_shape_log <- function() if (nrow(SHAPE_LOG)) {
     L <- rbind(L0[!paste(L0$model, L0$scheme) %in% paste(L$model, L$scheme), names(L)], L) }
   write.csv(L, f, row.names = FALSE)
   s <- L[L$scheme %in% unique(SHAPE_LOG$scheme), ]
-  cat(sprintf("quantile GPBoost nu (QGB_SHAPE = %s): median %.2f, range %.2f-%.2f | %s\n", QGB_SHAPE,
-      median(s$nu_used), min(s$nu_used), max(s$nu_used),
+  cat(sprintf("quantile GPBoost nu (QGB_SHAPE = %s): raw estimate median %.2f (range %.2f-%.2f); nu used: %s | %s\n",
+      QGB_SHAPE, median(s$nu_hat, na.rm = TRUE), min(s$nu_hat, na.rm = TRUE), max(s$nu_hat, na.rm = TRUE),
+      paste(names(table(s$nu_used)), table(s$nu_used), sep = " x", collapse = ", "),
       paste(names(table(s$status)), table(s$status), sep = " ", collapse = ", ")))
 }
 
@@ -241,7 +249,9 @@ fit_pred <- function(m, fo) {
 ## ---- run all folds ------------------------------------------------------------------------
 t0 <- Sys.time()
 if (RUN_CV) {
-## one job = one model x one outer fold; returns its predictions + its nu-log rows
+## one job = one model x one outer fold; returns its predictions + its nu-log rows.
+## Every finished job is saved in JOB_DIR (named after the settings), so an aborted or crashed run
+## resumes where it stopped; the folder is removed when all jobs are done.
 JOBS <- expand.grid(f = seq_along(OUTER), m = seq_along(MODELS))
 run_job <- function(i) {
   SHAPE_LOG <<- data.frame()
@@ -252,26 +262,62 @@ run_job <- function(i) {
                  as.numeric(difftime(Sys.time(), t1, units = "mins")))
   list(P = if (inherits(r, "failed")) NULL else r, log = SHAPE_LOG, msg = msg)
 }
+settings_id <- function() { f <- tempfile(); writeLines(c(QR_LIK, QGB_SHAPE, QGB_SNAP_NU, NU_RANGE, QGB_NROUNDS,
+  unlist(QGB_PARAMS[c("learning_rate", "max_depth", "num_leaves", "min_data_in_leaf")]), CAL_FRAC, CAL_BLOCK_KM,
+  TAU_LO, TAU_HI, Q_RANDOM_REPS), f); substr(unname(tools::md5sum(f)), 1, 8) }
+JOB_DIR <- file.path(dirname(out_file("quantile_gp_uacqr_metrics.csv")), paste0("_jobs_", settings_id()))
+dir.create(JOB_DIR, showWarnings = FALSE, recursive = TRUE)
+job_file <- function(i) file.path(JOB_DIR, sprintf("%s_%s_rep%02d.rds",
+  gsub("[^A-Za-z0-9]+", "_", MODELS[[JOBS$m[i]]]$name), OUTER[[JOBS$f[i]]]$scheme, as.integer(OUTER[[JOBS$f[i]]]$rep)))
+job_marker <- function(i) sub("\\.rds$", ".started", job_file(i))
+run_job_cached <- function(i, plog = NULL) {          # marker while running -> result file when done
+  f <- job_file(i); if (file.exists(f)) return(readRDS(f))
+  cat("", file = job_marker(i)); out <- run_job(i); saveRDS(out, f); unlink(job_marker(i))
+  if (!is.null(plog)) cat(out$msg, "\n", file = plog, append = TRUE)
+  out
+}
+todo <- function() which(!file.exists(vapply(seq_len(nrow(JOBS)), job_file, "")))
+n_cached <- nrow(JOBS) - length(todo())
+if (n_cached) cat(sprintf("%d of %d jobs already done (resumed from %s)\n", n_cached, nrow(JOBS), basename(JOB_DIR)))
 if (N_WORKERS > 1) {
   ## parallel over jobs (PSOCK cluster, works on Windows). Every worker runs gpboost single-threaded
   ## (OMP_NUM_THREADS = 1, num_threads = 1): no oversubscription, and run-to-run reproducible fits.
+  ## A crashed worker (R process killed by a C++ error) takes the whole cluster down; the loop then
+  ## starts a fresh cluster for the remaining jobs. A job whose R process died twice is skipped.
   library(parallel)
-  plog <- out_file("quantile_uacqr_progress.log"); cat("", file = plog)
-  cat(sprintf("%d jobs on %d workers -- progress in %s\n", nrow(JOBS), N_WORKERS, plog))
-  cl <- makeCluster(N_WORKERS)
-  res <- tryCatch({
-    root <- getwd()
-    clusterCall(cl, function(root) { Sys.setenv(OMP_NUM_THREADS = "1"); setwd(root)
-      suppressMessages(suppressWarnings(capture.output(source("R/0_data/02_load_data.R")))); invisible(NULL) }, root)
-    QGB_PARAMS$num_threads <- 1L
-    clusterExport(cl, setdiff(ls(globalenv(), all.names = TRUE), c("cl", ".Random.seed")))
-    parLapplyLB(cl, seq_len(nrow(JOBS)), function(i) { out <- run_job(i)
-      cat(out$msg, "\n", file = plog, append = TRUE); out })
-  }, finally = stopCluster(cl))
+  plog <- out_file("quantile_uacqr_progress.log")
+  cat(sprintf("%s\n", format(Sys.time())), file = plog, append = n_cached > 0)
+  cat(sprintf("%d jobs on %d workers -- progress in %s\n", length(todo()), N_WORKERS, plog))
+  QGB_PARAMS$num_threads <- 1L
+  attempts <- integer(nrow(JOBS)); round <- 0L
+  while (length(jobs <- setdiff(todo(), which(attempts >= 2))) && round < 25L) {
+    round <- round + 1L
+    cl <- makeCluster(min(N_WORKERS, length(jobs)))
+    ok <- tryCatch({
+      root <- getwd()
+      clusterCall(cl, function(root) { Sys.setenv(OMP_NUM_THREADS = "1"); setwd(root)
+        suppressMessages(suppressWarnings(capture.output(source("R/0_data/02_load_data.R")))); invisible(NULL) }, root)
+      clusterExport(cl, setdiff(ls(globalenv(), all.names = TRUE), c("cl", ".Random.seed")))
+      parLapplyLB(cl, jobs, function(i) { run_job_cached(i, plog); NULL }); TRUE
+    }, error = function(e) { message("cluster stopped (", conditionMessage(e), ")"); FALSE },
+       finally = try(stopCluster(cl), silent = TRUE))
+    if (!ok) {                                        # jobs that were running when the cluster died
+      died <- jobs[file.exists(vapply(jobs, job_marker, "")) & !file.exists(vapply(jobs, job_file, ""))]
+      attempts[died] <- attempts[died] + 1L
+      for (i in died) { unlink(job_marker(i)); if (attempts[i] >= 2) {
+        cat(sprintf("  %-34s %-7s rep %2d CRASHED twice (R process died) -> skipped\n", MODELS[[JOBS$m[i]]]$name,
+                    OUTER[[JOBS$f[i]]]$scheme, as.integer(OUTER[[JOBS$f[i]]]$rep)), file = plog, append = TRUE) } }
+      cat(sprintf("  restarting the cluster for %d remaining job(s)\n", length(setdiff(todo(), which(attempts >= 2)))))
+    }
+  }
+  res <- lapply(seq_len(nrow(JOBS)), function(i) if (file.exists(job_file(i))) readRDS(job_file(i)) else
+    list(P = NULL, log = data.frame(), msg = sprintf("  %-34s %-7s rep %2d CRASHED (R process died twice)",
+      MODELS[[JOBS$m[i]]]$name, OUTER[[JOBS$f[i]]]$scheme, as.integer(OUTER[[JOBS$f[i]]]$rep))))
   for (r in res) cat(r$msg, "\n")
 } else {
-  res <- lapply(seq_len(nrow(JOBS)), function(i) { out <- run_job(i); cat(out$msg, "\n"); out })
+  res <- lapply(seq_len(nrow(JOBS)), function(i) { out <- run_job_cached(i); cat(out$msg, "\n"); out })
 }
+unlink(JOB_DIR, recursive = TRUE)
 SHAPE_LOG <- do.call(rbind, c(list(data.frame()), lapply(res, `[[`, "log")))
 P <- do.call(rbind, lapply(res, `[[`, "P"))
 cat(sprintf("CV done in %.1f min\n", as.numeric(difftime(Sys.time(), t0, units = "mins"))))
