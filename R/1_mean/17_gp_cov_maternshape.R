@@ -1,7 +1,7 @@
 ## 17_gp_cov_maternshape.R -- GP + terrain + Sentinel (linear mean) with the Matern smoothness
 ## nu ESTIMATED (cov_function = "matern_estimate_shape") instead of fixed at 3/2.
 ## Counterpart of 14 (location-only GP, estimated shape) for the covariate model of 16:
-## same 20 random folds, same covariates, standardisation fit on each TRAINING fold only.
+## same random 10-fold CV, same covariates, standardisation fit on each TRAINING fold only.
 ##   y = X beta + f(coords) + eps,  f ~ Matern(nu estimated)
 ##
 ## Outputs: gp_cov_maternshape_heldout_predictions.csv  (-> 61 bars, Results 1 chart)
@@ -26,7 +26,7 @@ nu_est <- as.numeric(cpv[grepl("shape|smooth", names(cpv), ignore.case = TRUE)][
 record_shape("gpcovest", "estimated", nu_est)
 cat(sprintf("estimated nu = %.3f (GP + cov in 16 uses nu = %.1f)\n", nu_est, MATERN_SHAPE))
 
-## ---- CV on the same 20 random folds as 16 ------------------------------------------
+## ---- CV on the same random 10-fold CV as 16 ------------------------------------------
 random_splits <- splits[splits$scheme == "random", ]
 pred_all <- data.frame()
 for (r in sort(unique(random_splits$rep_id))) {

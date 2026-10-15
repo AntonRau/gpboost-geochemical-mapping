@@ -1,7 +1,7 @@
 ## 22_quantile_gpboost.R -- QUANTILE regression with GPBoost: boosted trees on the
 ## coordinates (nonlinear spatial trend) + Matern GP, with the asymmetric-Laplace
 ## likelihood. A BOOSTED mean (like 15) x a QUANTILE likelihood (like 20).
-## Location-only, same 20 random folds.
+## Location-only, same random 10-fold CV.
 ##
 ## When a gp_model is supplied, gpboost() takes the loss FROM the gp_model's likelihood
 ## -- so likelihood="quantile_regression" on the GPModel and NO `objective` in params.
@@ -48,8 +48,7 @@ TAU_LO <- 0.25; TAU_HI <- 0.75   # median (tau = 0.5) dropped: no insight, and 1
 NOMINAL <- TAU_HI - TAU_LO
 TAUS <- c(lo = TAU_LO, hi = TAU_HI)
 NROUNDS <- 30L                # boosting rounds (was 50; 30 is plenty for this exploratory model)
-CV_REPS <- 10L                # number of random folds to use here (of the 20); lower = faster.
-                              #   Pooled metrics still valid with fewer folds; raise to 20 to match.
+CV_REPS <- 10L                # number of random folds to use (of 10 = all); lower = faster.
 FREEZE_COV    <- TRUE         # don't re-estimate the GP cov each boosting round (key speed fix)
 SEED_COV_PARS <- TRUE        # TRUE = also seed the frozen cov (variance,range) with a one-off
                               #   per-tau estimate via set_optim_params. Default FALSE uses

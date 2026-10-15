@@ -3,7 +3,9 @@
 ##
 ## Goal: predict copper (Cu, ppm) in the Golconda quadrangle; does GPBoost (boosted trees + Matern
 ## GP) beat a plain GP / IDW, and how well do the models quantify uncertainty? Every model is
-## scored on the SAME folds (20 random 80/20 folds; quantile models use the first 10).
+## scored on the SAME folds: random 10-fold CV (interpolation) and k-means 10-fold CV (one cluster
+## of the coordinates held out per fold = extrapolation), functions/cv_folds.R. Everything estimated
+## inside a fold (nested tuning, conformal calibration) uses inner folds of the SAME scheme.
 ##
 ## The pipeline runs stage by stage; the folders of R/ are the stages, numbered in run order:
 ##
@@ -20,19 +22,20 @@
 ##   2_quantile    20_quantile_gp / 21_quantile_gp_cov          ALD quantile GP (+ Gauss reference)
 ##                 22_quantile_gpboost / 23_quantile_gpboost_cov quantile GPBoost (Gaussian quantiles)
 ##   3_elements    30_elements              Cu from co-located E-spec elements (CV only, no map)
-##   4_spatial_cv  40_spatial_cv            spatial block CV vs random CV for all models
+##   4_kmeans_cv   40_kmeans_cv             k-means CV vs random CV for all models
 ##   5_conformal   50_quantile_uacqr        conformal calibration (CQR / uncertainty-aware CQR) of
-##                                          the ALD quantile GP and GPBoost; needs 20 and 40
+##                                          the ALD quantile GP and GPBoost; needs 20
 ##   6_figures     60_gp_maps / 61_diagnostics / 62_geologic_validation   all figures (read results only)
 ##
 ## Not in the pipeline: R/tools/nested_prefill.R (parallel pre-tuning of the nested-CV cache) and
-## R/archive/ (cv_sentinel_mean.R, gp_kernelcov_ard.R; the latter runs only with RUN_ARD <- TRUE).
+## R/archive/ (cv_sentinel_mean.R, gp_kernelcov_ard.R, spatial_folds.R = the former block CV;
+## gp_kernelcov_ard.R runs only with RUN_ARD <- TRUE).
 ## Outputs: output/results/<stage>/ (CSV, RDS) and output/figures/<stage>/ (PNG), see 00_setup.R.
 
 ## Toggles (stages that can be skipped):
 RUN_COV_MODELS <- TRUE    # FALSE -> skip 03 + the covariate models 16/17/18/21/23 (03 needs 'terra')
 RUN_ELEMENTS   <- TRUE    # FALSE -> skip 3_elements
-RUN_SPATIAL_CV <- TRUE    # FALSE -> skip 4_spatial_cv and 5_conformal (50 needs the spatial folds of 40)
+RUN_KMEANS_CV  <- TRUE    # FALSE -> skip 4_kmeans_cv and 5_conformal
 RUN_FIGURES    <- TRUE    # FALSE -> skip 6_figures
 RUN_GEOVALID   <- TRUE    # FALSE -> skip 62_geologic_validation (needs sf + the interpretation shapefiles)
 
@@ -91,9 +94,9 @@ if (RUN_COV_MODELS) {
 ## 3  co-located elements
 if (RUN_ELEMENTS)
   run_step("R/3_elements/30_elements.R",        "30  Cu from co-located elements (CV only)")
-## 4  spatial CV, 5  conformal calibration
-if (RUN_SPATIAL_CV) {
-  run_step("R/4_spatial_cv/40_spatial_cv.R",    "40  Spatial block CV vs random CV")
+## 4  k-means CV, 5  conformal calibration
+if (RUN_KMEANS_CV) {
+  run_step("R/4_kmeans_cv/40_kmeans_cv.R",      "40  k-means CV vs random CV")
   run_step("R/5_conformal/50_quantile_uacqr.R", "50  ALD quantile GP / GPBoost: raw vs CQR vs UA-CQR")
 }
 ## 6  figures

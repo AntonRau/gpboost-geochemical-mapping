@@ -1,7 +1,7 @@
 ## 20_quantile_gp.R -- quantile-regression GP ALONGSIDE the Gaussian GP.
 ## Spatial GP with the asymmetric-Laplace likelihood (Fisher-Laplace inference of
 ## Nava & Sigrist 2026, arXiv:2605.21197 -- what GPBoost's likelihood="quantile_regression"
-## implements). Intercept mean, same 20 random folds.
+## implements). Intercept mean, same random 10-fold CV.
 ##
 ## KERNEL: fixed Matern (cov_function="matern"), smoothness set by SHAPE_SOURCE below.
 ##   "fixed_32"          -> nu = 3/2 (MATERN_SHAPE); like-for-like with the Gaussian GP + IDW.
@@ -40,7 +40,7 @@ source("functions/gp_helpers.R")
 TAU_LO <- 0.25; TAU_HI <- 0.75                   # median (tau = 0.5) dropped
 NOMINAL <- TAU_HI - TAU_LO                       # 0.50 central-interval coverage
 TAUS <- c(lo = TAU_LO, hi = TAU_HI)
-CV_REPS <- 10L               # random-holdout repeats to use (of 20); matched to the quantile
+CV_REPS <- 10L               # random folds to use (of 10 = all); matched to the quantile
                              #   GPBoost (22/23) so the pinball comparison is on the SAME folds.
 SHAPE_SOURCE <- "fixed_32"   # "fixed_32" (nu = 3/2) | "gaussian_estimate" (see gp_helpers)
 RUN_GAUSS_REF <- TRUE        # also write the "GP + Gauss" reference quantiles (fast: 1 Gaussian fit/fold)
@@ -124,12 +124,12 @@ cov_tbl <- data.frame(
   quantity  = c("P(y <= Q0.25)", "P(y <= Q0.75)", "interval [Q0.25,Q0.75]"),
   nominal   = nom, empirical = round(emp, 3),
   coverage_error = round(emp - nom, 3),
-  mc_se = round(sqrt(emp * (1 - emp) / n_ev), 3))          # rough (held-out events overlap)
+  mc_se = round(sqrt(emp * (1 - emp) / n_ev), 3))          # rough (errors are spatially correlated)
 write.csv(cov_tbl, out_file("quantile_gp_coverage.csv"), row.names = FALSE)
 cat("\n== TABLE: coverage vs nominal (pooled over", n_ev, "hold-out events) ==\n")
 print(cov_tbl, row.names = FALSE)
 cat("  coverage_error = empirical - nominal; near 0 = calibrated. mc_se is an approximate\n")
-cat("  binomial guide only (repeated localities across folds are not independent).\n")
+cat("  binomial guide only (held-out errors of neighbouring localities are correlated).\n")
 
 ## ---- grid surfaces: quantiles + posterior SE + IQR ------------------------
 source("functions/build_grid.R")

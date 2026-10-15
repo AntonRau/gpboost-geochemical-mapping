@@ -8,9 +8,13 @@ fixed-effects mean** — fitted with [GPBoost](https://github.com/fabsig/GPBoost
 y = X β + f(s) + ε ,   f ~ GP(0, Matérn) ,   ε ~ N(0, τ²)
 ```
 
-It reuses the exact cross-validation folds of the earlier IDW demo, so the GP is
-directly comparable to that baseline — and additionally delivers **predictive
-variance**, which IDW cannot.
+Every model is scored on the same folds (`functions/cv_folds.R`): **random 10-fold CV**
+(interpolation) and **k-means 10-fold CV** (k-means on the coordinates into 10 clusters, one
+cluster held out per fold = extrapolation into areas without training data). Everything
+estimated inside a fold — nested hyperparameter tuning, out-of-fold residuals and the conformal
+calibration split — uses inner folds of the **same scheme** (random inside random, k-means
+clusters of the training data inside k-means). `10_idw.R` still checks once that the native IDW
+reproduces the IDW demo on the demo's own 80/20 splits.
 
 ## Layout
 
@@ -30,7 +34,7 @@ R/
   1_mean/                      # mean prediction of log10 Cu (Results 1)
     10_idw.R                   # native IDW baseline (reproduces the demo) + grid
     11_gp_fit.R                # GP (Matérn 3/2) on all localities -> covariance parameters + β
-    12_gp_cv.R                 # GP on the 20 random folds
+    12_gp_cv.R                 # GP on the random 10-fold CV
     13_gp_grid.R               # GP prediction + SD on the 100 m grid
     14_gp_maternshape.R        # GP with estimated Matérn smoothness ν
     15_gpboost.R               # GPBoost: boosted trees on the coordinates + Matérn GP (nested CV)
@@ -44,11 +48,11 @@ R/
     23_quantile_gpboost_cov.R  # same + covariates
   3_elements/
     30_elements.R              # Cu from co-located E-spec elements: GP+linear vs boosting vs GPBoost (CV only)
-  4_spatial_cv/
-    40_spatial_cv.R            # spatially buffered block CV vs random CV, all mean + quantile models
+  4_kmeans_cv/
+    40_kmeans_cv.R             # k-means CV vs random CV, all mean + quantile models
   5_conformal/
     50_quantile_uacqr.R        # ALD quantile GP / GPBoost: raw vs CQR vs uncertainty-aware CQR
-                               #   (Nava & Sigrist 2026; needs 20 and the spatial folds of 40)
+                               #   (Nava & Sigrist 2026; needs 20)
   6_figures/
     60_gp_maps.R               # GP prediction / uncertainty / GP−IDW difference maps
     61_diagnostics.R           # full figure suite (cross-model + per-model + comparison figures)
@@ -58,13 +62,14 @@ R/
   archive/                     # not part of the pipeline / report
     cv_sentinel_mean.R         # early GP + Sentinel-indices-in-the-mean check
     gp_kernelcov_ard.R         # GP with covariates in mean + ARD kernel (runs only if RUN_ARD)
+    spatial_folds.R            # the former spatially buffered block CV (replaced by k-means CV)
 functions/
   gp_helpers.R                 # metrics(), fit_gp(), make_X(), resolve_matern_shape(), GPBoost configs
   build_grid.R                 # regular prediction grid at GRID_M metres, masked to the quadrangle
   idw.R                        # native inverse-distance-weighting predictor
   covariates.R                 # terrain + Sentinel (+ PCA) covariates: load/merge, standardise, X
   elements.R                   # co-located E-spec elements as features
-  spatial_folds.R              # spatially buffered block cross-validation folds
+  cv_folds.R                   # outer folds (random / k-means 10-fold), inner folds + calibration split of the same scheme
   tuning.R                     # nested CV: booster tuned inside every outer fold; cache in output/nested_tuning/
 data/
   raw/                         # raw case-study CSV (source of the target)
@@ -86,7 +91,8 @@ All inputs live in `data/` (see `data/README.md`):
 
 - `data/raw/golconda_espec_locality_25m.csv` — raw E-spec table (956 localities), source of the target.
 - `data/processed/copper_model.csv` — 902 eligible localities, reproduced from raw by `01_prepare.R` and verified bit-for-bit against the demo.
-- `data/processed/split_membership.csv` — the same train/test folds as IDW (`scheme`, `repeat`, `role`).
+- `data/processed/cv_folds.csv` — the CV folds of every model (`scheme` = random / kmeans, `rep_id`, `role`), written by `02_load_data.R`.
+- `data/processed/split_membership.csv` — the IDW demo's 20 random 80/20 splits (only for the IDW check in `10_idw.R`).
 - `data/processed/prediction_grid.csv` — the 100 m query grid (with IDW predictions).
 - `data/processed/pooled_metrics.csv` — the IDW baseline metrics.
 - `data/processed/sentinel_indices_at_localities.csv` — optional covariates for `X`.
@@ -113,7 +119,7 @@ source("run_all.R")   # stages 0 -> 6 in order; toggles at the top skip whole st
 ```
 
 `run_all.R` has five toggles: `RUN_COV_MODELS` (covariate extraction and all covariate models),
-`RUN_ELEMENTS` (stage 3), `RUN_SPATIAL_CV` (stages 4 and 5), `RUN_FIGURES` (stage 6) and
+`RUN_ELEMENTS` (stage 3), `RUN_KMEANS_CV` (stages 4 and 5), `RUN_FIGURES` (stage 6) and
 `RUN_GEOVALID` (the geologic overlay). Individual scripts can also be `source()`d on their own from
 the project root, e.g. `source("R/2_quantile/20_quantile_gp.R")`; each one re-sources
 `R/0_data/02_load_data.R`. A few scripts have switches that can be set before `source()`, e.g.

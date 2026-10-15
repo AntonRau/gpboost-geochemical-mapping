@@ -10,7 +10,7 @@
 ## (yet) known -- the held-out localities in CV keep their element values.
 ## Use case: predict Cu from a multi-element assay of the SAME sample (e.g. where Cu is
 ## missing / unreliable, or from a cheaper multi-element screen). NOT a mapping model: the
-## elements exist only at the 902 localities -> no grid surface, CV only. Same 20 random folds.
+## elements exist only at the 902 localities -> no grid surface, CV only. Same random 10-fold CV.
 ##
 ##   GP                      intercept + Matern GP                          (= 12, reference)
 ##   GP + elements (linear)  standardised log10 elements in the mean + Matern GP
@@ -67,7 +67,7 @@ tune_one <- function(with_gp, X = ftree(me)) {
   tr <- try({
     d <- gpb.Dataset(data = X, label = me$y_log10)
     args <- list(param_grid = param_grid, num_try_random = NUM_TRY, data = d,
-                 nrounds = 1000L, early_stopping_rounds = 20L, nfold = 5L,
+                 nrounds = 1000L, early_stopping_rounds = 20L, nfold = INNER_K,
                  metric = "l2", verbose_eval = 0L, cv_seed = SEED)
     if (with_gp) args$gp_model <- make_gpm(coords(me))
     do.call(gpb.grid.search.tune.parameters, args)
@@ -82,7 +82,7 @@ tune_one <- function(with_gp, X = ftree(me)) {
 CFG_GPB  <- tune_one(TRUE)
 CFG_BST  <- tune_one(FALSE)
 save_gpb_config("gpboost_elements", params = CFG_GPB$params, nrounds = CFG_GPB$nrounds, gp_cov = GP_COV)
-save_gpb_config("boost_elements",   params = CFG_BST$params, nrounds = CFG_BST$nrounds)   # -> 40 (spatial CV)
+save_gpb_config("boost_elements",   params = CFG_BST$params, nrounds = CFG_BST$nrounds)   # -> 40 (k-means CV)
 
 ## nested CV: the fold's own configs, tuned on its training rows only (shared cache with 40)
 cfg_gpb_fold <- function(r, tr) nested_cfg("gpboost_elements", "random", r, tr$CLUSTER_ID,
@@ -95,11 +95,11 @@ if (RUN_KRIG) {
   KF_ALL <- krige_feature(me, me[0, ])$tr
   cat(sprintf("Kriged neighbour Cu (LOO): cor with observed log10 Cu = %.3f\n", cor(KF_ALL, me$y_log10)))
   CFG_KRG <- tune_one(FALSE, fkrig(me, KF_ALL))
-  save_gpb_config("krig_elements",    params = CFG_KRG$params, nrounds = CFG_KRG$nrounds)   # -> 40 (spatial CV)
+  save_gpb_config("krig_elements",    params = CFG_KRG$params, nrounds = CFG_KRG$nrounds)   # -> 40 (k-means CV)
 }
 
 
-## ---- CV on the same 20 random folds ---------------------------------------
+## ---- CV on the same random 10-fold CV ---------------------------------------
 random_splits <- splits[splits$scheme == "random", ]
 reps <- sort(unique(random_splits$rep_id))
 P <- list(gplin = data.frame(), boost = data.frame(), gpboost = data.frame())
@@ -150,7 +150,7 @@ for (ref in list(c("GP (coords only)", "gp_random_heldout_predictions.csv"),
                  c("GPBoost (coords only)", "gpboost_heldout_predictions.csv")))
   if (file.exists(out_file(ref[2]))) res <- rbind(res, score(read.csv(out_file(ref[2])), ref[1]))
 write.csv(res, out_file("elements_models_metrics.csv"), row.names = FALSE)
-cat("\n== Cu from co-located elements: pooled held-out error (log10, 20 folds) ==\n")
+cat("\n== Cu from co-located elements: pooled held-out error (log10, 10 random folds) ==\n")
 print(transform(res[order(res$rmse_log10), ], rmse_log10 = round(rmse_log10, 3), mae_log10 = round(mae_log10, 3)),
       row.names = FALSE)
 
@@ -195,7 +195,7 @@ if (requireNamespace("ggplot2", quietly = TRUE) && requireNamespace("patchwork",
   p <- ((mbar("rmse_log10", "Pooled RMSE (log10)") / mbar("mae_log10", "Pooled MAE (log10)")) | pim) +
     plot_layout(widths = c(1.4, 1), guides = "collect") & theme(legend.position = "bottom")
   ggsave(fig_file("fig_elements_models.png"),
-         p + plot_annotation(title = "Predicting Cu from co-located E-spec elements (20 random folds)",
+         p + plot_annotation(title = "Predicting Cu from co-located E-spec elements (10 random folds)",
                subtitle = "NOT a mapping model (elements only at sampled localities); grey = coordinates-only references",
                theme = theme(plot.title = element_text(face = "bold", size = 12),
                              plot.subtitle = element_text(size = 9, colour = "#6b6b6b"))),
@@ -213,13 +213,13 @@ if (requireNamespace("ggplot2", quietly = TRUE) && requireNamespace("patchwork",
 ##                                   boosting config; nrounds per tau by inner CV on the fold's training rows
 ##   Boosting / GPBoost + elements (conformal)
 ##                                   q = mu + empirical tau-quantile of OUT-OF-FOLD residuals from an
-##                                   inner CONF_K-fold split of the TRAINING fold only (no test leakage);
+##                                   inner INNER_K-fold split of the TRAINING fold only (no test leakage);
 ##                                   distribution-free, so it absorbs the skew the Gauss version misses
 ## The covariates (elements) are assumed KNOWN at the prediction point -- see the header.
 ## Outputs: elements_quantile_<model>_heldout_predictions.csv (read by 61 -> scorecard "elements")
 ## ===========================================================================
 RUN_QUANTILE <- TRUE
-Q_REPS <- 10L; CONF_K <- 5L
+Q_REPS <- 10L
 TAU_Q  <- c(lo = 0.25, hi = 0.75)
 if (RUN_QUANTILE) {
   ## ---- mean / variance predictors reused by the quantile methods --------------
@@ -246,10 +246,10 @@ if (RUN_QUANTILE) {
   gauss_q <- function(f) { sd <- sqrt(pmax(f$var, 0))
     list(lo = f$mu + qnorm(TAU_Q[["lo"]]) * sd, hi = f$mu + qnorm(TAU_Q[["hi"]]) * sd) }
   ## out-of-fold residuals inside the TRAINING fold (CV+ style conformal calibration)
-  oof_resid <- function(tr, fitter, seed) {
-    set.seed(seed); k <- sample(rep_len(seq_len(CONF_K), nrow(tr)))
-    unlist(lapply(seq_len(CONF_K), function(j) {
-      a <- tr[k != j, ]; b <- tr[k == j, ]; b$y_log10 - fitter(a, b)$mu }))
+  ## inner folds = same scheme as the outer folds (random here; functions/cv_folds.R)
+  oof_resid <- function(tr, fitter, scheme = "random") {
+    unlist(lapply(inner_folds(tr, scheme), function(i) {
+      a <- tr[-i, ]; b <- tr[i, ]; b$y_log10 - fitter(a, b)$mu }))
   }
   conf_q <- function(mu, r) list(lo = mu + unname(quantile(r, TAU_Q[["lo"]])),
                                  hi = mu + unname(quantile(r, TAU_Q[["hi"]])))
@@ -277,7 +277,7 @@ if (RUN_QUANTILE) {
   QP <- setNames(replicate(length(QM), data.frame(), simplify = FALSE), names(QM))
   qreps <- head(reps, Q_REPS)
   cat(sprintf("\nQuantile CV with elements: %d folds (inner %d-fold conformal calibration)...\n",
-              length(qreps), CONF_K))
+              length(qreps), INNER_K))
   for (r in qreps) {
     t0 <- Sys.time()
     ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
@@ -292,8 +292,8 @@ if (RUN_QUANTILE) {
     f_gb <- fgb(tr, te, var = TRUE);       add("gpboost_gauss", gauss_q(f_gb))
     add("qboost", fit_qboost(tr, te, cfg_qb_fold(r, tr, cfg_b)))
     f_b  <- fb(tr, te)
-    add("boost_conf",   conf_q(f_b$mu,  oof_resid(tr, fb,  SEED + r)))
-    add("gpboost_conf", conf_q(f_gb$mu, oof_resid(tr, fgb, SEED + r)))
+    add("boost_conf",   conf_q(f_b$mu,  oof_resid(tr, fb)))
+    add("gpboost_conf", conf_q(f_gb$mu, oof_resid(tr, fgb)))
     invisible(gc(FALSE))
     cat(sprintf("  repeat %2d done (%.0fs)\n", r, as.numeric(difftime(Sys.time(), t0, units = "secs"))))
   }

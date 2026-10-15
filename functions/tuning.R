@@ -1,24 +1,26 @@
 ## tuning.R -- NESTED cross-validation for the boosted models.
 ##
 ## Every reported CV score must come from a model whose hyperparameters were chosen WITHOUT
-## the held-out points. So for each OUTER fold (random 80/20 or spatial block) the booster is
-## tuned again on that fold's TRAINING rows only (inner CV), and the outer test rows are then
-## predicted with that fold's own configuration:
+## the held-out points. So for each OUTER fold (random or k-means, functions/cv_folds.R) the
+## booster is tuned again on that fold's TRAINING rows only (inner CV), and the outer test rows
+## are then predicted with that fold's own configuration:
 ##
 ##   outer fold r:  training rows --(inner CV: random search over PARAM_GRID)--> config_r
 ##                  config_r fitted on the training rows --> predict the outer test rows
 ##
-## Inner folds: random INNER_K-fold for random outer folds; for SPATIAL outer folds the inner
-## folds are whole INNER_BLOCK_KM blocks (grouped K-fold, no buffer), so the tuning also targets
-## extrapolation. The configs tuned on ALL localities (15/18/30) are kept only for the full-data
-## fits (prediction grids, feature importance), never for scoring.
+## Inner folds = SAME SCHEME as the outer folds (inner_folds() in cv_folds.R): random INNER_K-fold
+## inside random folds, k-means INNER_K clusters of the training coordinates inside k-means folds.
+## The configs tuned on ALL localities (15/18/30) are kept only for the full-data fits
+## (prediction grids, feature importance), never for scoring.
 ##
 ## nested_cfg() caches each fold's config under output/nested_tuning/<model>_<scheme>_rep<rr>.rds
-## together with the training IDs it was tuned on. 15/22, 18/23, 30 and 40 share the same
-## outer folds, so a fold is tuned once and re-used (22 re-uses 15's folds, 40's random scheme
-## re-uses 15/18/30's). Changed training rows (new folds, new data) -> automatic re-tune;
-## NESTED_RETUNE <- TRUE forces a fresh tuning everywhere.
-## Needs gp_helpers.R (make_gpb_gpm) and 00_setup.R (OUT_DIR, SEED).
+## together with the training IDs and the fold version (NEST_VERSION) it was tuned with.
+## 15/22, 18/23, 30 and 40 share the same outer folds, so a fold is tuned once and re-used.
+## Changed training rows or a new NEST_VERSION -> automatic re-tune; NESTED_RETUNE <- TRUE forces
+## a fresh tuning everywhere.
+## Needs cv_folds.R (INNER_K, inner_folds), gp_helpers.R (make_gpb_gpm), 00_setup.R (OUT_DIR, SEED).
+
+if (!exists("inner_folds")) source("functions/cv_folds.R")
 
 PARAM_GRID <- list(
   learning_rate    = c(0.01, 0.05, 0.10),
@@ -28,26 +30,12 @@ PARAM_GRID <- list(
   lambda_l2        = c(0, 1, 10),
   bagging_fraction = c(0.7, 1.0))
 NUM_TRY_NESTED <- 10L          # random-search combinations per inner tuning
-INNER_K        <- 5L           # inner folds
-INNER_BLOCK_KM <- 2            # inner block size for spatial outer folds (= BLOCK_KM of 40)
+NEST_VERSION   <- "cv10-same-scheme"   # fold design of the cache (old caches are re-tuned)
 NEST_DIR       <- file.path(OUT_DIR, "nested_tuning")
 if (!exists("NESTED_RETUNE")) NESTED_RETUNE <- FALSE
 if (!exists("TUNE_THREADS"))  TUNE_THREADS  <- NULL   # NULL = GPBoost default (all cores); 1 in the parallel prefill workers
 TUNE_FALLBACK  <- list(params = list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L,
                                      min_data_in_leaf = 20L), nrounds = 50L)
-
-## inner folds for gpb.cv / the tuner: NULL = random INNER_K-fold; "spatial" = list of TEST
-## index vectors, whole blocks assigned greedily (largest first) to the currently smallest fold
-inner_folds <- function(df, scheme, k = INNER_K, block_km = INNER_BLOCK_KM) {
-  if (!identical(scheme, "spatial")) return(NULL)
-  blk <- paste(floor(df$X_km / block_km), floor(df$Y_km / block_km), sep = "_")
-  sz  <- sort(table(blk), decreasing = TRUE)
-  if (length(sz) < k) return(NULL)                     # too few blocks -> random inner folds
-  load <- numeric(k); fold_of <- setNames(integer(length(sz)), names(sz))
-  for (b in names(sz)) { j <- which.min(load); fold_of[b] <- j; load[j] <- load[j] + sz[[b]] }
-  f <- fold_of[blk]
-  lapply(seq_len(k), function(j) which(f == j))
-}
 
 ## one random-search tuning on (X, y); returns list(params, nrounds, score, gp_cov_tuned).
 ## gp_coords = NULL -> plain boosting; otherwise GPBoost with a Matern GP of type gp_cov.
@@ -96,12 +84,12 @@ nested_cfg <- function(model, scheme, rep, train_ids, tune_fun) {
   ids <- sort(train_ids)
   if (!NESTED_RETUNE && file.exists(f)) {
     c0 <- readRDS(f)
-    if (identical(c0$train_ids, ids)) return(c0$cfg)
+    if (identical(c0$train_ids, ids) && identical(c0$version, NEST_VERSION)) return(c0$cfg)
   }
   t0  <- Sys.time()
   cfg <- tune_fun()
   saveRDS(list(cfg = cfg, train_ids = ids, model = model, scheme = scheme, rep = rep,
-               time = Sys.time()), f)
+               version = NEST_VERSION, time = Sys.time()), f)
   cat(sprintf("    [nested] %s %s rep %d tuned in %.0fs: nrounds=%s\n", model, scheme, as.integer(rep),
               as.numeric(difftime(Sys.time(), t0, units = "secs")),
               paste(cfg$nrounds, collapse = "/")))

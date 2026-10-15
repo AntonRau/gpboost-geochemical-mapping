@@ -21,7 +21,7 @@
 ##   PART C (results of 30 + the quantile part of 40; skipped if those have not run):
 ##   fig_elements_folds.png  fig_elements_error_by_level.png  fig_elements_relationships.png
 ##   fig_elements_quantile_scorecard.png (quantile scorecard for the elements models)
-##   fig_spatial_cv_quantile_shift.png
+##   fig_kmeans_cv_quantile_shift.png
 
 source("R/0_data/02_load_data.R")
 source("functions/gp_helpers.R")
@@ -168,10 +168,9 @@ design_panel <- function(scheme, rep, title) {
     scale_colour_manual(values = c("Training" = "#9bb0d6", "Held out" = "#D55E00"), name = NULL) +
     labs(title = title, x = XLAB, y = YLAB) + map_theme
 }
-gap_scheme <- if ("spatial_gap" %in% splits$scheme) "spatial_gap" else "random"
 ggsave(fig_file("fig02_holdout_design.png"),
-       design_panel("random", 0, "Random 80/20 hold-out (repeat 0)") |
-       design_panel(gap_scheme, 0, sprintf("%s hold-out (repeat 0)", gap_scheme)),
+       design_panel("random", 0, "Random 10-fold CV (fold 1)") |
+       design_panel("kmeans", 0, "k-means 10-fold CV (fold 1: one cluster)"),
        width = 11, height = 5.5, dpi = 150)
 
 ## ---- fig 03: support of the prediction (data property, shown ONCE) ---------
@@ -539,9 +538,9 @@ bar_shape <- function(d, metric, ttl, xlab, sub2 = "") {
 }
 
 ## fold count actually used by a model (distinct repeat_id in its held-out / cv file),
-## so the figures state the comparison basis -- mean models use 20 repeats, quantile models 10.
+## so the figures state the comparison basis (random 10-fold CV for all models).
 nfold <- function(f) if (have(f)) length(unique(read.csv(out_file(f))$repeat_id)) else NA_integer_
-foldnote <- function(n) if (is.na(n)) "" else sprintf("  (%d random-holdout repeats)", n)
+foldnote <- function(n) if (is.na(n)) "" else sprintf("  (random %d-fold CV)", n)
 if (length(rows)) {
   M <- do.call(rbind, rows)
   df <- data.frame(model = rownames(M), rmse = M[, "rmse"], mae = M[, "mae"], stringsAsFactors = FALSE)
@@ -670,7 +669,7 @@ if (length(qrows)) {
     hh <- 0.45 * nrow(sub) + 2.2
     ggsave(fig_file(file),
            ((pa_ | pc_) / pb_) + patchwork::plot_annotation(
-             title = sprintf("Quantile models -- %s (%d random-holdout repeats)", grouplab, max(sub$folds)),
+             title = sprintf("Quantile models -- %s (random CV, %d folds)", grouplab, max(sub$folds)),
              subtitle = paste0("ALD = asymmetric-Laplace quantile model; Gauss = mu +- 0.674 x predictive SD of the Gaussian model",
                if (any(grepl("conformal|quantile loss", sub$model))) "; quantile loss = boosting with the pinball loss; conformal = mu + out-of-fold residual quantiles" else ""),
              theme = theme(plot.title = element_text(face = "bold", size = 12),
@@ -690,7 +689,7 @@ if (length(qrows)) {
 ##   fig_elements_folds.png          per-fold RMSE + paired differences (is the ranking robust?)
 ##   fig_elements_error_by_level.png bias + RMSE by observed Cu level (where do elements help?)
 ##   fig_elements_relationships.png  Cu vs the top elements, per measured E-spec level
-##   fig_spatial_cv_quantile_shift.png  coverage + interval width, random -> spatial CV
+##   fig_kmeans_cv_quantile_shift.png  coverage + interval width, random -> k-means CV
 ## ===========================================================================
 EL_MODELS <- list(
   list(name = "GP (coords only)",            f = "gp_random_heldout_predictions.csv"),
@@ -726,7 +725,7 @@ if (all(vapply(EL_MODELS, function(m) have(m$f), logical(1)))) {
     scale_colour_manual(values = EL_PAL, guide = "none") + scale_shape_manual(values = EL_SHP, guide = "none") +
     scale_x_discrete(labels = function(x) vapply(x, function(z) paste(strwrap(z, 16), collapse = "\n"), "")) +
     labs(title = "RMSE per fold (grey lines = the same fold)",
-         subtitle = "large symbol = mean over the 20 folds", x = NULL, y = "RMSE (log10)") + base_theme
+         subtitle = "large symbol = mean over the 10 folds", x = NULL, y = "RMSE (log10)") + base_theme
   wide <- reshape(pf, idvar = "repeat_id", timevar = "model", direction = "wide")
   REFM <- as.character(pm$model[which.min(pm$rmse)])          # best model = the reference
   ref  <- wide[[paste0("rmse.", REFM)]]
@@ -749,7 +748,7 @@ if (all(vapply(EL_MODELS, function(m) have(m$f), logical(1)))) {
          x = "RMSE difference (log10)", y = NULL) + base_theme
   ggsave(fig_file("fig_elements_folds.png"),
          (c1a | c1b) + patchwork::plot_layout(widths = c(1.15, 1)) +
-           patchwork::plot_annotation(title = "Cu from co-located elements: is the ranking robust across folds? (20 random folds)",
+           patchwork::plot_annotation(title = "Cu from co-located elements: is the ranking robust across folds? (10 random folds)",
              theme = theme(plot.title = element_text(face = "bold", size = 12))),
          width = 14.5, height = 5.6, dpi = 150)
   cat("fig_elements_folds.png written\n")
@@ -831,13 +830,13 @@ if (have("elements_gpboost_importance.csv") && file.exists(RAW_CSV)) {
   }
 }
 
-## ---- (C4) quantile models: what changes from random to spatial CV ------------
-## Dumbbell per model: hollow = random 80/20, filled = spatial block CV; the spatial value is
+## ---- (C4) quantile models: what changes from random to k-means CV ------------
+## Dumbbell per model: hollow = random 10-fold, filled = k-means 10-fold; the k-means value is
 ## labelled. Calibration is shown PER QUANTILE (where the ALD collapse actually happens).
-if (have("spatial_cv_quantile_metrics.csv")) {
-  sq <- read.csv(out_file("spatial_cv_quantile_metrics.csv"))
-  SCP <- c(random = "#44AA99", spatial = "#AA4499")
-  SCL <- c(random = "random 80/20", spatial = "spatial block + buffer")
+if (have("kmeans_cv_quantile_metrics.csv")) {
+  sq <- read.csv(out_file("kmeans_cv_quantile_metrics.csv"))
+  SCP <- c(random = "#44AA99", kmeans = "#AA4499")
+  SCL <- c(random = "random 10-fold", kmeans = "k-means 10-fold")
   sq$grp <- factor(c(loc = "location-only", cov = "with covariates", el = "co-located elements")[sq$grp],
                    levels = c("location-only", "with covariates", "co-located elements"))
   sq$model <- factor(sub(" \\+ cov", "", sq$model), levels = rev(unique(sub(" \\+ cov", "", sq$model))))
@@ -848,32 +847,32 @@ if (have("spatial_cv_quantile_metrics.csv")) {
   long <- rbind(mk("p_below_q25", W[1], 100, 25, "%.0f"), mk("p_below_q75", W[2], 100, 75, "%.0f"),
                 mk("width_median", W[3], 1, NA, "%.2f"), mk("pinball_mean", W[4], 1, NA, "%.3f"))
   long$what   <- factor(long$what, levels = W)
-  long$scheme <- factor(long$scheme, levels = c("random", "spatial"))
+  long$scheme <- factor(long$scheme, levels = c("random", "kmeans"))
   seg <- reshape(long[, c("model", "grp", "what", "scheme", "v")], idvar = c("model", "grp", "what"),
                  timevar = "scheme", direction = "wide")
   nom <- unique(long[!is.na(long$nominal), c("what", "nominal")])
   c4 <- ggplot(long, aes(v, model)) +
     geom_vline(data = nom, aes(xintercept = nominal), linetype = "dashed", colour = MUTED) +
-    geom_segment(data = seg, aes(x = v.random, xend = v.spatial, y = model, yend = model),
+    geom_segment(data = seg, aes(x = v.random, xend = v.kmeans, y = model, yend = model),
                  colour = "grey85", linewidth = 2.2, lineend = "round") +
     geom_point(aes(colour = scheme, shape = scheme), size = 3, stroke = 1.3, fill = "white") +
-    geom_text(data = long[long$scheme == "spatial", ], aes(label = lab), vjust = -1.05,
+    geom_text(data = long[long$scheme == "kmeans", ], aes(label = lab), vjust = -1.05,
               size = 2.7, colour = INK) +
     scale_colour_manual(values = SCP, labels = SCL, name = NULL) +
-    scale_shape_manual(values = c(random = 21, spatial = 19), labels = SCL, name = NULL) +
+    scale_shape_manual(values = c(random = 21, kmeans = 19), labels = SCL, name = NULL) +
     scale_x_continuous(expand = expansion(mult = .12)) +
     facet_grid(grp ~ what, scales = "free", space = "free_y", switch = "y") +
-    labs(title = "Quantile models when extrapolating: random vs spatial-block CV",
-         subtitle = "hollow = random 80/20, filled = spatial (value labelled); dashed = nominal. ALD = asymmetric Laplace, Gauss = mu +- 0.674 x predictive SD, quantile loss = pinball-loss boosting, conformal = mu + out-of-fold residual quantiles",
+    labs(title = "Quantile models when extrapolating: random vs k-means CV",
+         subtitle = "hollow = random 10-fold, filled = k-means 10-fold (value labelled); dashed = nominal. ALD = asymmetric Laplace, Gauss = mu +- 0.674 x predictive SD, quantile loss = pinball-loss boosting, conformal = mu + out-of-fold residual quantiles",
          x = NULL, y = NULL) +
     base_theme + theme(strip.text = element_text(face = "bold", size = 9.5, colour = INK),
                        strip.placement = "outside", strip.text.y.left = element_text(angle = 0),
                        panel.spacing.x = grid::unit(1.4, "lines"), panel.spacing.y = grid::unit(1, "lines"),
                        panel.grid.major.y = element_blank(),
                        panel.grid.major.x = element_line(colour = "#efefef", linewidth = .3))
-  ggsave(fig_file("fig_spatial_cv_quantile_shift.png"), c4, width = 14,
+  ggsave(fig_file("fig_kmeans_cv_quantile_shift.png"), c4, width = 14,
          height = 1.6 + 0.55 * nrow(unique(sq[, c("model", "grp")])), dpi = 150)
-  cat("fig_spatial_cv_quantile_shift.png written\n")
+  cat("fig_kmeans_cv_quantile_shift.png written\n")
 }
 
 cat("\nFull diagnostics suite done ->", FIG, "\n")

@@ -5,7 +5,7 @@
 ## Loss is taken from the gp_model likelihood (quantile_regression) -> no `objective` in
 ## params. The tau-quantile is the LATENT predictor (trees + GP), obtained with
 ## pred_latent = TRUE. LightGBM handles covariate scale/missing natively (feat_cov).
-## tau = 0.25/0.75 (median dropped: no insight, 1/3 fewer fits). Same 20 random folds.
+## tau = 0.25/0.75 (median dropped: no insight, 1/3 fewer fits). Same random 10-fold CV.
 ##
 ## QUANTILE_METHOD (which way the tau-quantiles are produced):
 ##   "gaussian" : ONE Gaussian GPBoost per fold, configured by NESTED CV (the fold's own tuning, shared with 18
@@ -31,7 +31,7 @@ TAU_LO <- 0.25; TAU_HI <- 0.75   # median (tau = 0.5) dropped
 NOMINAL <- TAU_HI - TAU_LO
 TAUS <- c(lo = TAU_LO, hi = TAU_HI)
 NROUNDS <- 30L                # boosting rounds (was 50)
-CV_REPS <- 10L                # number of random folds to use here (of the 20); raise to 20 to match
+CV_REPS <- 10L                # number of random folds to use (of 10 = all); lower = faster
 FREEZE_COV    <- TRUE         # don't re-estimate the GP cov each boosting round (key speed fix)
 SEED_COV_PARS <- TRUE        # TRUE = also seed frozen cov (variance,range) via set_optim_params;
                               #   default FALSE uses GPBoost's auto-init, held fixed (most robust)

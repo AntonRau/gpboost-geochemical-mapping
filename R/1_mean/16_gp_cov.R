@@ -1,7 +1,7 @@
 ## 16_gp_cov.R -- GP with a linear mean that now carries the FULL covariate set
 ## (7 terrain + 12 Sentinel = 19), ALONGSIDE the location-only GP (11/12, untouched).
 ##   y = X beta + f(coords) + eps,  X = intercept + standardised covariates
-## Same Matern 3/2 kernel and same 20 random folds -> directly comparable to GP 3/2 (0.627).
+## Same Matern 3/2 kernel and same random 10-fold CV -> directly comparable to GP 3/2 (0.627).
 ## Covariate standardisation is fit on each TRAINING fold only (no leakage); missing
 ## values map to 0 (= the training mean after centering).
 ##
@@ -15,7 +15,7 @@ source("functions/build_grid.R")
 
 mc <- add_cov_localities(model)       # localities + 19 covariates
 
-## ---- CV on the same 20 random folds ---------------------------------------
+## ---- CV on the same random 10-fold CV ---------------------------------------
 random_splits <- splits[splits$scheme == "random", ]
 reps <- sort(unique(random_splits$rep_id))
 res <- data.frame(); pred_all <- data.frame()

@@ -2,7 +2,7 @@
 ## linear mean, alongside the location-only quantile GP (20, untouched).
 ## Asymmetric-Laplace likelihood (Fisher-Laplace, Nava & Sigrist 2026); tau = 0.25/0.75;
 ## IQR = Q0.75 - Q0.25 (response spread); each quantile also carries a posterior SE
-## (epistemic, about the estimate). Same Matern 3/2 and same 20 random folds as 20.
+## (epistemic, about the estimate). Same Matern 3/2 and same random 10-fold CV as 20.
 ## The tau-quantile is the latent location -> predict_response = FALSE.
 ## Covariate standardisation fit on each training fold only (NA -> 0).
 ##
@@ -20,7 +20,7 @@ source("functions/build_grid.R")
 TAU_LO <- 0.25; TAU_HI <- 0.75   # median (tau = 0.5) dropped
 NOMINAL <- TAU_HI - TAU_LO
 TAUS <- c(lo = TAU_LO, hi = TAU_HI)
-CV_REPS <- 10L               # random-holdout repeats to use (of 20); matched to 22/23/20
+CV_REPS <- 10L               # random folds to use (of 10 = all); matched to 22/23/20
 RUN_GAUSS_REF <- TRUE        # also write the "GP + cov + Gauss" reference quantiles
 pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
 

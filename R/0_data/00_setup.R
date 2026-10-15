@@ -50,7 +50,8 @@ RES_GROUPS <- c(
   "3_elements"   = "^elements_|_elements_config\\.rds$",
   "5_conformal"  = "_uacqr_",
   "2_quantile"   = "^quantile_",
-  "4_spatial_cv" = "^spatial_cv_",
+  "4_kmeans_cv"  = "^kmeans_cv_",
+  "x_old_spatial_cv" = "^spatial_cv_",           # results of the former block CV (superseded)
   "1_mean"       = "^(gp_|idw_|gpboost_|model_shape_sources)")
 FIG_GROUPS <- c(
   "0_data"       = "^fig0[123]_|^fig_covariate_cu|^fig_cu_predictor",
@@ -58,7 +59,8 @@ FIG_GROUPS <- c(
   "1_mean"       = "^fig0[4567]_|^fig_models_|^gp_|^fig10_|^fig12_",
   "2_quantile"   = "^fig11_|^fig_quantile_",
   "3_elements"   = "^fig_elements",
-  "4_spatial_cv" = "^fig_spatial_cv",
+  "4_kmeans_cv"  = "^fig_kmeans_cv",
+  "x_old_spatial_cv" = "^fig_spatial_cv",       # figures of the former block CV (superseded)
   "6_geology"    = "^fig_geologic")
 .group_of <- function(name, groups) {
   hit <- names(groups)[vapply(groups, grepl, logical(1), x = basename(name))]

@@ -1,7 +1,7 @@
 ## 14_gp_maternshape.R -- estimate the Matern smoothness nu from the data instead of
 ## fixing it at 3/2 (supervisor's suggestion). Uses cov_function="matern_estimate_shape".
 ## Reports the estimated shape + covariance parameters, and the pooled CV RMSE on the
-## SAME 20 random folds, so it is directly comparable to the fixed-3/2 GP (0.627).
+## SAME random 10-fold CV, so it is directly comparable to the fixed-3/2 GP (0.627).
 
 source("R/0_data/02_load_data.R")
 source("functions/gp_helpers.R")

@@ -98,7 +98,7 @@ make_gpb_gpm <- function(coords, gp_cov = "matern", shape = MATERN_SHAPE) {
             likelihood = "gaussian")
 }
 ## Persist / reload the configuration a GPBoost script actually used (tuned params, nrounds,
-## GP covariance, feature set), so 40_spatial_cv.R re-scores EXACTLY the main-pipeline model.
+## GP covariance, feature set), so 40_kmeans_cv.R re-scores EXACTLY the main-pipeline model.
 save_gpb_config <- function(name, ...) {
   saveRDS(list(...), out_file(paste0(name, "_config.rds")))
 }
@@ -106,7 +106,7 @@ load_gpb_config <- function(name, default) {
   f <- out_file(paste0(name, "_config.rds"))
   if (file.exists(f)) { cfg <- readRDS(f); default[names(cfg)] <- cfg; return(default) }
   message("  ", basename(f), " not found -> fallback config (run the main script first ",
-          "so the spatial CV re-scores the tuned model)")
+          "so the k-means CV re-scores the tuned model)")
   default
 }
 

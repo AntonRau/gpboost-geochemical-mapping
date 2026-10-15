@@ -3,10 +3,10 @@
 ##                             tuned by gpb.grid.search.tune.parameters()
 ##   random effect f(coords) : Matern GP on the coordinates
 ## Location-only (no Sentinel) -> comparable to the GP/IDW and griddable.
-## Same 20 random folds for the final comparison.
+## Same random 10-fold CV for the final comparison.
 ##
 ## NESTED CV (functions/tuning.R): the CV score uses, in every outer fold, hyperparameters
-## tuned on that fold's TRAINING rows only (inner 5-fold random search, NUM_TRY_NESTED combos),
+## tuned on that fold's TRAINING rows only (inner random 10-fold CV, random search, NUM_TRY_NESTED combos),
 ## so the held-out localities never influence the tuning. The tuning on ALL localities below
 ## (NUM_TRY combos) is used only for the full-data fit (grid surface, importance).
 
@@ -36,7 +36,7 @@ tune <- try({
   dall <- gpb.Dataset(data = feat(model), label = model$y_log10)
   gpb.grid.search.tune.parameters(param_grid = param_grid, num_try_random = NUM_TRY,
     data = dall, gp_model = make_gpm(feat(model)),
-    nrounds = 500L, early_stopping_rounds = 20L, nfold = 5L,
+    nrounds = 500L, early_stopping_rounds = 20L, nfold = INNER_K,
     metric = "l2", verbose_eval = 0L, cv_seed = SEED)
 }, silent = TRUE)
 if (!inherits(tune, "try-error")) {
@@ -52,7 +52,7 @@ cat("Best params: ",
 ## full-data config (grid / importance; 22 uses it for its grid only)
 save_gpb_config("gpboost", params = params, nrounds = best_nrounds, gp_cov = GP_COV)
 
-## ---- NESTED CV on the same 20 random folds ----------------------------------
+## ---- NESTED CV on the same random 10-fold CV ----------------------------------
 ## each fold: tune on its training rows (cached in output/nested_tuning/, shared with 22 / 40)
 random_splits <- splits[splits$scheme == "random", ]
 reps <- sort(unique(random_splits$rep_id))

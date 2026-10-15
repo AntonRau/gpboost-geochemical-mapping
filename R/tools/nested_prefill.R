@@ -20,7 +20,7 @@
 ##   source("R/tools/nested_prefill.R")
 if (!exists("N_WORKERS"))       N_WORKERS  <- max(1L, parallel::detectCores(logical = FALSE) - 1L)
 if (!exists("DO_RANDOM"))       DO_RANDOM  <- TRUE
-if (!exists("DO_SPATIAL"))      DO_SPATIAL <- TRUE
+if (!exists("DO_KMEANS"))       DO_KMEANS  <- TRUE
 ## models with a tuned booster; order = queue order (GP models first: they are the slow ones)
 if (!exists("PREFILL_MODELS"))  PREFILL_MODELS  <- c("gpboost_cov", "gpboost_elements", "gpboost", "boost_elements")
 if (!exists("PREFILL_REVERSE")) PREFILL_REVERSE <- FALSE   # TRUE: folds of each model from the last rep down
@@ -28,7 +28,6 @@ if (!exists("PREFILL_REVERSE")) PREFILL_REVERSE <- FALSE   # TRUE: folds of each
 source("R/0_data/02_load_data.R")
 source("functions/gp_helpers.R")
 source("functions/covariates.R")
-source("functions/spatial_folds.R")
 source("functions/elements.R")
 source("functions/tuning.R")
 
@@ -41,36 +40,31 @@ mc  <- if (file.exists(file.path(PROC_DIR, "covariates_at_localities.csv"))) add
 EL  <- if (file.exists(RAW_CSV)) elements_data(model) else NULL
 DAT <- list(gpboost = model, gpboost_cov = mc, gpboost_elements = EL$me, boost_elements = EL$me)
 
-## ---- outer folds: the 20 random folds (as 15/18/30) and the 15 spatial folds (as 40) ----------
-rs <- splits[splits$scheme == "random", ]
+## ---- outer folds: random 10-fold (as 15/18/30) and k-means 10-fold (as 40), functions/cv_folds.R ----
+rs <- scheme_folds(splits, "random")
 FOLDS <- list()
-if (DO_RANDOM) for (r in sort(unique(rs$rep_id)))
-  FOLDS[[length(FOLDS) + 1]] <- list(scheme = "random", rep = r,
-                                     test = rs$CLUSTER_ID[rs$rep_id == r & rs$role == "test"])
-if (DO_SPATIAL) {
-  f_sp <- file.path(PROC_DIR, "spatial_block_folds.csv")         # written by 40 (same buffer)
-  if (!file.exists(f_sp)) stop("run 40_spatial_cv.R once (or set DO_SPATIAL <- FALSE): ", f_sp, " missing")
-  sp <- read.csv(f_sp)
-  for (r in sort(unique(sp$rep_id)))
-    FOLDS[[length(FOLDS) + 1]] <- list(scheme = "spatial", rep = r,
-                                       train = sp$CLUSTER_ID[sp$rep_id == r & sp$role == "train"])
+for (sc in c(if (DO_RANDOM) "random", if (DO_KMEANS) "kmeans")) {
+  fs <- scheme_folds(splits, sc)
+  for (r in sort(unique(fs$rep_id)))
+    FOLDS[[length(FOLDS) + 1]] <- list(scheme = sc, rep = r,
+                                       train = fs$CLUSTER_ID[fs$rep_id == r & fs$role == "train"])
 }
-Q_REPS_RANDOM <- 10L                                             # quantile models: first 10 random folds
+Q_REPS_RANDOM <- 10L                                             # quantile models: random folds used (all 10)
 rand_reps <- sort(unique(rs$rep_id))
 
 ## ---- job list: one job per (model, fold) not yet in the cache --------------------------------
-train_rows <- function(dat, fo) if (fo$scheme == "random") dat[!dat$CLUSTER_ID %in% fo$test, ] else
-                                                          dat[dat$CLUSTER_ID %in% fo$train, ]
+train_rows <- function(dat, fo) dat[dat$CLUSTER_ID %in% fo$train, ]
 cached <- function(m, fo, ids) {
   f <- file.path(NEST_DIR, sprintf("%s_%s_rep%02d.rds", m, fo$scheme, as.integer(fo$rep)))
-  file.exists(f) && identical(readRDS(f)$train_ids, sort(ids))
+  if (!file.exists(f)) return(FALSE)
+  z <- readRDS(f); identical(z$train_ids, sort(ids)) && identical(z$version, NEST_VERSION)
 }
 JOBS <- list()
 for (m in PREFILL_MODELS) {
   if (is.null(DAT[[m]])) next
   for (fo in if (PREFILL_REVERSE) rev(FOLDS) else FOLDS) {
     ids <- train_rows(DAT[[m]], fo)$CLUSTER_ID
-    q   <- m == "boost_elements" && (fo$scheme == "spatial" || fo$rep %in% head(rand_reps, Q_REPS_RANDOM))
+    q   <- m == "boost_elements" && (fo$scheme == "kmeans" || fo$rep %in% head(rand_reps, Q_REPS_RANDOM))
     if (cached(m, fo, ids) && (!q || cached("qboost_elements", fo, ids))) next
     JOBS[[length(JOBS) + 1]] <- list(model = m, scheme = fo$scheme, rep = fo$rep, ids = ids, qboost = q)
   }
@@ -87,7 +81,7 @@ if (!length(JOBS)) { cat("Nothing to do -- all folds are cached.\n") } else {
 run_job <- function(j) {
   feat <- function(df) as.matrix(df[, c("X_km", "Y_km")])
   tr   <- DAT[[j$model]][DAT[[j$model]]$CLUSTER_ID %in% j$ids, ]
-  fl   <- inner_folds(tr, j$scheme)                     # NULL for random folds (= 15/18/30)
+  fl   <- if (j$scheme == "random") NULL else inner_folds(tr, j$scheme)   # NULL = random INNER_K-fold (= 15/18/30)
   t0   <- Sys.time()
   tune <- switch(j$model,
     gpboost          = function() tune_gpb(feat(tr), tr$y_log10, gp_coords = feat(tr),

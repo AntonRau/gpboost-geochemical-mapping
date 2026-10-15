@@ -3,7 +3,7 @@
 ##
 ## Why: the raw ALD interval [q25(x), q75(x)] is built from the two predicted quartiles only. Far
 ## from data both fall back to their intercepts and ignore the GP's uncertainty, so the interval
-## shrinks instead of widening (spatial CV: 47 % -> 30 % coverage). Nava & Sigrist (2026, Sec. 2.5,
+## shrinks instead of widening (extrapolation: coverage falls far below 50 %). Nava & Sigrist (2026, Sec. 2.5,
 ## App. E) build intervals with the uncertainty-aware CQR of Rossellini et al. (2024):
 ##
 ##   C(x) = [ q25(x) - t * s25(x),  q75(x) + t * s75(x) ]
@@ -14,10 +14,12 @@
 ##
 ## Split-conformal inside every outer fold, so the outer test points never touch the calibration:
 ##   outer training rows -> proper training (fit the two ALD GPs) + calibration (choose t)
-##   random outer folds : calibration = random CAL_FRAC of the training rows
-##   spatial outer folds: calibration = whole CAL_BLOCK_KM blocks (~CAL_FRAC of the rows), so t is
-##                        learned on extrapolation, like the outer test blocks
-## Same outer folds as 20/21 (first 10 random) and 40 (15 spatial-block repeats); likelihood = QR_LIK.
+## The calibration split uses the SAME scheme as the outer folds (cal_split() in functions/cv_folds.R):
+##   random outer folds : calibration = whole random inner folds (~CAL_FRAC of the training rows)
+##   k-means outer folds: calibration = whole k-means clusters of the training coordinates
+##                        (~CAL_FRAC of the rows), so t is learned on extrapolation, like the outer
+##                        test cluster
+## Same outer folds as 20/21 (random 10-fold) and 40 (k-means 10-fold); likelihood = QR_LIK.
 ##
 ## Quantile GPBoost (ALD): trees (coordinates, or coordinates + 3 in-fold covariate PCs as in 18/23)
 ## + Matern GP with the same QR_LIK likelihood, one booster per tau (nu: QGB_SHAPE, estimated by default). As in 22/23 the GP covariance
@@ -29,7 +31,7 @@
 ## Co-located elements (INCLUDE_ELEMENTS, family "elements"): the ALD counterparts of 30 --
 ##   Quantile GP + elements (ALD)      intercept + standardised log10 elements (as GP + elements in 30)
 ##   Quantile GPBoost + elements (ALD) trees on coordinates + raw elements (as GPBoost + elements in 30)
-## The elements are known at every held-out point (CV only, no map); for them spatial CV means
+## The elements are known at every held-out point (CV only, no map); for them k-means CV means
 ## "far from other samples", not unsampled ground.
 ##
 ## RUN_FAMILIES selects what is (re)fitted: "gp", "gpboost" (location + cov) and / or "elements";
@@ -41,7 +43,7 @@
 ## slightly from 20 / 40 -- compare the three methods within this script.
 ##
 ## Maps (MAKE_MAP): ALD + uncertainty-aware CQR vs Gauss, 2 x 3, for the quantile GP, GPBoost and
-## GPBoost + cov (fitted on all localities except the spatial calibration blocks, t from those blocks;
+## GPBoost + cov (fitted on all localities except the k-means calibration clusters, t from those;
 ## shared colour scales; see the map section). The raw ALD bounds stay in the grid CSVs.
 ## RUN_CV = FALSE skips the cross-validation and only draws the maps. N_WORKERS > 1 runs the
 ## model x fold jobs in parallel (single-threaded gpboost per worker; progress in
@@ -62,9 +64,8 @@ source("functions/covariates.R")
 source("functions/elements.R")
 
 TAU_LO <- 0.25; TAU_HI <- 0.75; NOMINAL <- TAU_HI - TAU_LO
-Q_RANDOM_REPS <- 10L          # = 20 / 21 / 40 (quantile models use the first 10 random folds)
-CAL_FRAC      <- 0.25         # share of the outer training rows used for calibration
-CAL_BLOCK_KM  <- 2            # calibration blocks for spatial outer folds (= BLOCK_KM of 40)
+Q_RANDOM_REPS <- 10L          # = 20 / 21 / 40 (all 10 random folds)
+## CAL_FRAC (share of the outer training rows used for calibration) and cal_split(): functions/cv_folds.R
 INCLUDE_COV   <- TRUE         # also the quantile GP + terrain + Sentinel (= 21)
 MAKE_MAP      <- TRUE         # grid surfaces + fig11_quantile_surfaces_uacqr.png (location-only model)
 INCLUDE_GPBOOST <- TRUE       # also the ALD quantile GPBoost (+ cov if INCLUDE_COV)
@@ -119,27 +120,17 @@ MODELS <- Filter(function(m) (if (is.null(m$run)) m$fam else m$run) %in% RUN_FAM
 cat("models:", paste(vapply(MODELS, `[[`, "", "name"), collapse = " | "), "\n")
 
 ## ---- outer folds -----------------------------------------------------------------------------
-rs <- splits[splits$scheme == "random", ]
-f_sp <- file.path(PROC_DIR, "spatial_block_folds.csv")
-if (!file.exists(f_sp)) stop("run 40_spatial_cv.R once first: ", f_sp, " missing")
-sp <- read.csv(f_sp)
+## both schemes from functions/cv_folds.R (via 02_load_data.R): random and k-means 10-fold
+rs <- scheme_folds(splits, "random"); km <- scheme_folds(splits, "kmeans")
 OUTER <- c(
   lapply(head(sort(unique(rs$rep_id)), Q_RANDOM_REPS), function(r) list(scheme = "random", rep = r,
          train = rs$CLUSTER_ID[rs$rep_id == r & rs$role == "train"],
          test  = rs$CLUSTER_ID[rs$rep_id == r & rs$role == "test"])),
-  lapply(sort(unique(sp$rep_id)), function(r) list(scheme = "spatial", rep = r,
-         train = sp$CLUSTER_ID[sp$rep_id == r & sp$role == "train"],
-         test  = sp$CLUSTER_ID[sp$rep_id == r & sp$role == "test"])))
-
-## calibration split of the outer training rows (reproducible per fold)
-cal_split <- function(tr, scheme, rep) {
-  set.seed(SEED + 1000L * (scheme == "spatial") + rep)
-  if (scheme == "random") return(sample(nrow(tr)) <= round(CAL_FRAC * nrow(tr)))
-  blk <- paste(floor(tr$X_km / CAL_BLOCK_KM), floor(tr$Y_km / CAL_BLOCK_KM))
-  ub  <- sample(unique(blk)); n_blk <- table(blk)[ub]
-  take <- ub[seq_len(which(cumsum(n_blk) >= CAL_FRAC * nrow(tr))[1])]   # whole blocks up to ~CAL_FRAC
-  blk %in% take
-}
+  lapply(sort(unique(km$rep_id)), function(r) list(scheme = "kmeans", rep = r,
+         train = km$CLUSTER_ID[km$rep_id == r & km$role == "train"],
+         test  = km$CLUSTER_ID[km$rep_id == r & km$role == "test"])))
+## calibration split of the outer training rows: cal_split(df, scheme) in functions/cv_folds.R
+## (whole inner folds of the same scheme, reproducible per fold)
 
 ## ---- conformal adjustment t from calibration points (Romano et al. 2019; Rossellini et al. 2024) ---
 ## score = how far y lies outside [lo, hi], in units of s (UA-CQR) or absolute (CQR); t = the
@@ -216,7 +207,7 @@ gpb_quartiles <- function(m, tr, ca, te, tag = list(model = m$name, scheme = NA,
 write_shape_log <- function() if (nrow(SHAPE_LOG)) {
   f <- out_file("quantile_gpboost_uacqr_shape.csv")
   L <- SHAPE_LOG
-  if (file.exists(f)) { L0 <- read.csv(f)                       # keep entries not refitted in this run
+  if (file.exists(f)) { L0 <- read.csv(f); L0 <- L0[L0$scheme %in% c("random", "kmeans", "map"), ]   # keep entries not refitted in this run
     L <- rbind(L0[!paste(L0$model, L0$scheme) %in% paste(L$model, L$scheme), names(L)], L) }
   write.csv(L, f, row.names = FALSE)
   s <- L[L$scheme %in% unique(SHAPE_LOG$scheme), ]
@@ -230,7 +221,7 @@ write_shape_log <- function() if (nrow(SHAPE_LOG)) {
 fit_pred <- function(m, fo) {
   tr_all <- m$dat[m$dat$CLUSTER_ID %in% fo$train, ]
   te     <- m$dat[m$dat$CLUSTER_ID %in% fo$test, ]
-  ic     <- cal_split(tr_all, fo$scheme, fo$rep)
+  ic     <- cal_split(tr_all, fo$scheme)
   tr <- tr_all[!ic, ]; ca <- tr_all[ic, ]
   pq <- if (m$fam == "gpboost") gpb_quartiles(m, tr, ca, te, list(model = m$name, scheme = fo$scheme, rep = fo$rep)) else
           gp_quartiles(m, tr, ca, te)
@@ -263,7 +254,7 @@ run_job <- function(i) {
   list(P = if (inherits(r, "failed")) NULL else r, log = SHAPE_LOG, msg = msg)
 }
 settings_id <- function() { f <- tempfile(); writeLines(c(QR_LIK, QGB_SHAPE, QGB_SNAP_NU, NU_RANGE, QGB_NROUNDS,
-  unlist(QGB_PARAMS[c("learning_rate", "max_depth", "num_leaves", "min_data_in_leaf")]), CAL_FRAC, CAL_BLOCK_KM,
+  unlist(QGB_PARAMS[c("learning_rate", "max_depth", "num_leaves", "min_data_in_leaf")]), CAL_FRAC, INNER_K, CV_K, "kmeans",
   TAU_LO, TAU_HI, Q_RANDOM_REPS), f); substr(unname(tools::md5sum(f)), 1, 8) }
 JOB_DIR <- file.path(dirname(out_file("quantile_gp_uacqr_metrics.csv")), paste0("_jobs_", settings_id()))
 dir.create(JOB_DIR, showWarnings = FALSE, recursive = TRUE)
@@ -323,7 +314,8 @@ P <- do.call(rbind, lapply(res, `[[`, "P"))
 cat(sprintf("CV done in %.1f min\n", as.numeric(difftime(Sys.time(), t0, units = "mins"))))
 fp <- out_file("quantile_gp_uacqr_heldout_predictions.csv")
 if (file.exists(fp)) {                        # keep the rows of models not refitted in this run
-  P0 <- read.csv(fp); P <- rbind(P0[!P0$model %in% vapply(MODELS, `[[`, "", "name"), names(P)], P)
+  P0 <- read.csv(fp); P0 <- P0[P0$scheme %in% c("random", "kmeans"), ]   # drop results of the old fold design
+  P <- rbind(P0[!P0$model %in% vapply(MODELS, `[[`, "", "name"), names(P)], P)
 }
 write.csv(P, fp, row.names = FALSE)
 write_shape_log()
@@ -356,8 +348,8 @@ print(within(M[, c("model", "scheme", "method", "pinball_mean", "p_below_q25", "
 ##   gpboost : quantile GPBoost (ALD) + UA-CQR vs Gauss GPBoost -> fig11_quantile_surfaces_uacqr_gpboost.png
 ##   gpboost_cov : the same with covariates (trees on coords + 3 PCs, as in 23)
 ##                                                      -> fig11_quantile_surfaces_uacqr_gpboost_cov.png
-## The ALD models are fitted on all localities except the spatial calibration blocks (~25 %), t on
-## those blocks. A family is refitted only if its grid CSV is missing or it was refitted in this run
+## The ALD models are fitted on all localities except the k-means calibration clusters (~25 %), t on
+## those clusters. A family is refitted only if its grid CSV is missing or it was refitted in this run
 ## (RUN_CV and in RUN_FAMILIES); otherwise the figure is redrawn from the CSV.
 if (!exists("MAP_FAMILIES")) MAP_FAMILIES <- c("gp", "gpboost", "gpboost_cov")   # default: all maps
 if (MAKE_MAP) {
@@ -380,12 +372,12 @@ if (MAKE_MAP) {
   fg <- out_file("quantile_gp_prediction_grid.csv")                 # the 100 m grid of 20 (= 22)
   if (!file.exists(fg)) stop("run 20_quantile_gp.R first (grid file missing)")
   g <- read.csv(fg)[, c("X", "Y")]; g$X_km <- g$X / COORD_SCALE; g$Y_km <- g$Y / COORD_SCALE
-  ic <- cal_split(dat_loc, "spatial", 999L)                          # calibration = whole 2 km blocks
+  ic <- cal_split(dat_loc, "kmeans")                                 # calibration = whole k-means clusters
   tr <- dat_loc[!ic, ]; ca <- dat_loc[ic, ]
   ## latent quartiles + posterior SDs on calibration rows and grid, per family
   map_quartiles <- function(fam) {
     if (fam == "gpboost_cov") {                                      # covariates at localities + grid
-      dc <- dat_cov; icc <- cal_split(dc, "spatial", 999L); gc <- add_cov_grid(g)
+      dc <- dat_cov; icc <- cal_split(dc, "kmeans"); gc <- add_cov_grid(g)
       m <- list(ctx = function(tr) gpb_feat_ctx(tr, "pca", 3L), Ff = function(d, ctx) gpb_feat(d, ctx, "pca"))
       pq <- gpb_quartiles(m, dc[!icc, ], dc[icc, ], gc, list(model = "Quantile GPBoost + cov (ALD)", scheme = "map", rep = NA))
       return(list(lo = list(ca = pq$lo$ca, g = pq$lo$te), hi = list(ca = pq$hi$ca, g = pq$hi$te),
@@ -445,7 +437,7 @@ if (MAKE_MAP) {
     p <- (pl[[1]] / pl[[2]]) + plot_layout(guides = "collect") +
       plot_annotation(title = sprintf("50 %% intervals, %s: %s + uncertainty-aware CQR vs %s",
                                       mp$scope, mp$ald, mp$gauss_lab),
-        subtitle = sprintf("UA-CQR: [Q25 - t*s25, Q75 + t*s75], t = %.2f from spatial calibration blocks; median width UA-CQR %.2f | %s %.2f (log10)",
+        subtitle = sprintf("UA-CQR: [Q25 - t*s25, Q75 + t*s75], t = %.2f from k-means calibration clusters; median width UA-CQR %.2f | %s %.2f (log10)",
                            mp$t, median(rows[[1]]$hi - rows[[1]]$lo), mp$gauss_lab,
                            median(rows[[2]]$hi - rows[[2]]$lo, na.rm = TRUE)),
         theme = theme(plot.title = element_text(face = "bold", size = 12), plot.subtitle = element_text(size = 9, colour = "grey40")))

@@ -3,7 +3,7 @@
 ##   random effect f(s) : Matern GP on the coordinates
 ## This is where boosting has the best chance to beat the GP: the trees can exploit the
 ## terrain/spectral covariates that a location-only model cannot see. Booster tuned by
-## gpb.grid.search.tune.parameters(); same 20 random folds as everything else.
+## gpb.grid.search.tune.parameters(); same random 10-fold CV as everything else.
 ## LightGBM handles covariate scale and missing values natively, so the raw covariates
 ## go straight into the feature matrix.
 ##
@@ -37,7 +37,7 @@ make_gpm <- function(coords) make_gpb_gpm(coords, GP_COV)
 coords <- function(df) as.matrix(df[, c("X_km", "Y_km")])
 
 ## ---- tree features per FEATURES mode --------------------------------------
-## shared with 40_spatial_cv.R (functions/covariates.R): PCA fitted on the training fold only
+## shared with 40_kmeans_cv.R (functions/covariates.R): PCA fitted on the training fold only
 feat_ctx <- function(tr) gpb_feat_ctx(tr, FEATURES, N_PC)
 feat_sel <- function(df, ctx = list()) gpb_feat(df, ctx, FEATURES)
 cat(sprintf("FEATURES = %s%s\n", FEATURES,
@@ -55,7 +55,7 @@ tune <- try({
   dall <- gpb.Dataset(data = feat_sel(mc, ctx_all), label = mc$y_log10)
   gpb.grid.search.tune.parameters(param_grid = param_grid, num_try_random = NUM_TRY,
     data = dall, gp_model = make_gpm(coords(mc)),
-    nrounds = 500L, early_stopping_rounds = 20L, nfold = 5L,
+    nrounds = 500L, early_stopping_rounds = 20L, nfold = INNER_K,
     metric = "l2", verbose_eval = 0L, cv_seed = SEED)
 }, silent = TRUE)
 if (!inherits(tune, "try-error")) {
@@ -72,7 +72,7 @@ cat("Best params: ",
 save_gpb_config("gpboost_cov", params = params, nrounds = best_nrounds, gp_cov = GP_COV,
                 features = FEATURES, n_pc = N_PC)
 
-## ---- NESTED CV on the same 20 random folds (fold configs shared with 23 / 40) ----
+## ---- NESTED CV on the same random 10-fold CV (fold configs shared with 23 / 40) ----
 random_splits <- splits[splits$scheme == "random", ]
 reps <- sort(unique(random_splits$rep_id))
 pred_all <- data.frame()

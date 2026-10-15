@@ -1,4 +1,4 @@
-## 12_gp_cv.R -- CV on the SAME random folds as IDW; GP vs. baseline.
+## 12_gp_cv.R -- random 10-fold CV (the SAME folds as IDW); GP vs. baseline.
 ## Per repeat: fit GP on training localities, predict held-out localities,
 ## back-transform to ppm, compute the demo's metrics.
 
@@ -41,19 +41,19 @@ for (r in reps) {
 write.csv(res,      out_file("gp_random_split_metrics.csv"), row.names = FALSE)
 write.csv(pred_all, out_file("gp_random_heldout_predictions.csv"), row.names = FALSE)
 
-## --- Comparison with the IDW demo -----------------------------------------
+## --- Comparison with IDW ---------------------------------------------------
 ## Two aggregations: (a) mean over folds, (b) POOLED over all events.
-## Only (b) is exactly analogous to the IDW number from pooled_metrics.csv.
+## Only (b) is exactly analogous to the pooled IDW number.
 gp_mean   <- colMeans(res[, c("rmse_log10", "rmse_ppm", "mae_ppm", "r2")])
 gp_pooled <- metrics(pred_all$observed_ppm, pred_all$predicted_ppm)
 
-idw <- read.csv(file.path(PROC_DIR, "pooled_metrics.csv"))
-idw_pooled <- idw[idw$scheme == "random" & idw$model == "IDW_log10", ]
+idw <- read.csv(out_file("idw_random_heldout_predictions.csv"))     # 10_idw.R, same folds
+idw_pooled <- metrics(idw$observed_ppm, idw$predicted_ppm)
 cols <- c("n", "rmse_log10", "rmse_ppm", "mae_ppm", "r2")
 
-cat("\n===== GP intercept: mean over the 20 folds =====\n")
+cat("\n===== GP intercept: mean over the 10 folds =====\n")
 print(round(gp_mean, 3))
 cat("\n===== GP intercept: POOLED (all events, like IDW) =====\n")
 print(round(gp_pooled[, cols], 3))
-cat("\n===== IDW_log10: POOLED (from demo) =====\n")
+cat("\n===== IDW_log10: POOLED (10_idw.R, same folds) =====\n")
 print(idw_pooled[, cols])
