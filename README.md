@@ -118,9 +118,9 @@ Open the project via its `.Rproj` file, then run the whole pipeline with one cal
 source("run_all.R")   # stages 0 -> 6 in order; toggles at the top skip whole stages
 ```
 
-`run_all.R` has five toggles: `RUN_COV_MODELS` (covariate extraction and all covariate models),
-`RUN_ELEMENTS` (stage 3), `RUN_KMEANS_CV` (stages 4 and 5), `RUN_FIGURES` (stage 6) and
-`RUN_GEOVALID` (the geologic overlay). Individual scripts can also be `source()`d on their own from
+`run_all.R` has six toggles, each settable before `source()`: `RUN_COV_MODELS` (covariate
+extraction and all covariate models), `RUN_ELEMENTS` (stage 3), `RUN_KMEANS_CV` (stage 4),
+`RUN_CONFORMAL` (stage 5), `RUN_FIGURES` (stage 6) and `RUN_GEOVALID` (the geologic overlay). Individual scripts can also be `source()`d on their own from
 the project root, e.g. `source("R/2_quantile/20_quantile_gp.R")`; each one re-sources
 `R/0_data/02_load_data.R`. A few scripts have switches that can be set before `source()`, e.g.
 `RUN_FAMILIES <- "gpboost"` for `50_quantile_uacqr.R` or `GEO_SURFACE <- "gp"` for
