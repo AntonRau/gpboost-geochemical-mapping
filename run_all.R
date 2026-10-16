@@ -32,12 +32,16 @@
 ## gp_kernelcov_ard.R runs only with RUN_ARD <- TRUE).
 ## Outputs: output/results/<stage>/ (CSV, RDS) and output/figures/<stage>/ (PNG), see 00_setup.R.
 
-## Toggles (stages that can be skipped):
-RUN_COV_MODELS <- TRUE    # FALSE -> skip 03 + the covariate models 16/17/18/21/23 (03 needs 'terra')
-RUN_ELEMENTS   <- TRUE    # FALSE -> skip 3_elements
-RUN_KMEANS_CV  <- TRUE    # FALSE -> skip 4_kmeans_cv and 5_conformal
-RUN_FIGURES    <- TRUE    # FALSE -> skip 6_figures
-RUN_GEOVALID   <- TRUE    # FALSE -> skip 62_geologic_validation (needs sf + the interpretation shapefiles)
+## Toggles (stages that can be skipped). Each can also be set BEFORE source("run_all.R"), e.g.
+##   RUN_CONFORMAL <- FALSE; RUN_FIGURES <- FALSE; source("run_all.R")
+## (when 50 runs in parallel in a second session); they apply to that run only.
+.TOGGLES <- c("RUN_COV_MODELS", "RUN_ELEMENTS", "RUN_KMEANS_CV", "RUN_CONFORMAL", "RUN_FIGURES", "RUN_GEOVALID")
+if (!exists("RUN_COV_MODELS")) RUN_COV_MODELS <- TRUE   # FALSE -> skip 03 + the covariate models 16/17/18/21/23 (03 needs 'terra')
+if (!exists("RUN_ELEMENTS"))   RUN_ELEMENTS   <- TRUE   # FALSE -> skip 3_elements
+if (!exists("RUN_KMEANS_CV"))  RUN_KMEANS_CV  <- TRUE   # FALSE -> skip 4_kmeans_cv
+if (!exists("RUN_CONFORMAL"))  RUN_CONFORMAL  <- TRUE   # FALSE -> skip 5_conformal (e.g. run in parallel in another session)
+if (!exists("RUN_FIGURES"))    RUN_FIGURES    <- TRUE   # FALSE -> skip 6_figures
+if (!exists("RUN_GEOVALID"))   RUN_GEOVALID   <- TRUE   # FALSE -> skip 62_geologic_validation (needs sf + the interpretation shapefiles)
 
 ## --- sanity: are we at the project root? -----------------------------------
 if (!file.exists("R/0_data/00_setup.R"))
@@ -95,10 +99,10 @@ if (RUN_COV_MODELS) {
 if (RUN_ELEMENTS)
   run_step("R/3_elements/30_elements.R",        "30  Cu from co-located elements (CV only)")
 ## 4  k-means CV, 5  conformal calibration
-if (RUN_KMEANS_CV) {
+if (RUN_KMEANS_CV)
   run_step("R/4_kmeans_cv/40_kmeans_cv.R",      "40  k-means CV vs random CV")
+if (RUN_CONFORMAL)
   run_step("R/5_conformal/50_quantile_uacqr.R", "50  ALD quantile GP / GPBoost: raw vs CQR vs UA-CQR")
-}
 ## 6  figures
 if (RUN_FIGURES) {
   run_step("R/6_figures/60_gp_maps.R",          "60  GP maps + GP-IDW difference")
@@ -111,3 +115,4 @@ cat("\n", strrep("=", 70), "\n",
     sprintf("  PIPELINE COMPLETE in %.1f s. Outputs in %s\n",
             as.numeric(difftime(Sys.time(), t_all, units = "secs")), OUT_DIR),
     strrep("=", 70), "\n", sep = "")
+rm(list = intersect(c(.TOGGLES, ".TOGGLES"), ls(all.names = TRUE)))   # toggles apply to this run only

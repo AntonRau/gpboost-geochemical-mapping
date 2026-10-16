@@ -79,8 +79,22 @@ tune_one <- function(with_gp, X = ftree(me)) {
               paste(sprintf("%s=%s", names(out$params), unlist(out$params)), collapse = ", ")))
   out
 }
-CFG_GPB  <- tune_one(TRUE)
-CFG_BST  <- tune_one(FALSE)
+## REUSE_FULL_TUNING = TRUE: re-use the saved full-data configs instead of the 25-combo searches on all
+## localities. They only drive the full-data fits (feature importance); the CV scores use the nested
+## per-fold configs and are not affected.
+if (!exists("REUSE_FULL_TUNING")) REUSE_FULL_TUNING <- TRUE
+reuse_cfg <- function(name, with_gp) {
+  f <- out_file(paste0(name, "_config.rds"))
+  z <- if (REUSE_FULL_TUNING && file.exists(f)) readRDS(f) else NULL
+  if (!is.null(z) && !is.null(z$params) && !is.null(z$nrounds) &&
+      (!with_gp || identical(z$gp_cov, GP_COV))) {
+    cat("Re-using the saved full-data config (REUSE_FULL_TUNING = TRUE):", f, "\n")
+    return(list(params = z$params, nrounds = z$nrounds))
+  }
+  tune_one(with_gp)
+}
+CFG_GPB  <- reuse_cfg("gpboost_elements", TRUE)
+CFG_BST  <- reuse_cfg("boost_elements",   FALSE)
 save_gpb_config("gpboost_elements", params = CFG_GPB$params, nrounds = CFG_GPB$nrounds, gp_cov = GP_COV)
 save_gpb_config("boost_elements",   params = CFG_BST$params, nrounds = CFG_BST$nrounds)   # -> 40 (k-means CV)
 

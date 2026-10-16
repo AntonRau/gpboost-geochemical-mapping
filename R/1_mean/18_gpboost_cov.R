@@ -48,9 +48,23 @@ ctx_all <- feat_ctx(mc)
 param_grid <- PARAM_GRID                          # functions/tuning.R
 NUM_TRY <- 25L                                    # full-data fit only
 
-cat("Tuning the booster (with covariates) via gpb.grid.search.tune.parameters...\n")
+## REUSE_FULL_TUNING = TRUE: re-use the saved full-data config (same GP_COV / FEATURES / N_PC) instead
+## of the 25-combo search on all localities. That config only drives the full-data fit (grid, feature
+## importance); the CV scores use the nested per-fold configs and are not affected.
+if (!exists("REUSE_FULL_TUNING")) REUSE_FULL_TUNING <- TRUE
 best_params  <- list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L, min_data_in_leaf = 20L)
 best_nrounds <- 50L
+f_cfg <- out_file("gpboost_cov_config.rds")
+old_cfg <- if (REUSE_FULL_TUNING && file.exists(f_cfg)) readRDS(f_cfg) else NULL
+reuse <- !is.null(old_cfg) && identical(old_cfg$gp_cov, GP_COV) &&
+         identical(old_cfg$features, FEATURES) && identical(as.integer(old_cfg$n_pc), as.integer(N_PC))
+if (reuse) {
+  cat("Re-using the saved full-data config (REUSE_FULL_TUNING = TRUE):", f_cfg, "\n")
+  tune <- structure("reused", class = "try-error")
+  best_params  <- old_cfg$params[setdiff(names(old_cfg$params), "verbose")]
+  best_nrounds <- old_cfg$nrounds
+} else {
+cat("Tuning the booster (with covariates) via gpb.grid.search.tune.parameters...\n")
 tune <- try({
   dall <- gpb.Dataset(data = feat_sel(mc, ctx_all), label = mc$y_log10)
   gpb.grid.search.tune.parameters(param_grid = param_grid, num_try_random = NUM_TRY,
@@ -63,6 +77,7 @@ if (!inherits(tune, "try-error")) {
   best_nrounds <- max(1L, tune$best_iter)
   cat(sprintf("Tuned CV score (MSE, log10): %.4f  -> RMSE %.3f\n",
               tune$best_score, sqrt(tune$best_score)))
+}
 }
 params <- c(best_params, list(verbose = -1L))
 cat("Best params: ",
