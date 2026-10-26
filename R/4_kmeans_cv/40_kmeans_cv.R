@@ -302,7 +302,7 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {
            subtitle = "10 k-means clusters of the coordinates, one held out per fold; higher under k-means CV = optimism of random CV",
            x = NULL, y = ylab) +
       base_theme + theme(panel.grid.major.y = element_blank())
-    ggsave(fig_file(file), p, width = 8.5, height = 4.8, dpi = 150)
+    ggsave(fig_file(file), p, width = 8.5, height = 1.8 + 0.42 * length(unique(d$model)), dpi = 150)
     cat(file, "written\n")
   }
   LOC_M <- c("GP", "GP (est. shape)", "IDW", "GPBoost", "Linear (coords)", "Boosting (coords, no GP)",

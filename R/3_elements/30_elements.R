@@ -161,7 +161,10 @@ res <- rbind(score(P$gplin, "GP + elements (linear)"), score(P$boost, "Boosting 
              score(P$gpboost, "GPBoost + elements"))
 if (RUN_KRIG) res <- rbind(res, score(P$krig, "Boosting + elements + kriged Cu"))
 for (ref in list(c("GP (coords only)", "gp_random_heldout_predictions.csv"),
-                 c("GPBoost (coords only)", "gpboost_heldout_predictions.csv")))
+                 c("GPBoost (coords only)", "gpboost_heldout_predictions.csv"),
+                 c("Linear + elements (no GP)", "elements_linear_heldout_predictions.csv"),   # 19
+                 c("RF + elements (no GP)", "elements_rf_heldout_predictions.csv"),           # 19c
+                 c("RF + GP + elements", "elements_rfgp_heldout_predictions.csv")))           # 19c
   if (file.exists(out_file(ref[2]))) res <- rbind(res, score(read.csv(out_file(ref[2])), ref[1]))
 write.csv(res, out_file("elements_models_metrics.csv"), row.names = FALSE)
 cat(tlab("\n== Cu from co-located elements: pooled held-out error (log10, 10 random folds) ==\n"))

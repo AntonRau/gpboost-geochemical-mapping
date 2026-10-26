@@ -37,6 +37,10 @@ tlab <- function(s) {
   gsub("\\bCopper\\b", paste0(toupper(substr(TG$name, 1, 1)), substring(TG$name, 2)), s)
 }
 TPROC_DIR <- file.path(PROC_DIR, TARGET)                  # processed inputs of THIS target
+## colour-bar breaks for ppm maps on a log scale: 1-3-10 steps over 1 ppm .. 1,000,000 ppm, so every
+## element gets several labels (Cu ~ 5-20,000 ppm, Fe / Ca ~ 100-200,000 ppm)
+PPM_BREAKS <- as.vector(outer(c(1, 3), 10^(0:6)))
+ppm_label  <- function(x) ifelse(x >= 1e6, paste0(x / 1e6, "M"), ifelse(x >= 1e3, paste0(x / 1e3, "k"), format(x, trim = TRUE)))
 ## FIX_NU (set BEFORE source(), e.g.  FIX_NU <- 0.5; source("run_all.R")): every Matern kernel of the
 ## pipeline uses this smoothness, nothing estimates nu (the "est. shape" GPs 14/17 are skipped) and
 ## all results go to their own folder output_nu<..>/ (e.g. output_nu12 for nu = 1/2), so the default

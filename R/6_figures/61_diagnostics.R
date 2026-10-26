@@ -41,8 +41,13 @@ have <- function(f) file.exists(out_file(f))
 ## Categorical palette (Okabe-Ito-derived, CVD-validated) + a point shape per model as the
 ## required secondary channel. Colour follows the MODEL, never its rank.
 PAL <- c(GP = "#0072B2", `GP+cov` = "#56B4E9", IDW = "#E69F00",
-         GPBoost = "#009E73", `GPBoost+cov` = "#CC79A7", `GP cov m+k` = "#882255")
-SHP <- c(GP = 16, `GP+cov` = 17, IDW = 15, GPBoost = 18, `GPBoost+cov` = 8, `GP cov m+k` = 4)
+         GPBoost = "#009E73", `GPBoost+cov` = "#CC79A7", `GP cov m+k` = "#882255",
+         ## baselines without a prediction grid (fig05 only); the + cov twin keeps the colour
+         Linear = "#882255", Boosting = "#999933", RF = "#6F4E9C", `RF+GP` = "#D55E00",
+         `Linear+cov` = "#882255", `Boosting+cov` = "#999933", `RF+cov` = "#6F4E9C", `RF+GP+cov` = "#D55E00")
+SHP <- c(GP = 16, `GP+cov` = 17, IDW = 15, GPBoost = 18, `GPBoost+cov` = 8, `GP cov m+k` = 4,
+         Linear = 3, Boosting = 7, RF = 10, `RF+GP` = 13,
+         `Linear+cov` = 3, `Boosting+cov` = 7, `RF+cov` = 10, `RF+GP+cov` = 13)
 INK <- "#222222"; MUTED <- "#6b6b6b"; GRIDC <- "#e6e6e6"
 ACCENT <- "#0072B2"; BEST <- "#009E73"; MUTEDBAR <- "#bcd0e8"   # bar highlight / rest
 base_theme <- theme_minimal(base_size = 10.5) + theme(
@@ -258,10 +263,22 @@ fig05_build <- function(reg, file, grouplab) {
     labs(title = sprintf("Held-out error vs. distance to nearest training locality -- %s", grouplab),
          subtitle = "Lower is better; large distances are where covariates could in principle help",
          x = "Distance to nearest training locality (m)", y = "RMSE (log10)") + base_theme
-  ggsave(fig_file(file), p, width = 8.5, height = 5.2, dpi = 150); cat(file, "written\n")
+  ggsave(fig_file(file), p, width = 9, height = 5.4, dpi = 150); cat(file, "written\n")
 }
-fig05_build(REG_LOC, "fig05_error_by_distance_loconly.png", "location-only models")
-fig05_build(REG_COV, "fig05_error_by_distance_cov.png",     "covariate models")
+## + the models without a prediction grid (held-out predictions only): linear (19), boosting without
+## GP (19b), random forest without / with GP (19c)
+HO <- list(
+  list(key = "Linear",       heldout = "linear_heldout_predictions.csv",     grp = "loc"),
+  list(key = "Boosting",     heldout = "boost_heldout_predictions.csv",      grp = "loc"),
+  list(key = "RF",           heldout = "rf_heldout_predictions.csv",         grp = "loc"),
+  list(key = "RF+GP",        heldout = "rfgp_heldout_predictions.csv",       grp = "loc"),
+  list(key = "Linear+cov",   heldout = "linear_cov_heldout_predictions.csv", grp = "cov"),
+  list(key = "Boosting+cov", heldout = "boost_cov_heldout_predictions.csv",  grp = "cov"),
+  list(key = "RF+cov",       heldout = "rf_cov_heldout_predictions.csv",     grp = "cov"),
+  list(key = "RF+GP+cov",    heldout = "rfgp_cov_heldout_predictions.csv",   grp = "cov"))
+HO <- Filter(function(m) file.exists(out_file(m$heldout)), HO)
+fig05_build(c(REG_LOC, Filter(function(m) m$grp == "loc", HO)), "fig05_error_by_distance_loconly.png", "location-only models")
+fig05_build(c(REG_COV, Filter(function(m) m$grp == "cov", HO)), "fig05_error_by_distance_cov.png",     "covariate models")
 
 ## ---- fig 06: all mean surfaces side by side (shared scale) -----------------
 surf_only <- function(m) {
@@ -270,7 +287,7 @@ surf_only <- function(m) {
     geom_point(data = loc, aes(X / 1000, Y / 1000), size = .1,
                colour = "white", alpha = .4, inherit.aes = FALSE) +
     coord_equal() + scale_fill_viridis_c(trans = "log10", name = tlab("Cu (ppm)"), limits = ppm_lims,
-      breaks = c(1, 10, 100, 1000, 10000), labels = c("1", "10", "100", "1k", "10k")) +
+      breaks = PPM_BREAKS, labels = ppm_label) +
     labs(title = paste0(m$title, shp_suffix(reg_shapekey[m$key])), x = NULL, y = NULL) + map_theme
 }
 ## one surface grid per data group (location-only / covariate); shared ppm scale across both
@@ -448,7 +465,7 @@ gpboost_block <- function(suffix, title, col) {
       geom_point(data = model, aes(X / 1000, Y / 1000), size = .1,
                  colour = "white", alpha = .4, inherit.aes = FALSE) +
       coord_equal() + scale_fill_viridis_c(trans = "log10", name = tlab("Cu (ppm)"),
-        breaks = c(1, 10, 100, 1000, 10000), labels = c("1", "10", "100", "1k", "10k")) +
+        breaks = PPM_BREAKS, labels = ppm_label) +
       labs(title = tlab("Prediction (Cu ppm)"), x = XLAB, y = YLAB) + map_theme
     panels <- s
     if (!is.null(gb[[sdc]]) && any(is.finite(gb[[sdc]]))) {
@@ -816,13 +833,13 @@ EL_MODELS <- list(
   list(name = "Boosting + elements (no GP)", f = "elements_boost_heldout_predictions.csv"),
   list(name = "GPBoost + elements",          f = "elements_gpboost_heldout_predictions.csv"),
   list(name = "Linear + elements (no GP)",   f = "elements_linear_heldout_predictions.csv", if_present = TRUE),   # 19
-  list(name = "Boosting + elements + kriged Cu", f = "elements_krig_heldout_predictions.csv", optional = TRUE),
   list(name = "RF + elements (no GP)",       f = "elements_rf_heldout_predictions.csv",     if_present = TRUE),   # 19c
-  list(name = "RF + GP + elements",          f = "elements_rfgp_heldout_predictions.csv",   if_present = TRUE))   # 19c
+  list(name = "RF + GP + elements",          f = "elements_rfgp_heldout_predictions.csv",   if_present = TRUE),   # 19c
+  list(name = "Boosting + elements + kriged Cu", f = "elements_krig_heldout_predictions.csv", optional = TRUE))
 EL_PAL <- c(`GP (coords only)` = "#0072B2", `GP + elements (linear)` = "#56B4E9",
             `Boosting + elements (no GP)` = "#CC79A7", `GPBoost + elements` = "#009E73",
-            `Linear + elements (no GP)` = "#E69F00", `RF + elements (no GP)` = "#D55E00",
-            `RF + GP + elements` = "#6F4E9C", `Boosting + elements + kriged Cu` = "#882255")
+            `Linear + elements (no GP)` = "#E69F00", `RF + elements (no GP)` = "#6F4E9C",
+            `RF + GP + elements` = "#D55E00", `Boosting + elements + kriged Cu` = "#882255")
 EL_SHP <- c(`GP (coords only)` = 16, `GP + elements (linear)` = 17,
             `Boosting + elements (no GP)` = 15, `GPBoost + elements` = 18,
             `Linear + elements (no GP)` = 4, `RF + elements (no GP)` = 3, `RF + GP + elements` = 7,

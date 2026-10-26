@@ -98,7 +98,7 @@ if (!is.null(mining)) pmap <- pmap + geom_point(data = pts_df(mining),
   aes(X / 1000, Y / 1000, colour = "Mining feature"), shape = 4, size = 1.4, stroke = .7)
 pmap <- pmap +
   scale_fill_viridis_c(trans = "log10", name = tlab("Cu (ppm)"),
-    breaks = c(1, 10, 100, 1000, 10000), labels = c("1", "10", "100", "1k", "10k"))
+    breaks = PPM_BREAKS, labels = ppm_label)
 if (length(present_labels))
   pmap <- pmap + scale_colour_manual(values = GEOCOL, name = NULL, limits = present_labels) +
     guides(colour = guide_legend(override.aes = list(linewidth = 1, size = 2)))
