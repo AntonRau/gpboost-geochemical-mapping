@@ -20,6 +20,7 @@ feat <- function(df) as.matrix(df[, c("X_km", "Y_km")])
 ## GP random effect. "matern" (fixed 3/2) keeps tuning tractable; set
 ## "matern_estimate_shape" to also estimate nu (much slower across the grid search).
 GP_COV <- "matern_estimate_shape"
+if (!is.null(FIX_NU)) GP_COV <- "matern"     # FIX_NU run: nu fixed, not estimated
 record_shape("gpboost", if (GP_COV == "matern") "fixed" else "estimated",
              if (GP_COV == "matern") MATERN_SHAPE else NA_real_)
 make_gpm <- function(coords) make_gpb_gpm(coords, GP_COV)

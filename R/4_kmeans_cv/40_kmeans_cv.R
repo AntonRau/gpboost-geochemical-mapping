@@ -7,6 +7,9 @@
 ## Every model is fitted here EXACTLY as in the main pipeline, so the "random" bars reproduce the
 ## main RMSE bars (checked at the end against the main held-out CSVs):
 ##   GP / GP (est. shape) / IDW / GP + cov : same fit code as 12 / 14 / 10 / 16 (no tuning).
+##   Linear (coords) / Linear + cov / Linear + elements: linear models WITHOUT GP (= 19, fit_lin).
+## KM_ONLY (regex, set before source(), e.g. KM_ONLY <- "^(Quantile )?[Ll]inear"): refit only the models whose name
+## matches and merge their rows into the existing kmeans_cv_*metrics.csv (all other rows kept).
 ##   GPBoost / GPBoost + cov / boosted element models: NESTED CV (functions/tuning.R). In every
 ##     outer fold the booster is tuned on that fold's TRAINING rows only, with inner folds of the
 ##     SAME scheme (random inner folds in random folds, k-means clusters of the training data in
@@ -33,6 +36,7 @@ source("functions/tuning.R")
 
 IDW_K <- 12L; IDW_POWER <- 2           # = 10_idw.R (demo policy)
 feat <- function(df) as.matrix(df[, c("X_km", "Y_km")])
+if (!exists("KM_ONLY")) KM_ONLY <- NULL      # regex: refit only these models, merge into the CSVs
 
 ## ---- GPBoost configs of 15 / 18: GP covariance type + FEATURES (hyperparameters: nested) ----
 FALLBACK <- list(params = list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L,
@@ -158,21 +162,32 @@ pred_krig_el <- function(tr, te) {
                 nrounds = CFG_KRG_EL$nrounds, params = CFG_KRG_EL$params, verbose = 0)
   on.exit(try(b$finalize(), silent = TRUE), add = TRUE)
   10^pred_vec(predict(b, data = cbind(EL$ftree(te), krig_cu = kf$te))) }
+## linear models WITHOUT GP (= 19): designs with training-fold standardisation
+XD_trend <- function(tr, te) { st <- coord_stats(tr); list(tr = make_Xtrend(tr, st), te = make_Xtrend(te, st)) }
+XD_cov   <- function(tr, te) { st <- cov_stats(tr)
+  list(tr = make_Xcov(tr, st$center, st$scale), te = make_Xcov(te, st$center, st$scale)) }
+XD_el    <- function(tr, te) { st <- EL$lin_stats(tr); list(tr = EL$Xlin(tr, st), te = EL$Xlin(te, st)) }
+pred_lin_x <- function(Xf) function(tr, te) { xs <- Xf(tr, te); 10^pred_lin(fit_lin(xs$tr, tr$y_log10), xs$te)$mu }
 ## main-pipeline held-out predictions, for the consistency check at the end
 MODELS <- list(
   list(name = "GP",              dat = model, fn = pred_gp,      main = "gp_random_heldout_predictions.csv"),
   list(name = "GP (est. shape)", dat = model, fn = pred_gp_est,  main = "gp_maternshape_heldout_predictions.csv"),
   list(name = "IDW",             dat = model, fn = pred_idw,     main = "idw_random_heldout_predictions.csv"),
-  list(name = "GPBoost",         dat = model, fn = pred_gpboost, main = "gpboost_heldout_predictions.csv"))
+  list(name = "GPBoost",         dat = model, fn = pred_gpboost, main = "gpboost_heldout_predictions.csv"),
+  list(name = "Linear (coords)", dat = model, fn = pred_lin_x(XD_trend), main = "linear_heldout_predictions.csv"))
+if (!is.null(FIX_NU)) MODELS <- Filter(function(m) m$name != "GP (est. shape)", MODELS)   # nu fixed: = "GP"
 if (have_cov) MODELS <- c(MODELS, list(
   list(name = "GP + cov",      dat = mc, fn = pred_gp_cov,      main = "gp_cov_heldout_predictions.csv"),
-  list(name = "GPBoost + cov", dat = mc, fn = pred_gpboost_cov, main = "gpboost_cov_heldout_predictions.csv")))
+  list(name = "GPBoost + cov", dat = mc, fn = pred_gpboost_cov, main = "gpboost_cov_heldout_predictions.csv"),
+  list(name = "Linear + cov",  dat = mc, fn = pred_lin_x(XD_cov), main = "linear_cov_heldout_predictions.csv")))
 if (have_el) MODELS <- c(MODELS, list(
   list(name = "GP + elements (linear)",      dat = mel, fn = pred_gplin_el,   main = "elements_gplin_heldout_predictions.csv"),
   list(name = "Boosting + elements (no GP)", dat = mel, fn = pred_boost_el,   main = "elements_boost_heldout_predictions.csv"),
-  list(name = "GPBoost + elements",          dat = mel, fn = pred_gpboost_el, main = "elements_gpboost_heldout_predictions.csv")))
+  list(name = "GPBoost + elements",          dat = mel, fn = pred_gpboost_el, main = "elements_gpboost_heldout_predictions.csv"),
+  list(name = "Linear + elements",           dat = mel, fn = pred_lin_x(XD_el), main = "elements_linear_heldout_predictions.csv")))
 if (have_el && have_krig) MODELS <- c(MODELS, list(
   list(name = "Boosting + elements + kriged Cu", dat = mel, fn = pred_krig_el, main = "elements_krig_heldout_predictions.csv")))
+if (!is.null(KM_ONLY)) MODELS <- Filter(function(m) grepl(KM_ONLY, m$name), MODELS)
 
 ## ---- fold sources ----------------------------------------------------------
 ## both from functions/cv_folds.R via 02_load_data.R (data/processed/cv_folds.csv)
@@ -208,6 +223,8 @@ for (m in MODELS) for (sc in SCHEMES) {
   cat(sprintf("  %-14s %-8s: RMSE(log10) = %.3f | MAE(log10) = %.3f  (n=%d)\n",
               m$name, sc, mm$rmse_log10, mae_log10, nrow(pa)))
 }
+if (!is.null(KM_ONLY) && nrow(res) && file.exists(out_file("kmeans_cv_metrics.csv"))) {   # keep the other models' rows
+  r0 <- read.csv(out_file("kmeans_cv_metrics.csv")); res <- rbind(r0[!r0$model %in% res$model, names(res)], res) }
 write.csv(res, out_file("kmeans_cv_metrics.csv"), row.names = FALSE)
 if (anyNA(res$rmse_log10))
   warning("NA metric for: ", paste(unique(res$model[is.na(res$rmse_log10)]), collapse = ", "),
@@ -260,8 +277,8 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {
     ggsave(fig_file(file), p, width = 8.5, height = 4.8, dpi = 150)
     cat(file, "written\n")
   }
-  LOC_M <- c("GP", "GP (est. shape)", "IDW", "GPBoost")   # coordinates only
-  COV_M <- c("GP + cov", "GPBoost + cov")                 # terrain + Sentinel
+  LOC_M <- c("GP", "GP (est. shape)", "IDW", "GPBoost", "Linear (coords)")   # coordinates only
+  COV_M <- c("GP + cov", "GPBoost + cov", "Linear + cov")  # terrain + Sentinel
   metric_bar("rmse_log10", "Random vs. k-means CV (RMSE) -- location-only models",
              "Pooled RMSE (log10, lower is better)", "fig_kmeans_cv_rmse_loconly.png", LOC_M)
   metric_bar("mae_log10",  "Random vs. k-means CV (MAE) -- location-only models",
@@ -273,7 +290,7 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {
                "Pooled MAE (log10, lower is better)",  "fig_kmeans_cv_mae_cov.png",  COV_M)
   }
 
-  EL_M <- c("GP", "GP + elements (linear)", "Boosting + elements (no GP)", "GPBoost + elements",
+  EL_M <- c("GP", "GP + elements (linear)", "Boosting + elements (no GP)", "GPBoost + elements", "Linear + elements",
             if (RUN_KRIG) "Boosting + elements + kriged Cu")
   if (any(EL_M[-1] %in% res$model)) {
     metric_bar("rmse_log10", "Random vs. k-means CV (RMSE) -- elements (GP = coords only)",
@@ -388,14 +405,23 @@ if (RUN_QUANTILE) {
     gpb_q(gpb_feat(tr, ctx, CFG_GPB_COV$features), tr$y_log10, feat(tr),
           gpb_feat(te, ctx, CFG_GPB_COV$features), feat(te), cfg_gpb_cov(tr, ctx))
   }
+  ## linear models WITHOUT GP (= 19): ALD linear quantile regression and Gauss quantiles
+  q_lin_ald <- function(Xf) function(tr, te) { xs <- Xf(tr, te)
+    lapply(TAU_Q, function(tau) pred_lin_q(fit_lin(xs$tr, tr$y_log10, QR_LIK, tau), xs$te)) }
+  q_lin_g   <- function(Xf) function(tr, te) { xs <- Xf(tr, te)
+    p <- pred_lin(fit_lin(xs$tr, tr$y_log10), xs$te); gq(p$mu, p$sd) }
   QMODELS <- list(
+    list(name = "Quantile linear (ALD)", grp = "loc", dat = model, fn = q_lin_ald(XD_trend)),
+    list(name = "Linear (Gauss)",        grp = "loc", dat = model, fn = q_lin_g(XD_trend)),
     list(name = "Quantile GP (ALD)", grp = "loc", dat = model, fn = q_ald(X_int)),
     list(name = "GP (Gauss)",        grp = "loc", dat = model, fn = q_gpg(X_int)),
     list(name = "GPBoost (Gauss)",   grp = "loc", dat = model, fn = q_gpb))
   if (have_cov) QMODELS <- c(QMODELS, list(
     list(name = "Quantile GP + cov (ALD)", grp = "cov", dat = mc, fn = q_ald(X_cov)),
     list(name = "GP + cov (Gauss)",        grp = "cov", dat = mc, fn = q_gpg(X_cov)),
-    list(name = "GPBoost + cov (Gauss)",   grp = "cov", dat = mc, fn = q_gpb_cov)))
+    list(name = "GPBoost + cov (Gauss)",   grp = "cov", dat = mc, fn = q_gpb_cov),
+    list(name = "Quantile linear + cov (ALD)", grp = "cov", dat = mc, fn = q_lin_ald(XD_cov)),
+    list(name = "Linear + cov (Gauss)",        grp = "cov", dat = mc, fn = q_lin_g(XD_cov))))
 
   ## ---- co-located elements (= the quantile section of 30) ------------------------
   ## conformal: out-of-fold residuals from inner folds of the TRAINING fold, SAME scheme as the
@@ -430,8 +456,11 @@ if (RUN_QUANTILE) {
       list(name = "GPBoost + elements (Gauss)",          grp = "el", dat = mel, fn = q_gpb_el),
       list(name = "Boosting + elements (quantile loss)", grp = "el", dat = mel, fn = q_qboost_el),
       list(name = "Boosting + elements (conformal)",     grp = "el", dat = mel, fn = q_conf(pred_boost_el, cfg_bst_el)),
-      list(name = "GPBoost + elements (conformal)",      grp = "el", dat = mel, fn = q_conf(pred_gpboost_el, cfg_gpb_el))))
+      list(name = "GPBoost + elements (conformal)",      grp = "el", dat = mel, fn = q_conf(pred_gpboost_el, cfg_gpb_el)),
+      list(name = "Quantile linear + elements (ALD)",    grp = "el", dat = mel, fn = q_lin_ald(XD_el)),
+      list(name = "Linear + elements (Gauss)",           grp = "el", dat = mel, fn = q_lin_g(XD_el))))
   }
+  if (!is.null(KM_ONLY)) QMODELS <- Filter(function(m) grepl(KM_ONLY, m$name), QMODELS)
 
   run_cv_q <- function(folds, dat, fn) {
     out <- data.frame()
@@ -466,6 +495,8 @@ if (RUN_QUANTILE) {
                 m$name, sc, r$pinball_mean, r$p_below_q25, r$p_below_q75, r$coverage_50, r$width_median,
                 as.numeric(difftime(Sys.time(), t0, units = "secs"))))
   }
+  if (!is.null(KM_ONLY) && nrow(qres) && file.exists(out_file("kmeans_cv_quantile_metrics.csv"))) {   # keep the other rows
+    q0 <- read.csv(out_file("kmeans_cv_quantile_metrics.csv")); qres <- rbind(q0[!q0$model %in% qres$model, names(qres)], qres) }
   write.csv(qres, out_file("kmeans_cv_quantile_metrics.csv"), row.names = FALSE)
 
   if (requireNamespace("ggplot2", quietly = TRUE) && requireNamespace("patchwork", quietly = TRUE) && nrow(qres)) {
@@ -519,3 +550,5 @@ if (RUN_QUANTILE) {
     }
   }
 }
+
+suppressWarnings(rm(KM_ONLY, envir = globalenv()))   # KM_ONLY applies to this run only

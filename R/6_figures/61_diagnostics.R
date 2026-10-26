@@ -77,9 +77,11 @@ if (file.exists(.scf)) {
 ## map the figure's model identifiers -> a shape key
 reg_shapekey <- c(GP="gp32", `GP+cov`="gpcov", IDW="idw", GPBoost="gpboost",
                   `GPBoost+cov`="gpboostcov", `GP cov m+k`="gpkernelcov")
-bar_shapekey <- c("GP (Matern 3/2)"="gp32", "GP (est. shape)"="gpest", "GP + cov (Matern 3/2)"="gpcov",
+bar_shapekey <- setNames(c("gp32", "gpest", "gpcov"), c(sprintf("GP (Matern %s)", NU_LAB), "GP (est. shape)", sprintf("GP + cov (Matern %s)", NU_LAB)))
+bar_shapekey <- c(bar_shapekey,
                   "GPBoost"="gpboost", "GPBoost + cov"="gpboostcov", "GP + cov (est. shape)"="gpcovest",
-                  "GP (cov mean+kernel)"="gpkernelcov", "IDW"="idw")
+                  "GP (cov mean+kernel)"="gpkernelcov", "IDW"="idw",
+                  "Linear (coords, no GP)"="idw", "Linear + cov (no GP)"="idw")   # idw key = "no GP"
 shp_row <- function(key) { r <- shp_tbl[shp_tbl$key == key, ]; if (nrow(r)) r[1, ] else NULL }
 shp_cat <- function(key) {                                   # legend category
   r <- shp_row(key); if (is.null(r)) return("fixed nu")
@@ -102,7 +104,7 @@ locxy <- as.matrix(loc[, c("X", "Y")])
 REG_ALL <- list(
   list(key = "GP",          grid = "gp_prediction_grid.csv",          ppm = "gp_ppm",
        sd = "gp_sd_log10",          heldout = "gp_random_heldout_predictions.csv",
-       title = "GP (Matern 3/2, intercept)"),
+       title = sprintf("GP (Matern %s, intercept)", NU_LAB)),
   list(key = "GP+cov",      grid = "gp_cov_prediction_grid.csv",      ppm = "gp_cov_ppm",
        sd = "gp_cov_sd_log10",      heldout = "gp_cov_heldout_predictions.csv",
        title = "GP + terrain + Sentinel"),
@@ -502,13 +504,15 @@ add2 <- function(name, obs, predlog) {
   d <- predlog - log10(obs); rows[[name]] <<- c(rmse = sqrt(mean(d^2)), mae = mean(abs(d))) }
 addf <- function(name, f, grp) if (have(f)) { hh <- read.csv(out_file(f))
   add2(name, hh$observed_ppm, log10(hh$predicted_ppm)); grp_of[name] <<- grp }
-addf("GP (Matern 3/2)",      "gp_random_heldout_predictions.csv",      "loc")
+addf(sprintf("GP (Matern %s)", NU_LAB), "gp_random_heldout_predictions.csv",      "loc")
 addf("GP (est. shape)",      "gp_maternshape_heldout_predictions.csv", "loc")
 addf("GPBoost",              "gpboost_heldout_predictions.csv",         "loc")
 addf("IDW",                  "idw_random_heldout_predictions.csv",      "loc")
-addf("GP + cov (Matern 3/2)", "gp_cov_heldout_predictions.csv",        "cov")
+addf(sprintf("GP + cov (Matern %s)", NU_LAB), "gp_cov_heldout_predictions.csv",        "cov")
 addf("GP + cov (est. shape)", "gp_cov_maternshape_heldout_predictions.csv", "cov")
 addf("GPBoost + cov",        "gpboost_cov_heldout_predictions.csv",     "cov")
+addf("Linear (coords, no GP)", "linear_heldout_predictions.csv",        "loc")   # 19
+addf("Linear + cov (no GP)",   "linear_cov_heldout_predictions.csv",    "cov")   # 19
 if (RUN_ARD) addf("GP (cov mean+kernel)", "gp_kernelcov_heldout_predictions.csv", "cov")
 
 ## generic horizontal bar: lowest value highlighted, direct labels
@@ -583,6 +587,11 @@ QS <- list(
   list(f = "quantile_gp_cov_heldout_predictions.csv",       grp = "cov", lab = "Quantile GP + cov"),
   list(f = "quantile_gp_cov_gauss_heldout_predictions.csv", grp = "cov", lab = "GP + cov"),
   list(f = "quantile_gpboost_cov_heldout_predictions.csv",  grp = "cov", lab = "GPBoost + cov"),
+  ## linear models without GP (19)
+  list(f = "quantile_linear_heldout_predictions.csv",           grp = "loc", lab = "Quantile linear (ALD)", fixed = TRUE),
+  list(f = "quantile_linear_gauss_heldout_predictions.csv",     grp = "loc", lab = "Linear (Gauss)", fixed = TRUE),
+  list(f = "quantile_linear_cov_heldout_predictions.csv",       grp = "cov", lab = "Quantile linear + cov (ALD)", fixed = TRUE),
+  list(f = "quantile_linear_cov_gauss_heldout_predictions.csv", grp = "cov", lab = "Linear + cov (Gauss)", fixed = TRUE),
   ## co-located elements (30), with the coords-only GP as reference -> fig_elements_quantile_scorecard
   list(f = "quantile_gp_heldout_predictions.csv",       grp = "el", lab = "Quantile GP, coords only (ALD)", fixed = TRUE),
   list(f = "quantile_gp_gauss_heldout_predictions.csv", grp = "el", lab = "GP, coords only (Gauss)", fixed = TRUE),
@@ -590,7 +599,9 @@ QS <- list(
   list(f = "elements_quantile_gpboost_gauss_heldout_predictions.csv", grp = "el", lab = "GPBoost + elements (Gauss)", fixed = TRUE),
   list(f = "elements_quantile_qboost_heldout_predictions.csv",        grp = "el", lab = "Boosting + elements (quantile loss)", fixed = TRUE),
   list(f = "elements_quantile_boost_conf_heldout_predictions.csv",    grp = "el", lab = "Boosting + elements (conformal)", fixed = TRUE),
-  list(f = "elements_quantile_gpboost_conf_heldout_predictions.csv",  grp = "el", lab = "GPBoost + elements (conformal)", fixed = TRUE))
+  list(f = "elements_quantile_gpboost_conf_heldout_predictions.csv",  grp = "el", lab = "GPBoost + elements (conformal)", fixed = TRUE),
+  list(f = "elements_quantile_linear_ald_heldout_predictions.csv",    grp = "el", lab = "Quantile linear + elements (ALD)", fixed = TRUE),
+  list(f = "elements_quantile_linear_gauss_heldout_predictions.csv",  grp = "el", lab = "Linear + elements (Gauss)", fixed = TRUE))
 TAU_Q <- c(0.25, 0.75)
 pinb <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
 qrows <- list()
@@ -696,14 +707,16 @@ EL_MODELS <- list(
   list(name = "GP + elements (linear)",      f = "elements_gplin_heldout_predictions.csv"),
   list(name = "Boosting + elements (no GP)", f = "elements_boost_heldout_predictions.csv"),
   list(name = "GPBoost + elements",          f = "elements_gpboost_heldout_predictions.csv"),
+  list(name = "Linear + elements (no GP)",   f = "elements_linear_heldout_predictions.csv", if_present = TRUE),   # 19
   list(name = "Boosting + elements + kriged Cu", f = "elements_krig_heldout_predictions.csv", optional = TRUE))
 EL_PAL <- c(`GP (coords only)` = "#0072B2", `GP + elements (linear)` = "#56B4E9",
             `Boosting + elements (no GP)` = "#CC79A7", `GPBoost + elements` = "#009E73",
-            `Boosting + elements + kriged Cu` = "#882255")
+            `Linear + elements (no GP)` = "#E69F00", `Boosting + elements + kriged Cu` = "#882255")
 EL_SHP <- c(`GP (coords only)` = 16, `GP + elements (linear)` = 17,
             `Boosting + elements (no GP)` = 15, `GPBoost + elements` = 18,
-            `Boosting + elements + kriged Cu` = 8)
-EL_MODELS <- Filter(function(m) !isTRUE(m$optional) || (RUN_KRIG && have(m$f)), EL_MODELS)   # kriged only if RUN_KRIG
+            `Linear + elements (no GP)` = 4, `Boosting + elements + kriged Cu` = 8)
+EL_MODELS <- Filter(function(m) (!isTRUE(m$optional) || (RUN_KRIG && have(m$f))) &&   # kriged only if RUN_KRIG
+                                (!isTRUE(m$if_present) || have(m$f)), EL_MODELS)       # linear only once 19 ran
 EL_PAL <- EL_PAL[vapply(EL_MODELS, `[[`, "", "name")]
 if (all(vapply(EL_MODELS, function(m) have(m$f), logical(1)))) {
   EL <- do.call(rbind, lapply(EL_MODELS, function(m) {

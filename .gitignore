@@ -4,3 +4,4 @@
 .Ruserdata
 output/
 *.rds
+output_*/

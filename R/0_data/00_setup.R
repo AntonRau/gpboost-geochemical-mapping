@@ -13,7 +13,17 @@ PROJECT_ROOT <- getwd()
 RAW_DIR  <- file.path(PROJECT_ROOT, "data", "raw")        # raw case-study data
 RAW_CSV  <- file.path(RAW_DIR, "golconda_espec_locality_25m.csv")
 PROC_DIR <- file.path(PROJECT_ROOT, "data", "processed")  # processed inputs
-OUT_DIR  <- file.path(PROJECT_ROOT, "output")             # generated results
+## FIX_NU (set BEFORE source(), e.g.  FIX_NU <- 0.5; source("run_all.R")): every Matern kernel of the
+## pipeline uses this smoothness, nothing estimates nu (the "est. shape" GPs 14/17 are skipped) and
+## all results go to their own folder output_nu<..>/ (e.g. output_nu12 for nu = 1/2), so the default
+## run in output/ is never touched. NULL (default) = Matern 3/2 with the usual nu estimation.
+if (!exists("FIX_NU")) FIX_NU <- NULL
+MATERN_SHAPE <- if (is.null(FIX_NU)) 1.5 else as.numeric(FIX_NU)   # Matern 3/2; alternatives: 0.5 (exponential), 2.5
+NU_LAB <- unname(c("0.5" = "1/2", "1.5" = "3/2", "2.5" = "5/2")[as.character(MATERN_SHAPE)])
+if (is.na(NU_LAB)) NU_LAB <- format(MATERN_SHAPE)
+OUT_DIR  <- file.path(PROJECT_ROOT,                       # generated results
+                      if (is.null(FIX_NU)) "output" else paste0("output_nu", gsub("[^0-9]", "", NU_LAB)))
+if (!is.null(FIX_NU)) cat(sprintf("[FIX_NU] Matern nu = %s fixed everywhere -> %s\n", NU_LAB, basename(OUT_DIR)))
 
 ## Only for the one-off verification in 01_prepare.R (original demo file, external).
 DEMO_DIR <- normalizePath(
@@ -25,7 +35,7 @@ dir.create(OUT_DIR,  showWarnings = FALSE, recursive = TRUE)
 
 ## --- Constants (identical to the IDW demo, for a fair comparison) -----------
 SEED         <- 42L      # same seed as the demo
-MATERN_SHAPE <- 1.5      # Matern 3/2; alternatives: 0.5 (exponential), 2.5
+## MATERN_SHAPE: see FIX_NU above (1.5 = Matern 3/2 by default)
 COORD_SCALE  <- 1000     # metres -> kilometres (better-conditioned range params)
 GRID_M       <- 100      # prediction-grid resolution in metres (13_gp_grid.R)
 RUN_KRIG     <- FALSE    # "Boosting + elements + kriged Cu" (30 -> 40 -> 61). Dropped from the
@@ -52,7 +62,7 @@ RES_GROUPS <- c(
   "2_quantile"   = "^quantile_",
   "4_kmeans_cv"  = "^kmeans_cv_",
   "x_old_spatial_cv" = "^spatial_cv_",           # results of the former block CV (superseded)
-  "1_mean"       = "^(gp_|idw_|gpboost_|model_shape_sources)")
+  "1_mean"       = "^(gp_|idw_|gpboost_|linear_|model_shape_sources)")
 FIG_GROUPS <- c(
   "0_data"       = "^fig0[123]_|^fig_covariate_cu|^fig_cu_predictor",
   "5_conformal"  = "^fig11_quantile_surfaces_uacqr",

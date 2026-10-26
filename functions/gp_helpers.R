@@ -91,6 +91,7 @@ record_shape <- function(key, source, nu = NA_real_) {
 ## ---- shared GPBoost plumbing (15, 18 and 40 use the SAME code path) -------------------
 ## GP random effect for a GPBoost booster; gp_cov in {"matern", "matern_estimate_shape"}.
 make_gpb_gpm <- function(coords, gp_cov = "matern", shape = MATERN_SHAPE) {
+  if (!is.null(FIX_NU)) gp_cov <- "matern"                 # FIX_NU run: nu fixed everywhere
   if (identical(gp_cov, "matern_estimate_shape"))
     GPModel(gp_coords = coords, cov_function = "matern_estimate_shape", likelihood = "gaussian")
   else
@@ -118,4 +119,38 @@ matern_cor <- function(d, rho, nu) {
 }
 matern_eff_range <- function(rho, nu, level = 0.05) {
   uniroot(function(d) matern_cor(d, rho, nu) - level, c(1e-9, 100 * rho))$root
+}
+
+## ---- linear model WITHOUT a GP: y = X beta + eps (GPBoost, no random effect) ----------------
+## fitGPModel with X but neither gp_coords nor group_data is GPBoost's "iid model": the only random
+## effect is a dummy whose variance is fixed at ~0, so the model is purely linear. Same likelihoods
+## and optimiser as the GP models, so "Linear" vs "GP" differs by exactly the GP term b(s):
+##   likelihood = "gaussian"   OLS; predictive variance = sigma^2 (noise only)
+##   likelihood = QR_LIK, tau  linear quantile regression via the asymmetric Laplace likelihood
+## (LightGBM inside GPBoost only fits trees; a linear model is a GPModel with fixed effects only.)
+fit_lin <- function(X, y, likelihood = "gaussian", tau = NULL) {
+  args <- list(X = X, y = y, likelihood = likelihood)
+  if (!is.null(tau)) args$likelihood_additional_param <- tau
+  fit <- tryCatch(do.call(fitGPModel, args), error = function(e) e)
+  if (inherits(fit, "error") && likelihood != "gaussian" && likelihood != "quantile_regression") {
+    message("  fit_lin: ", likelihood, " failed (", conditionMessage(fit), ") -> quantile_regression")
+    args$likelihood <- "quantile_regression"; fit <- do.call(fitGPModel, args)
+  } else if (inherits(fit, "error")) stop(fit)
+  fit
+}
+## Gaussian linear model: mean + predictive SD (noise) on the log10 scale
+pred_lin <- function(fit, X) {
+  p <- predict(fit, X_pred = X, predict_var = TRUE, predict_response = TRUE)
+  list(mu = as.numeric(p$mu), sd = sqrt(pmax(as.numeric(p$var), 0)))
+}
+## ALD linear model: the tau-quantile X beta (latent location)
+pred_lin_q <- function(fit, X)
+  as.numeric(predict(fit, X_pred = X, predict_var = FALSE, predict_response = FALSE)$mu)
+## location-only linear design: intercept + standardised coordinates (linear trend surface);
+## centre / scale from the TRAINING rows (well-conditioned, no leakage)
+coord_stats <- function(tr) { Z <- as.matrix(tr[, c("X_km", "Y_km")])
+  list(center = colMeans(Z), scale = pmax(apply(Z, 2, sd), 1e-8)) }
+make_Xtrend <- function(df, st) {
+  Z <- sweep(sweep(as.matrix(df[, c("X_km", "Y_km")]), 2, st$center, "-"), 2, st$scale, "/")
+  X <- cbind(intercept = 1, Z); storage.mode(X) <- "double"; X
 }

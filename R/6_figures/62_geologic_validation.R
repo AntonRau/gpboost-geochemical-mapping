@@ -26,7 +26,7 @@ if (!exists("GEO_SURFACE")) GEO_SURFACE <- "gpboost_cov"
 surf_spec <- list(
   gpboost_cov = list(f = "gpboost_cov_prediction_grid.csv", col = "gpboost_cov_ppm",
                      lab = "GPBoost + terrain + Sentinel"),
-  gp          = list(f = "gp_prediction_grid.csv",      col = "gp_ppm",      lab = "GP (Matern 3/2)"),
+  gp          = list(f = "gp_prediction_grid.csv",      col = "gp_ppm",      lab = sprintf("GP (Matern %s)", NU_LAB)),
   gpboost     = list(f = "gpboost_prediction_grid.csv", col = "gpboost_ppm", lab = "GPBoost"),
   idw         = list(f = "idw_prediction_grid.csv",     col = "idw_ppm",     lab = "IDW"))
 surf_spec <- surf_spec[c(intersect(GEO_SURFACE, names(surf_spec)), setdiff(names(surf_spec), GEO_SURFACE))]

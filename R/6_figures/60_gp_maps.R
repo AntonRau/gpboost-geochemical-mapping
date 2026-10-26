@@ -24,7 +24,7 @@ sample_layer <- geom_point(data = pts, aes(X / 1000, Y / 1000), inherit.aes = FA
 p1 <- ggplot(g, aes(X / 1000, Y / 1000, fill = gp_ppm)) +
   geom_raster() + sample_layer + coord_equal() +
   scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)") +
-  labs(title = "GP prediction (intercept, Matern 3/2)", x = XLAB, y = YLAB) + base_theme
+  labs(title = sprintf("GP prediction (intercept, Matern %s)", NU_LAB), x = XLAB, y = YLAB) + base_theme
 
 ## 2) GP uncertainty (predictive SD, log10) -- what IDW cannot provide
 p2 <- ggplot(g, aes(X / 1000, Y / 1000, fill = gp_sd_log10)) +

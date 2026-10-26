@@ -19,6 +19,8 @@
 ##                 15_gpboost               GPBoost: trees on the coordinates + GP (nested CV)
 ##                 16_gp_cov / 17_gp_cov_maternshape    GP + terrain + Sentinel in the linear mean
 ##                 18_gpboost_cov           GPBoost + covariates (nested CV)
+##                 19_linear                linear models WITHOUT GP (coords trend / + cov / + elements):
+##                                          mean, Gauss quantiles and ALD linear quantile regression
 ##   2_quantile    20_quantile_gp / 21_quantile_gp_cov          ALD quantile GP (+ Gauss reference)
 ##                 22_quantile_gpboost / 23_quantile_gpboost_cov quantile GPBoost (Gaussian quantiles)
 ##   3_elements    30_elements              Cu from co-located E-spec elements (CV only, no map)
@@ -35,6 +37,8 @@
 ## Toggles (stages that can be skipped). Each can also be set BEFORE source("run_all.R"), e.g.
 ##   RUN_CONFORMAL <- FALSE; RUN_FIGURES <- FALSE; source("run_all.R")
 ## (when 50 runs in parallel in a second session); they apply to that run only.
+## Matern smoothness: FIX_NU <- 0.5; source("run_all.R") fixes nu = 1/2 in every model (no nu
+## estimation, 14/17 skipped) and writes everything to output_nu12/ instead of output/ (00_setup.R).
 .TOGGLES <- c("RUN_COV_MODELS", "RUN_ELEMENTS", "RUN_KMEANS_CV", "RUN_CONFORMAL", "RUN_FIGURES", "RUN_GEOVALID")
 if (!exists("RUN_COV_MODELS")) RUN_COV_MODELS <- TRUE   # FALSE -> skip 03 + the covariate models 16/17/18/21/23 (03 needs 'terra')
 if (!exists("RUN_ELEMENTS"))   RUN_ELEMENTS   <- TRUE   # FALSE -> skip 3_elements
@@ -80,14 +84,15 @@ run_step("R/1_mean/10_idw.R",                   "10  IDW (native baseline)")
 run_step("R/1_mean/11_gp_fit.R",                "11  GP fit on all localities")
 run_step("R/1_mean/12_gp_cv.R",                 "12  GP cross-validation (random folds)")
 run_step("R/1_mean/13_gp_grid.R",               "13  GP prediction grid")
-run_step("R/1_mean/14_gp_maternshape.R",        "14  GP with estimated Matern shape")
+if (is.null(FIX_NU)) run_step("R/1_mean/14_gp_maternshape.R", "14  GP with estimated Matern shape")
 run_step("R/1_mean/15_gpboost.R",               "15  GPBoost: trees on coordinates + Matern GP")
 if (RUN_COV_MODELS) {
   run_step("R/1_mean/16_gp_cov.R",              "16  GP + terrain + Sentinel (linear mean)")
-  run_step("R/1_mean/17_gp_cov_maternshape.R",  "17  GP + covariates, estimated Matern shape")
+  if (is.null(FIX_NU)) run_step("R/1_mean/17_gp_cov_maternshape.R", "17  GP + covariates, estimated Matern shape")
   run_step("R/1_mean/18_gpboost_cov.R",         "18  GPBoost + covariates")
   if (RUN_ARD) run_step("R/archive/gp_kernelcov_ard.R", "--  GP: covariates in mean + ARD kernel (archive)")
 }
+run_step("R/1_mean/19_linear.R",                "19  Linear models without GP (mean + quantile)")
 ## 2  quantile prediction
 run_step("R/2_quantile/20_quantile_gp.R",       "20  Quantile GP (ALD) + Gauss reference")
 run_step("R/2_quantile/22_quantile_gpboost.R",  "22  Quantile GPBoost")
@@ -115,4 +120,4 @@ cat("\n", strrep("=", 70), "\n",
     sprintf("  PIPELINE COMPLETE in %.1f s. Outputs in %s\n",
             as.numeric(difftime(Sys.time(), t_all, units = "secs")), OUT_DIR),
     strrep("=", 70), "\n", sep = "")
-rm(list = intersect(c(.TOGGLES, ".TOGGLES"), ls(all.names = TRUE)))   # toggles apply to this run only
+rm(list = intersect(c(.TOGGLES, ".TOGGLES", "FIX_NU"), ls(all.names = TRUE)))   # toggles (and FIX_NU) apply to this run only

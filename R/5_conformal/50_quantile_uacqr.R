@@ -34,7 +34,11 @@
 ## The elements are known at every held-out point (CV only, no map); for them k-means CV means
 ## "far from other samples", not unsampled ground.
 ##
-## RUN_FAMILIES selects what is (re)fitted: "gp", "gpboost" (location + cov) and / or "elements";
+## Linear models WITHOUT GP (INCLUDE_LINEAR, family "lin"): ALD linear quantile regression (= 19, fit_lin) on
+##   the coordinates trend / + cov / + elements. They have no latent uncertainty, so s = 1 and
+##   uncertainty-aware CQR coincides with CQR (both rows are written).
+##
+## RUN_FAMILIES selects what is (re)fitted: "gp", "gpboost" (location + cov), "elements" and / or "lin";
 ## e.g. RUN_FAMILIES <- "elements" before source() adds the element rows to the existing CSVs
 ## without refitting the other models.
 ##
@@ -70,9 +74,9 @@ INCLUDE_COV   <- TRUE         # also the quantile GP + terrain + Sentinel (= 21)
 MAKE_MAP      <- TRUE         # grid surfaces + fig11_quantile_surfaces_uacqr.png (location-only model)
 INCLUDE_GPBOOST <- TRUE       # also the ALD quantile GPBoost (+ cov if INCLUDE_COV)
 INCLUDE_ELEMENTS <- TRUE      # also the ALD quantile GP / GPBoost with the co-located elements (family "elements")
-if (!exists("RUN_FAMILIES")) RUN_FAMILIES <- c("gp", "gpboost", "elements")   # model families (re)fitted in this run
+if (!exists("RUN_FAMILIES")) RUN_FAMILIES <- c("gp", "gpboost", "elements", "lin")   # model families (re)fitted in this run
 QGB_NROUNDS <- 30L            # quantile GPBoost: boosting rounds (= 22/23)
-QGB_SHAPE   <- "estimate"     # quantile GPBoost Matern smoothness nu: "estimate" (matern_estimate_shape in the
+QGB_SHAPE   <- if (is.null(FIX_NU)) "estimate" else "fixed"     # quantile GPBoost Matern smoothness nu: "estimate" (matern_estimate_shape in the
                               #   one-off ALD GP g0, then held fixed while boosting) | "fixed" (nu = MATERN_SHAPE)
 NU_RANGE    <- c(0.5, 2.5)    # the estimated nu is clamped to this range (a near-zero nu crashed gpboost in 22)
 QGB_SNAP_NU <- TRUE           # ... and snapped to the nearest half-integer (0.5 / 1.5 / 2.5): closed-form Matern
@@ -115,7 +119,17 @@ if (INCLUDE_ELEMENTS && file.exists(RAW_CSV)) {   # elements as in 30 (functions
     list(name = "Quantile GPBoost + elements (ALD)", grp = "el", fam = "gpboost", run = "elements",
          dat = EL$me, ctx = function(tr) list(), Ff = function(d, ctx) EL$ftree(d))))
 }
-## family used by RUN_FAMILIES: "elements" for the element models, else the model type
+INCLUDE_LINEAR <- TRUE        # linear quantile regression without GP (family "lin", = 19)
+if (INCLUDE_LINEAR) {
+  X_trend <- function(tr, te_list) { st <- coord_stats(tr)
+    c(list(tr = make_Xtrend(tr, st)), lapply(te_list, make_Xtrend, st = st)) }
+  MODELS <- c(MODELS, list(list(name = "Quantile linear (ALD)", grp = "loc", fam = "lin", dat = dat_loc, Xf = X_trend)))
+  if (INCLUDE_COV) MODELS <- c(MODELS, list(
+    list(name = "Quantile linear + cov (ALD)", grp = "cov", fam = "lin", dat = dat_cov, Xf = X_cov)))
+  if (INCLUDE_ELEMENTS && file.exists(RAW_CSV)) MODELS <- c(MODELS, list(
+    list(name = "Quantile linear + elements (ALD)", grp = "el", fam = "lin", dat = EL$me, Xf = X_el)))
+}
+## family used by RUN_FAMILIES: "elements" for the GP / GPBoost element models, else the model type
 MODELS <- Filter(function(m) (if (is.null(m$run)) m$fam else m$run) %in% RUN_FAMILIES, MODELS)
 cat("models:", paste(vapply(MODELS, `[[`, "", "name"), collapse = " | "), "\n")
 
@@ -142,6 +156,15 @@ t_hat <- function(y, qlo, qhi, slo = 1, shi = 1) {
 }
 
 ## ---- quartiles of one model: latent q and posterior SD s on the calibration + test rows ------
+## linear quantile regression (no GP): q = X beta, no latent uncertainty -> s = 1 (UA-CQR = CQR)
+lin_quartiles <- function(m, tr, ca, te) {
+  xs <- m$Xf(tr, list(ca = ca, te = te))
+  lapply(c(lo = TAU_LO, hi = TAU_HI), function(tau) {
+    f  <- fit_lin(xs$tr, tr$y_log10, QR_LIK, tau)
+    pr <- function(X) list(q = pred_lin_q(f, X), s = rep(1, nrow(X)))
+    list(ca = pr(xs$ca), te = pr(xs$te))
+  })
+}
 ## quantile GP: two ALD GPs (intercept or linear covariates), latent posterior mean and SD
 gp_quartiles <- function(m, tr, ca, te) {
   xs <- m$Xf(tr, list(ca = ca, te = te))
@@ -224,7 +247,7 @@ fit_pred <- function(m, fo) {
   ic     <- cal_split(tr_all, fo$scheme)
   tr <- tr_all[!ic, ]; ca <- tr_all[ic, ]
   pq <- if (m$fam == "gpboost") gpb_quartiles(m, tr, ca, te, list(model = m$name, scheme = fo$scheme, rep = fo$rep)) else
-          gp_quartiles(m, tr, ca, te)
+        if (m$fam == "lin") lin_quartiles(m, tr, ca, te) else gp_quartiles(m, tr, ca, te)
   yc <- ca$y_log10; n_c <- length(yc)
   t_cqr <- t_hat(yc, pq$lo$ca$q, pq$hi$ca$q)
   t_ua  <- t_hat(yc, pq$lo$ca$q, pq$hi$ca$q, pq$lo$ca$s, pq$hi$ca$s)
@@ -286,8 +309,9 @@ if (N_WORKERS > 1) {
     cl <- makeCluster(min(N_WORKERS, length(jobs)))
     ok <- tryCatch({
       root <- getwd()
-      clusterCall(cl, function(root) { Sys.setenv(OMP_NUM_THREADS = "1"); setwd(root)
-        suppressMessages(suppressWarnings(capture.output(source("R/0_data/02_load_data.R")))); invisible(NULL) }, root)
+      clusterCall(cl, function(root, fix_nu) { Sys.setenv(OMP_NUM_THREADS = "1"); setwd(root)
+        assign("FIX_NU", fix_nu, envir = globalenv())            # same nu + output folder as the master
+        suppressMessages(suppressWarnings(capture.output(source("R/0_data/02_load_data.R")))); invisible(NULL) }, root, FIX_NU)
       clusterExport(cl, setdiff(ls(globalenv(), all.names = TRUE), c("cl", ".Random.seed")))
       parLapplyLB(cl, jobs, function(i) { run_job_cached(i, plog); NULL }); TRUE
     }, error = function(e) { message("cluster stopped (", conditionMessage(e), ")"); FALSE },
