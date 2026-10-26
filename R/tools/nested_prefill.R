@@ -65,7 +65,7 @@ for (m in PREFILL_MODELS) {
   for (fo in if (PREFILL_REVERSE) rev(FOLDS) else FOLDS) {
     ids <- train_rows(DAT[[m]], fo)$CLUSTER_ID
     q   <- m == "boost_elements" && (fo$scheme == "kmeans" || fo$rep %in% head(rand_reps, Q_REPS_RANDOM))
-    if (cached(m, fo, ids) && (!q || cached("qboost_elements", fo, ids))) next
+    if (cached(m, fo, ids) && (!q || cached("qboost_elements_q", fo, ids))) next
     JOBS[[length(JOBS) + 1]] <- list(model = m, scheme = fo$scheme, rep = fo$rep, ids = ids, qboost = q)
   }
 }
@@ -93,12 +93,9 @@ run_job <- function(j) {
                                            gp_cov = CF$gpboost_elements$gp_cov, folds = fl),
     boost_elements   = function() tune_gpb(EL$ftree(tr), tr$y_log10, folds = fl))
   cf <- nested_cfg(j$model, j$scheme, j$rep, tr$CLUSTER_ID, tune)
-  if (isTRUE(j$qboost)) {                               # quantile-loss boosting (30 / 40), uses the boosting config
-    cb <- cf; cb$params$objective <- "regression"
-    nested_cfg("qboost_elements", j$scheme, j$rep, tr$CLUSTER_ID, function() list(params = cb$params,
-      nrounds = vapply(c(lo = 0.25, hi = 0.75), function(tau)
-        tune_nrounds_q(EL$ftree(tr), tr$y_log10, cb$params, tau, folds = fl), integer(1))))
-  }
+  if (isTRUE(j$qboost))                                 # quantile-loss boosting (30 / 40): own tuning per tau
+    nested_cfg("qboost_elements_q", j$scheme, j$rep, tr$CLUSTER_ID,
+               function() tune_qboost(EL$ftree(tr), tr$y_log10, c(lo = 0.25, hi = 0.75), folds = fl))
   line <- sprintf("%s  %-16s %-7s rep %2d  nrounds=%s  (%.0f s)", format(Sys.time(), "%H:%M:%S"),
                   j$model, j$scheme, as.integer(j$rep), paste(cf$nrounds, collapse = "/"),
                   as.numeric(difftime(Sys.time(), t0, units = "secs")))

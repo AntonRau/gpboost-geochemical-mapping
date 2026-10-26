@@ -430,17 +430,14 @@ if (RUN_QUANTILE) {
   if (have_el) {
     X_el  <- function(tr, te) { st <- EL$lin_stats(tr); list(tr = EL$Xlin(tr, st), te = EL$Xlin(te, st)) }
     q_gpb_el <- function(tr, te) gpb_q(EL$ftree(tr), tr$y_log10, feat(tr), EL$ftree(te), feat(te), cfg_gpb_el(tr))
-    qb_par <- function(tau, params) { p <- params; p$objective <- "quantile"; p$alpha <- tau; p }
-    ## nested: tree params of the fold's boosting config, nrounds per tau by inner CV (same scheme
-    ## as the outer fold) on the fold's training rows
-    cfg_qb_el <- function(tr) { cb <- cfg_bst_el(tr)
-      fold_cfg("qboost_elements", tr, function() list(params = cb$params,
-        nrounds = vapply(TAU_Q, function(tau) tune_nrounds_q(EL$ftree(tr), tr$y_log10, cb$params, tau,
-                                                              folds = ifolds(tr)), integer(1)))) }
+    ## nested: trees AND rounds tuned per tau on the pinball loss (tune_qboost), inner folds of the
+    ## same scheme as the outer fold, on the fold's training rows (cache shared with 30)
+    cfg_qb_el <- function(tr) fold_cfg("qboost_elements_q", tr, function()
+      tune_qboost(EL$ftree(tr), tr$y_log10, TAU_Q, folds = ifolds(tr)))
     q_qboost_el <- function(tr, te) { cq <- cfg_qb_el(tr)
       setNames(lapply(names(TAU_Q), function(nm) {
-        b <- gpboost(data = EL$ftree(tr), label = tr$y_log10, nrounds = cq$nrounds[[nm]],
-                     params = qb_par(TAU_Q[[nm]], cq$params), verbose = 0)
+        b <- gpboost(data = EL$ftree(tr), label = tr$y_log10, nrounds = cq[[nm]]$nrounds,
+                     params = cq[[nm]]$params, verbose = 0)
         on.exit(try(b$finalize(), silent = TRUE), add = TRUE)
         pred_vec(predict(b, data = EL$ftree(te))) }), names(TAU_Q)) }
     ## conformal: the OUTER fold's config is tuned once and re-used for the inner refits

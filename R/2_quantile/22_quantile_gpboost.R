@@ -18,12 +18,10 @@
 ##      the STABLE Gaussian GP, clamps it, and snaps to a fast half-integer {0.5,1.5,2.5}.
 ##      nu is NOT estimated inside the ALD/boosted fit (there it collapsed to a degenerate
 ##      ~0.07 that CRASHED gpboost when held fixed).
-##   2) FREEZE_COV: with that fixed nu, estimate the GP (variance, range) once per tau
-##      on all data, pass as init_cov_pars, and set train_gp_model_cov_pars = FALSE so
-##      the GP is held fixed while only the trees are boosted. The random effect is a
-##      spatial-smoothness nuisance here; fixing its covariance is the tractable choice.
-## The estimated nu + frozen cov pars are written to quantile_gpboost_matern_shape.csv.
-## Expect well under a minute per booster instead of hours.
+##   2) frozen GP: with that fixed nu, the GP (variance, range) is estimated on the TRAINING rows
+##      of each fit (intercept ALD GP), passed as init_cov_pars and held fixed while the trees are
+##      boosted (train_gp_model_cov_pars = FALSE). The boosting settings (trees and rounds) are
+##      TUNED per fold and tau on the pinball loss (tune_qgpb in functions/tuning.R); nothing fixed.
 ##
 ## QUANTILE_METHOD (which way the tau-quantiles are produced):
 ##   "gaussian" : ONE Gaussian GPBoost per fold, configured by NESTED CV (the fold's own tuning,
@@ -47,12 +45,7 @@ QUANTILE_METHOD <- "gaussian"  # "gaussian" (from Gaussian GPBoost, model 15) | 
 TAU_LO <- 0.25; TAU_HI <- 0.75   # median (tau = 0.5) dropped: no insight, and 1/3 fewer fits
 NOMINAL <- TAU_HI - TAU_LO
 TAUS <- c(lo = TAU_LO, hi = TAU_HI)
-NROUNDS <- 30L                # boosting rounds (was 50; 30 is plenty for this exploratory model)
 CV_REPS <- 10L                # number of random folds to use (of 10 = all); lower = faster.
-FREEZE_COV    <- TRUE         # don't re-estimate the GP cov each boosting round (key speed fix)
-SEED_COV_PARS <- TRUE        # TRUE = also seed the frozen cov (variance,range) with a one-off
-                              #   per-tau estimate via set_optim_params. Default FALSE uses
-                              #   GPBoost's data-driven auto-init, held fixed -- most robust.
 SHAPE_SOURCE  <- "fixed_32"   # Matern smoothness: "fixed_32" (nu = 3/2) or "gaussian_estimate"
                               #   (estimate once on the Gaussian GP, clamp + snap to {0.5,1.5,2.5}).
                               #   Snapping matters here: a non-half-integer nu uses a slow Bessel
@@ -61,11 +54,6 @@ SHAPE_SOURCE  <- "fixed_32"   # Matern smoothness: "fixed_32" (nu = 3/2) or "gau
 feat <- function(df) as.matrix(df[, c("X_km", "Y_km")])
 pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
 
-## boosting params WITHOUT objective (inferred from the gp_model likelihood).
-## train_gp_model_cov_pars = FALSE -> the GP covariance is NOT re-fit each round.
-qparams <- list(learning_rate = 0.05, max_depth = 3L,
-                min_data_in_leaf = 20L, num_leaves = 7L, verbose = -1L,
-                train_gp_model_cov_pars = !FREEZE_COV)
 
 ## resolve the (fixed) Matern smoothness ONCE; see gp_helpers::resolve_matern_shape.
 ## nu is NOT estimated inside the boosted/ALD fit (there it collapsed to a degenerate ~0.07
@@ -103,72 +91,36 @@ gauss_q <- function(tr, df, cfg = CFG) {
   list(lo = mu + qnorm(TAU_LO) * sd, hi = mu + qnorm(TAU_HI) * sd)
 }
 
-## build a quantile GPModel with the FIXED shape; optionally seed frozen cov pars
-.cov_warned <- FALSE
-build_gpm <- function(coords, tau, init = NULL) {
-  gpm <- GPModel(gp_coords = coords, cov_function = "matern", cov_fct_shape = SHAPE,
-                 likelihood = QR_LIK, likelihood_additional_param = tau)
-  if (SEED_COV_PARS && !is.null(init)) {
-    ok <- tryCatch({ gpm$set_optim_params(params = list(init_cov_pars = init)); TRUE },
-                   error = function(e) FALSE)
-    if (!ok && !.cov_warned) {
-      message("set_optim_params(init_cov_pars) unavailable -> GPBoost auto-init cov pars (still fast)")
-      .cov_warned <<- TRUE
-    }
-  }
-  gpm
-}
-
-## ---- step 2 (only if SEED_COV_PARS): GP (variance, range) ONCE per tau -----
-INIT <- setNames(vector("list", length(TAUS)), names(TAUS))
-if (QUANTILE_METHOD == "ald" && FREEZE_COV && SEED_COV_PARS) {
-  cat(sprintf("Estimating GP covariance once per tau (fixed Matern shape nu = %.3f)...\n", SHAPE))
-  for (nm in names(TAUS)) {
-    INIT[[nm]] <- tryCatch({
-      g0 <- fitGPModel(gp_coords = feat(model), cov_function = "matern",
-                       cov_fct_shape = SHAPE, X = matrix(1, nrow(model), 1),
-                       y = model$y_log10, likelihood = QR_LIK,
-                       likelihood_additional_param = TAUS[[nm]])
-      cp <- g0$get_cov_pars(); if (is.matrix(cp)) cp <- cp[1, ]; cp <- as.numeric(cp)
-      cat(sprintf("  tau %.2f -> init cov pars: %s\n", TAUS[[nm]],
-                  paste(round(cp, 4), collapse = ", ")))
-      cp
-    }, error = function(e) {
-      cat(sprintf("  tau %.2f: one-off cov estimate failed (%s) -> auto-init\n",
-                  TAUS[[nm]], conditionMessage(e))); NULL })
-  }
-}
-## record the frozen shape (+ seeded cov pars, if any) for the report / reproducibility
-if (QUANTILE_METHOD == "ald") write.csv(data.frame(tau = unname(TAUS), shape = SHAPE,
-          init_cov_pars = vapply(names(TAUS),
-            function(nm) if (is.null(INIT[[nm]])) "auto-init"
-                         else paste(round(INIT[[nm]], 5), collapse = ";"), "")),
+## ---- "ald": the GP covariance (variance, range) is estimated on the TRAINING rows of each fit
+##      (intercept ALD GP at the fixed shape), then held fixed while boosting; the boosting settings
+##      (trees AND rounds) are TUNED per fold and tau on the pinball loss (tune_qgpb, functions/tuning.R,
+##      inner random folds of the training rows; cached in nested_tuning/qgpb22_<tau>_random_repNN)
+if (QUANTILE_METHOD == "ald") write.csv(data.frame(tau = unname(TAUS), shape = SHAPE, cov_pars = "per fit (training rows)"),
           out_file("quantile_gpboost_matern_shape.csv"), row.names = FALSE)
 
-fit_qboost <- function(tr, nm)
-  gpboost(data = feat(tr), label = tr$y_log10,
-          gp_model = build_gpm(feat(tr), TAUS[[nm]], INIT[[nm]]),
-          nrounds = NROUNDS, params = qparams, verbose = 0)
-## tau-quantile = latent predictor = trees (fixed) + GP (random), on the log10 scale
-predict_q <- function(bst, df) {
-  p <- predict(bst, data = feat(df), gp_coords_pred = feat(df),
-               predict_var = FALSE, pred_latent = TRUE)
-  as.numeric(p$fixed_effect + p$random_effect_mean)
-}
-## fit, predict, and IMMEDIATELY free the booster + GPModel. gpboost's C++ handles do
-## not release until collected; left to pile up across folds they make every later fit
-## progressively slower (fold times were exploding ~4.4x each). Freeing keeps it flat.
-qpred <- function(tr, df, nm) {
-  bst <- fit_qboost(tr, nm)
-  q   <- predict_q(bst, df)
-  try(bst$finalize(), silent = TRUE)   # release the C++ booster/GPModel handle
-  rm(bst); invisible(gc(FALSE))
+qpred <- function(tr, df, nm, r = 99L) {                 # r = 99: the full-data grid fit
+  tau <- TAUS[[nm]]
+  Xtr <- feat(tr); Xte <- feat(df)
+  g0  <- fitGPModel(gp_coords = feat(tr), cov_function = "matern", cov_fct_shape = SHAPE,
+                    X = matrix(1, nrow(tr), 1), y = tr$y_log10, likelihood = QR_LIK,
+                    likelihood_additional_param = tau)
+  cp  <- g0$get_cov_pars(); if (is.matrix(cp)) cp <- cp[1, ]; cp <- as.numeric(cp)
+  cfg <- nested_cfg(sprintf("qgpb22_%s", nm), "random", r, tr$CLUSTER_ID,
+                    function() tune_qgpb(Xtr, tr$y_log10, feat(tr), tau, SHAPE, cp))
+  gpm <- GPModel(gp_coords = feat(tr), cov_function = "matern", cov_fct_shape = SHAPE,
+                 likelihood = QR_LIK, likelihood_additional_param = tau)
+  gpm$set_optim_params(params = list(init_cov_pars = cp))
+  bst <- gpboost(data = Xtr, label = tr$y_log10, gp_model = gpm,
+                 nrounds = cfg$nrounds, params = cfg$params, verbose = 0)
+  p <- predict(bst, data = Xte, gp_coords_pred = feat(df), predict_var = FALSE, pred_latent = TRUE)
+  q <- as.numeric(p$fixed_effect + p$random_effect_mean)
+  try(bst$finalize(), silent = TRUE); rm(bst, g0); invisible(gc(FALSE))   # free the C++ handles (see header)
   q
 }
 ## both quantiles for the rows of df, by the chosen method
-qpred_both <- function(tr, df, cfg = if (exists("CFG")) CFG else NULL)
+qpred_both <- function(tr, df, cfg = if (exists("CFG")) CFG else NULL, r = 99L)
   if (QUANTILE_METHOD == "gaussian") gauss_q(tr, df, cfg) else
-    list(lo = qpred(tr, df, "lo"), hi = qpred(tr, df, "hi"))
+    list(lo = qpred(tr, df, "lo", r), hi = qpred(tr, df, "hi", r))
 
 ## ---- CV on the random folds (first CV_REPS of them) -----------------------
 random_splits <- splits[splits$scheme == "random", ]
@@ -187,7 +139,7 @@ for (r in reps) {
     nested_cfg("gpboost", "random", r, tr$CLUSTER_ID,
                function() tune_gpb(feat(tr), tr$y_log10, gp_coords = feat(tr), gp_cov = CFG$gp_cov)) else NULL
   if (!is.null(cfg_r)) cfg_r$gp_cov <- CFG$gp_cov
-  qq <- qpred_both(tr, te, cfg_r); qlo <- qq$lo; qhi <- qq$hi
+  qq <- qpred_both(tr, te, cfg_r, r); qlo <- qq$lo; qhi <- qq$hi
   yl <- te$y_log10
   pa <- rbind(pa, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
               observed_ppm = te$cu_ppm, observed_log10 = yl,

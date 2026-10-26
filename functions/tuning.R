@@ -30,6 +30,8 @@ PARAM_GRID <- list(
   lambda_l2        = c(0, 1, 10),
   bagging_fraction = c(0.7, 1.0))
 NUM_TRY_NESTED <- 10L          # random-search combinations per inner tuning
+if (!exists("NUM_TRY_QGPB")) NUM_TRY_QGPB <- NUM_TRY_NESTED   # same for the ALD quantile GPBoost (slow: Laplace
+                               #   approximation in every boosting round) -- lower it before source() to save time
 NEST_VERSION   <- "cv10-same-scheme"   # fold design of the cache (old caches are re-tuned)
 NEST_DIR       <- file.path(OUT_DIR, "nested_tuning")
 if (!exists("NESTED_RETUNE")) NESTED_RETUNE <- FALSE
@@ -38,43 +40,64 @@ TUNE_FALLBACK  <- list(params = list(learning_rate = 0.05, max_depth = 3L, num_l
                                      min_data_in_leaf = 20L), nrounds = 50L)
 
 ## one random-search tuning on (X, y); returns list(params, nrounds, score, gp_cov_tuned).
-## gp_coords = NULL -> plain boosting; otherwise GPBoost with a Matern GP of type gp_cov.
+## The SAME tuner serves every boosted model (mean and quantile): PARAM_GRID x NUM_TRY_NESTED random
+## combinations, nrounds by early stopping, inner folds of the outer fold's scheme.
+##   gp_coords = NULL, gpm_fun = NULL -> plain boosting; gp_coords -> GPBoost with a Gaussian Matern
+##                GP of type gp_cov; gpm_fun -> GPBoost with the GPModel it returns (ALD quantile GP)
+##   metric     "l2" for the mean models, "quantile" (pinball loss at alpha = tau) for quantile models
+##   extra      settings that DEFINE the model (not tuned): objective/alpha of a quantile booster,
+##              train_gp_model_cov_pars = FALSE for a frozen GP; used in every candidate and returned
+##              in params, so the fit uses exactly what was tuned
 ## If the tuner fails or returns a non-finite score with matern_estimate_shape (silent NaNs on
-## holed folds), the TUNING is repeated with fixed nu = 3/2; the fit itself keeps gp_cov.
+## holed folds), the TUNING is repeated with fixed nu (MATERN_SHAPE); the fit itself keeps gp_cov.
+## TUNE_FALLBACK is used only if the tuning itself fails (reported in the log).
 tune_gpb <- function(X, y, gp_coords = NULL, gp_cov = "matern", folds = NULL,
-                     num_try = NUM_TRY_NESTED, seed = SEED, nrounds_max = 1000L) {
+                     num_try = NUM_TRY_NESTED, seed = SEED, nrounds_max = 1000L,
+                     metric = "l2", extra = list(), gpm_fun = NULL, early_stop = 20L) {
   run <- function(cov) {
     args <- list(param_grid = PARAM_GRID, num_try_random = num_try,
                  data = gpb.Dataset(data = X, label = y), nrounds = nrounds_max,
-                 early_stopping_rounds = 20L, metric = "l2", verbose_eval = 0L, cv_seed = seed)
+                 early_stopping_rounds = early_stop, metric = metric, verbose_eval = 0L, cv_seed = seed)
     if (is.null(folds)) args$nfold <- INNER_K else args$folds <- folds
-    if (!is.null(TUNE_THREADS)) args$params <- list(num_threads = TUNE_THREADS)
-    if (!is.null(gp_coords)) args$gp_model <- make_gpb_gpm(gp_coords, cov)
+    p <- extra; if (!is.null(TUNE_THREADS)) p$num_threads <- TUNE_THREADS
+    if (length(p)) args$params <- p
+    if (!is.null(gpm_fun)) args$gp_model <- gpm_fun() else
+      if (!is.null(gp_coords)) args$gp_model <- make_gpb_gpm(gp_coords, cov)
     tr <- try(do.call(gpb.grid.search.tune.parameters, args), silent = TRUE)
     if (inherits(tr, "try-error") || is.null(tr$best_params) || !length(tr$best_params) ||
         !is.finite(tr$best_score)) return(NULL)
     list(params = tr$best_params, nrounds = max(1L, as.integer(tr$best_iter)),
-         score = tr$best_score, gp_cov_tuned = cov)
+         score = tr$best_score, gp_cov_tuned = if (is.null(gpm_fun)) cov else "frozen")
   }
   out <- run(gp_cov)
-  if (is.null(out) && !is.null(gp_coords) && !identical(gp_cov, "matern")) out <- run("matern")
+  if (is.null(out) && is.null(gpm_fun) && !is.null(gp_coords) && !identical(gp_cov, "matern")) out <- run("matern")
   if (is.null(out)) { message("  inner tuning failed -> fallback config")
     out <- c(TUNE_FALLBACK, list(score = NA_real_, gp_cov_tuned = NA_character_)) }
-  out$params <- c(out$params, list(verbose = -1L))
+  out$params <- c(out$params, extra, list(verbose = -1L))
   out
 }
 
-## nrounds of a quantile-loss booster (objective "quantile", alpha = tau) by inner CV
-tune_nrounds_q <- function(X, y, params, tau, folds = NULL, nrounds_max = 2000L, default = 300L) {
-  p <- params; p$objective <- "quantile"; p$alpha <- tau; p$metric <- "quantile"
-  if (!is.null(TUNE_THREADS)) p$num_threads <- TUNE_THREADS
-  args <- list(params = p, data = gpb.Dataset(data = X, label = y), nrounds = nrounds_max,
-               early_stopping_rounds = 50L, verbose = 0)
-  if (is.null(folds)) args$nfold <- INNER_K else args$folds <- folds
-  cv <- tryCatch(do.call(gpb.cv, args), error = function(e) NULL)
-  n  <- if (!is.null(cv) && length(cv$best_iter) && is.finite(cv$best_iter) && cv$best_iter > 0) cv$best_iter else default
-  as.integer(n)
-}
+## quantile-loss boosting (no GP), e.g. Boosting + elements (quantile loss): trees AND rounds tuned
+## separately for every tau on the pinball loss -> list(lo = cfg, hi = cfg), each list(params, nrounds)
+tune_qboost <- function(X, y, taus, folds = NULL)
+  lapply(taus, function(tau) tune_gpb(X, y, folds = folds, metric = "quantile", nrounds_max = 2000L,
+                                      early_stop = 50L, extra = list(objective = "quantile", alpha = tau)))
+
+## ALD quantile GPBoost (likelihood QR_LIK, one booster per tau): the GP covariance is estimated
+## beforehand (cp, nu) and held fixed while boosting; trees AND rounds are tuned on the pinball loss
+## of the latent quantile (fixed effect + GP posterior mean) at the inner validation folds
+tune_qgpb <- function(X, y, coords, tau, nu, cp, folds = NULL, nrounds_max = 500L)
+  tune_gpb(X, y, folds = folds, metric = "quantile", nrounds_max = nrounds_max, num_try = NUM_TRY_QGPB,
+           extra = list(alpha = tau, train_gp_model_cov_pars = FALSE),
+           gpm_fun = function() {
+             g <- GPModel(gp_coords = coords, cov_function = "matern", cov_fct_shape = nu,
+                          likelihood = QR_LIK, likelihood_additional_param = tau)
+             if (!is.null(cp)) g$set_optim_params(params = list(init_cov_pars = cp))
+             g })
+
+## inner folds for a tuning on rows tr: NULL (= INNER_K random folds inside the tuner) for random
+## outer folds, k-means clusters of tr otherwise ("kmeans" and the k-means map calibration)
+tune_folds <- function(tr, scheme) if (identical(scheme, "random")) NULL else inner_folds(tr, "kmeans")
 
 ## per-fold cache: returns tune_fun()'s result for (model, scheme, rep), re-using a stored one
 ## only if it was tuned on exactly the same training IDs
@@ -92,7 +115,8 @@ nested_cfg <- function(model, scheme, rep, train_ids, tune_fun) {
                version = NEST_VERSION, time = Sys.time()), f)
   cat(sprintf("    [nested] %s %s rep %d tuned in %.0fs: nrounds=%s\n", model, scheme, as.integer(rep),
               as.numeric(difftime(Sys.time(), t0, units = "secs")),
-              paste(cfg$nrounds, collapse = "/")))
+              paste(if (!is.null(cfg$nrounds)) cfg$nrounds else vapply(cfg, function(z) as.numeric(z$nrounds), 0),
+                    collapse = "/")))
   cfg
 }
 

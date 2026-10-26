@@ -268,17 +268,13 @@ if (RUN_QUANTILE) {
   conf_q <- function(mu, r) list(lo = mu + unname(quantile(r, TAU_Q[["lo"]])),
                                  hi = mu + unname(quantile(r, TAU_Q[["hi"]])))
 
-  ## ---- quantile boosting: tree params of the fold's boosting config, nrounds per tau by
-  ##      inner CV on the fold's training rows (nested) ------------------------------------
-  qb_params <- function(tau, params) { p <- params; p$objective <- "quantile"; p$alpha <- tau
-    p$metric <- "quantile"; p }
-  cfg_qb_fold <- function(r, tr, cfg_b) nested_cfg("qboost_elements", "random", r, tr$CLUSTER_ID,
-    function() list(params = cfg_b$params,
-                    nrounds = vapply(TAU_Q, function(tau) tune_nrounds_q(ftree(tr), tr$y_log10, cfg_b$params, tau),
-                                     integer(1))))
+  ## ---- quantile boosting: trees AND rounds tuned per tau on the pinball loss, by inner CV on
+  ##      the fold's training rows (nested; tune_qboost in functions/tuning.R) ------------------
+  cfg_qb_fold <- function(r, tr, cfg_b = NULL) nested_cfg("qboost_elements_q", "random", r, tr$CLUSTER_ID,
+    function() tune_qboost(ftree(tr), tr$y_log10, TAU_Q))
   fit_qboost <- function(tr, te, cfg) setNames(lapply(names(TAU_Q), function(nm) {
-    b <- gpboost(data = ftree(tr), label = tr$y_log10, nrounds = cfg$nrounds[[nm]],
-                 params = qb_params(TAU_Q[[nm]], cfg$params), verbose = 0)
+    b <- gpboost(data = ftree(tr), label = tr$y_log10, nrounds = cfg[[nm]]$nrounds,
+                 params = cfg[[nm]]$params, verbose = 0)
     on.exit(try(b$finalize(), silent = TRUE), add = TRUE)
     pred_vec(predict(b, data = ftree(te))) }), names(TAU_Q))
 

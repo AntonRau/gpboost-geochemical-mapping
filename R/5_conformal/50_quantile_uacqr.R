@@ -24,8 +24,11 @@
 ## Quantile GPBoost (ALD): trees (coordinates, or coordinates + 3 in-fold covariate PCs as in 18/23)
 ## + Matern GP with the same QR_LIK likelihood, one booster per tau (nu: QGB_SHAPE, estimated by default). As in 22/23 the GP covariance
 ## is estimated once (here: intercept ALD GP on the proper training rows of the fold) and then held
-## fixed while the trees are boosted; fixed boosting settings QGB_PARAMS / QGB_NROUNDS (= 22/23, not
-## tuned: tuning on the calibration rows would break the conformal split). s = posterior SD of the
+## fixed while the trees are boosted. The boosting settings (learning rate, depth, leaves, min data,
+## L2, bagging AND the number of rounds) are TUNED per fold and per tau (tune_qgpb in functions/tuning.R):
+## random search over PARAM_GRID on the pinball loss of the latent quantile, by inner CV on the PROPER
+## TRAINING rows only (inner folds of the outer fold's scheme), so neither the calibration rows nor the
+## outer test rows are used for tuning; cached in nested_tuning/qgpb_<grp>_<tau>_*. s = posterior SD of the
 ## GP part only (the trees carry no uncertainty), so UA-CQR widens where the GP is uncertain.
 ##
 ## Co-located elements (INCLUDE_ELEMENTS, family "elements"): the ALD counterparts of 30 --
@@ -66,6 +69,7 @@ source("R/0_data/02_load_data.R")
 source("functions/gp_helpers.R")
 source("functions/covariates.R")
 source("functions/elements.R")
+source("functions/tuning.R")          # tune_qgpb, tune_folds, nested_cfg
 
 TAU_LO <- 0.25; TAU_HI <- 0.75; NOMINAL <- TAU_HI - TAU_LO
 Q_RANDOM_REPS <- 10L          # = 20 / 21 / 40 (all 10 random folds)
@@ -75,15 +79,13 @@ MAKE_MAP      <- TRUE         # grid surfaces + fig11_quantile_surfaces_uacqr.pn
 INCLUDE_GPBOOST <- TRUE       # also the ALD quantile GPBoost (+ cov if INCLUDE_COV)
 INCLUDE_ELEMENTS <- TRUE      # also the ALD quantile GP / GPBoost with the co-located elements (family "elements")
 if (!exists("RUN_FAMILIES")) RUN_FAMILIES <- c("gp", "gpboost", "elements", "lin")   # model families (re)fitted in this run
-QGB_NROUNDS <- 30L            # quantile GPBoost: boosting rounds (= 22/23)
 QGB_SHAPE   <- if (is.null(FIX_NU)) "estimate" else "fixed"     # quantile GPBoost Matern smoothness nu: "estimate" (matern_estimate_shape in the
                               #   one-off ALD GP g0, then held fixed while boosting) | "fixed" (nu = MATERN_SHAPE)
 NU_RANGE    <- c(0.5, 2.5)    # the estimated nu is clamped to this range (a near-zero nu crashed gpboost in 22)
 QGB_SNAP_NU <- TRUE           # ... and snapped to the nearest half-integer (0.5 / 1.5 / 2.5): closed-form Matern
                               #   kernels; any other nu needs the Bessel kernel, which is slow and rebuilt every
                               #   boosting round. nu_hat (raw) and nu_used are logged in quantile_gpboost_uacqr_shape.csv
-QGB_PARAMS  <- list(learning_rate = 0.05, max_depth = 3L, min_data_in_leaf = 20L, num_leaves = 7L,
-                    verbose = -1L, train_gp_model_cov_pars = FALSE)    # GP covariance held fixed
+## quantile GPBoost boosting settings: tuned per fold and tau (tune_qgpb), nothing fixed
 if (!exists("N_WORKERS")) N_WORKERS <- 1L   # > 1: folds in parallel (e.g. N_WORKERS <- parallel::detectCores() - 1)
 if (!exists("RUN_CV")) RUN_CV <- TRUE   # FALSE: skip the CV (uses the existing CSVs) and only redraw the map
 if (!exists("QR_LIK")) QR_LIK <- "quantile_regression_tkc"
@@ -188,7 +190,7 @@ gp_quartiles <- function(m, tr, ca, te) {
 SHAPE_LOG <- data.frame()
 gpb_quartiles <- function(m, tr, ca, te, tag = list(model = m$name, scheme = NA, rep = NA)) {
   ctx <- m$ctx(tr)
-  lapply(c(lo = TAU_LO, hi = TAU_HI), function(tau) {
+  setNames(lapply(c("lo", "hi"), function(nm) { tau <- if (nm == "lo") TAU_LO else TAU_HI
     fit_g0 <- function(cf) {
       args <- list(gp_coords = feat(tr), cov_function = cf, X = make_X(tr), y = tr$y_log10,
                    likelihood = QR_LIK, likelihood_additional_param = tau)
@@ -216,8 +218,15 @@ gpb_quartiles <- function(m, tr, ca, te, tag = list(model = m$name, scheme = NA,
     gpm <- GPModel(gp_coords = feat(tr), cov_function = "matern", cov_fct_shape = nu,
                    likelihood = QR_LIK, likelihood_additional_param = tau)
     gpm$set_optim_params(params = list(init_cov_pars = cp))
+    ## boosting settings tuned on the proper training rows (pinball loss, inner folds of the scheme)
+    rep_id <- if (is.na(tag$rep)) 99L else tag$rep                         # 99 = map fit
+    cfg <- nested_cfg(sprintf("qgpb_%s_%s_%s", m$grp, nm, sub("^quantile_regression_?", "", QR_LIK)),
+                      tag$scheme, rep_id, tr$CLUSTER_ID,
+                      function() tune_qgpb(m$Ff(tr, ctx), tr$y_log10, feat(tr), tau, nu, cp,
+                                           folds = tune_folds(tr, tag$scheme)))
+    prm <- cfg$params; if (!is.null(TUNE_THREADS)) prm$num_threads <- TUNE_THREADS
     bst <- gpboost(data = m$Ff(tr, ctx), label = tr$y_log10, gp_model = gpm,
-                   nrounds = QGB_NROUNDS, params = QGB_PARAMS, verbose = 0)
+                   nrounds = cfg$nrounds, params = prm, verbose = 0)
     pr <- function(d) { p <- predict(bst, data = m$Ff(d, ctx), gp_coords_pred = feat(d),
                                      predict_var = TRUE, pred_latent = TRUE)
       list(q = as.numeric(p$fixed_effect + p$random_effect_mean),
@@ -225,7 +234,7 @@ gpb_quartiles <- function(m, tr, ca, te, tag = list(model = m$name, scheme = NA,
     out <- list(ca = pr(ca), te = pr(te))
     try(bst$finalize(), silent = TRUE); rm(bst, g0); invisible(gc(FALSE))   # free the C++ handles
     out
-  })
+  }), c("lo", "hi"))
 }
 write_shape_log <- function() if (nrow(SHAPE_LOG)) {
   f <- out_file("quantile_gpboost_uacqr_shape.csv")
@@ -276,8 +285,8 @@ run_job <- function(i) {
                  as.numeric(difftime(Sys.time(), t1, units = "mins")))
   list(P = if (inherits(r, "failed")) NULL else r, log = SHAPE_LOG, msg = msg)
 }
-settings_id <- function() { f <- tempfile(); writeLines(c(QR_LIK, QGB_SHAPE, QGB_SNAP_NU, NU_RANGE, QGB_NROUNDS,
-  unlist(QGB_PARAMS[c("learning_rate", "max_depth", "num_leaves", "min_data_in_leaf")]), CAL_FRAC, INNER_K, CV_K, "kmeans",
+settings_id <- function() { f <- tempfile(); writeLines(c(QR_LIK, QGB_SHAPE, QGB_SNAP_NU, NU_RANGE, "qgpb-tuned",
+  NUM_TRY_NESTED, unlist(PARAM_GRID), CAL_FRAC, INNER_K, CV_K, "kmeans",
   TAU_LO, TAU_HI, Q_RANDOM_REPS), f); substr(unname(tools::md5sum(f)), 1, 8) }
 JOB_DIR <- file.path(dirname(out_file("quantile_gp_uacqr_metrics.csv")), paste0("_jobs_", settings_id()))
 dir.create(JOB_DIR, showWarnings = FALSE, recursive = TRUE)
@@ -302,7 +311,7 @@ if (N_WORKERS > 1) {
   plog <- out_file("quantile_uacqr_progress.log")
   cat(sprintf("%s\n", format(Sys.time())), file = plog, append = n_cached > 0)
   cat(sprintf("%d jobs on %d workers -- progress in %s\n", length(todo()), N_WORKERS, plog))
-  QGB_PARAMS$num_threads <- 1L
+  TUNE_THREADS <- 1L                  # one thread per worker for the tuning AND the fits (exported)
   attempts <- integer(nrow(JOBS)); round <- 0L
   while (length(jobs <- setdiff(todo(), which(attempts >= 2))) && round < 25L) {
     round <- round + 1L
@@ -329,6 +338,7 @@ if (N_WORKERS > 1) {
     list(P = NULL, log = data.frame(), msg = sprintf("  %-34s %-7s rep %2d CRASHED (R process died twice)",
       MODELS[[JOBS$m[i]]]$name, OUTER[[JOBS$f[i]]]$scheme, as.integer(OUTER[[JOBS$f[i]]]$rep))))
   for (r in res) cat(r$msg, "\n")
+  TUNE_THREADS <- NULL                # back to all cores for the map fits in this session
 } else {
   res <- lapply(seq_len(nrow(JOBS)), function(i) { out <- run_job_cached(i); cat(out$msg, "\n"); out })
 }
@@ -402,13 +412,13 @@ if (MAKE_MAP) {
   map_quartiles <- function(fam) {
     if (fam == "gpboost_cov") {                                      # covariates at localities + grid
       dc <- dat_cov; icc <- cal_split(dc, "kmeans"); gc <- add_cov_grid(g)
-      m <- list(ctx = function(tr) gpb_feat_ctx(tr, "pca", 3L), Ff = function(d, ctx) gpb_feat(d, ctx, "pca"))
+      m <- list(grp = "cov", ctx = function(tr) gpb_feat_ctx(tr, "pca", 3L), Ff = function(d, ctx) gpb_feat(d, ctx, "pca"))
       pq <- gpb_quartiles(m, dc[!icc, ], dc[icc, ], gc, list(model = "Quantile GPBoost + cov (ALD)", scheme = "map", rep = NA))
       return(list(lo = list(ca = pq$lo$ca, g = pq$lo$te), hi = list(ca = pq$hi$ca, g = pq$hi$te),
                   y_ca = dc$y_log10[icc]))
     }
     if (fam == "gpboost") {
-      m <- list(ctx = function(tr) list(), Ff = function(d, ctx) feat(d))
+      m <- list(grp = "loc", ctx = function(tr) list(), Ff = function(d, ctx) feat(d))
       pq <- gpb_quartiles(m, tr, ca, g, list(model = "Quantile GPBoost (ALD)", scheme = "map", rep = NA))
       return(list(lo = list(ca = pq$lo$ca, g = pq$lo$te), hi = list(ca = pq$hi$ca, g = pq$hi$te),
                   y_ca = ca$y_log10))
