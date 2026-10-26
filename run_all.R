@@ -120,4 +120,4 @@ cat("\n", strrep("=", 70), "\n",
     sprintf("  PIPELINE COMPLETE in %.1f s. Outputs in %s\n",
             as.numeric(difftime(Sys.time(), t_all, units = "secs")), OUT_DIR),
     strrep("=", 70), "\n", sep = "")
-rm(list = intersect(c(.TOGGLES, ".TOGGLES", "FIX_NU"), ls(all.names = TRUE)))   # toggles (and FIX_NU) apply to this run only
+rm(list = intersect(c(.TOGGLES, ".TOGGLES", "FIX_NU", "GP_APPROX", "GP_NUM_NEIGHBORS"), ls(all.names = TRUE)))   # toggles (and FIX_NU) apply to this run only

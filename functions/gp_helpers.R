@@ -155,3 +155,13 @@ make_Xtrend <- function(df, st) {
   Z <- sweep(sweep(as.matrix(df[, c("X_km", "Y_km")]), 2, st$center, "-"), 2, st$scale, "/")
   X <- cbind(intercept = 1, Z); storage.mode(X) <- "double"; X
 }
+
+## ---- GP approximation switch (GP_APPROX, 00_setup.R) ------------------------------------------
+## Every GPModel / fitGPModel call with gp_coords goes through these wrappers, so one setting switches
+## all Matern GPs of the pipeline (scripts, tuner, parallel workers) between exact and Vecchia.
+## GP_APPROX = "none" passes the call through unchanged.
+gp_approx_args <- function() if (!exists("GP_APPROX") || identical(GP_APPROX, "none")) list() else
+  list(gp_approx = GP_APPROX, num_neighbors = GP_NUM_NEIGHBORS)
+.with_gp_approx <- function(a) if (!is.null(a$gp_coords) && is.null(a$gp_approx)) c(a, gp_approx_args()) else a
+fitGPModel <- function(...) do.call(gpboost::fitGPModel, .with_gp_approx(list(...)))
+GPModel    <- function(...) do.call(gpboost::GPModel,    .with_gp_approx(list(...)))

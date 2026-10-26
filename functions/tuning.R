@@ -37,7 +37,8 @@ if (!exists("NUM_TRY_QGPB"))   NUM_TRY_QGPB   <- NUM_TRY_NESTED   # ALD quantile
                                #   approximation in every boosting round) -- the expensive part of the pipeline
 ## the cache and the saved full-data configs remember the fold design AND the budget they were tuned
 ## with; a change of INNER_K, NUM_TRY_NESTED or NUM_TRY_QGPB re-tunes automatically
-TUNE_TAG     <- sprintf("k%d-try%d-q%d", INNER_K, NUM_TRY_NESTED, NUM_TRY_QGPB)
+TUNE_TAG     <- paste0(sprintf("k%d-try%d-q%d", INNER_K, NUM_TRY_NESTED, NUM_TRY_QGPB),
+                       if (exists("GP_APPROX") && !identical(GP_APPROX, "none")) sprintf("-%s%d", GP_APPROX, GP_NUM_NEIGHBORS) else "")
 NEST_VERSION <- paste0("same-scheme-", TUNE_TAG)
 NEST_DIR       <- file.path(OUT_DIR, "nested_tuning")
 if (!exists("NESTED_RETUNE")) NESTED_RETUNE <- FALSE

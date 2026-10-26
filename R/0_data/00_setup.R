@@ -45,6 +45,12 @@ RUN_ARD      <- FALSE    # "GP + cov, covariates in mean + ARD kernel" (R/archiv
 QR_LIK       <- "quantile_regression_tkc"   # ALD quantile models (20-23, 40, 50): Laplace curvature from the
                          # triangular-kernel estimator (TKC; Nava & Sigrist 2026, Sec. 2.3), recommended
                          # under misspecification. "quantile_regression" = GPBoost default (Fisher-Laplace)
+## GP approximation used by EVERY Matern GP of the pipeline (GPBoost gp_approx; wrappers in gp_helpers.R).
+## "none" = exact GP (default): with ~900 localities the exact GP is as fast as Vecchia (benchmarked).
+## "vecchia" pays off only from a few thousand points; set before source(), e.g. GP_APPROX <- "vecchia".
+## A change re-tunes all cached hyperparameters (it is part of TUNE_TAG, functions/tuning.R).
+if (!exists("GP_APPROX"))        GP_APPROX        <- "none"
+if (!exists("GP_NUM_NEIGHBORS")) GP_NUM_NEIGHBORS <- 30L   # Vecchia neighbours (only if GP_APPROX = "vecchia")
 
 set.seed(SEED)
 
