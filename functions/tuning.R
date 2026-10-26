@@ -102,6 +102,33 @@ tune_qgpb <- function(X, y, coords, tau, nu, cp, folds = NULL, nrounds_max = 500
              if (!is.null(cp)) g$set_optim_params(params = list(init_cov_pars = cp))
              g })
 
+## ---- boosting WITHOUT GP on the coordinates ("coords") or coordinates + covariate PCs ("cov") ----------
+## features as GPBoost / GPBoost + cov (15 / 18; PCA of the covariates fitted on the training rows), but
+## no random effect: what the GP adds on top of the trees. Shared by 19b, 40 and nested_prefill.
+## nogp_features(key, features, n_pc) -> list(ctx(tr), X(df, ctx))
+nogp_features <- function(key, features = "pca", n_pc = 3L) {
+  xy <- function(d) as.matrix(d[, c("X_km", "Y_km")])
+  if (identical(key, "coords")) list(ctx = function(tr) NULL, X = function(d, ctx) xy(d))
+  else list(ctx = function(tr) gpb_feat_ctx(tr, features, n_pc), X = function(d, ctx) gpb_feat(d, ctx, features))
+}
+## mean booster (L2), nested: tuned on the training rows with the outer fold's inner folds
+tune_boost_nogp <- function(fx, tr, folds = NULL) { ctx <- fx$ctx(tr)
+  tune_gpb(fx$X(tr, ctx), tr$y_log10, folds = folds, extra = list(objective = "regression")) }
+## fit on tr with cfg, predict log10 Cu at df (ctx refitted on tr: the inner refits of the conformal
+## intervals get their own PCA)
+pred_boost_nogp <- function(fx, tr, df, cfg) { ctx <- fx$ctx(tr)
+  b <- gpboost(data = fx$X(tr, ctx), label = tr$y_log10, nrounds = cfg$nrounds, params = cfg$params, verbose = 0)
+  on.exit(try(b$finalize(), silent = TRUE), add = TRUE)
+  p <- predict(b, data = fx$X(df, ctx)); as.numeric(if (is.list(p)) p[[1]] else p) }
+## quantile-loss boosters per tau: cq = tune_qboost(...) on the same features
+tune_qboost_nogp <- function(fx, tr, taus, folds = NULL) { ctx <- fx$ctx(tr)
+  tune_qboost(fx$X(tr, ctx), tr$y_log10, taus, folds = folds) }
+pred_qboost_nogp <- function(fx, tr, df, cq) { ctx <- fx$ctx(tr)
+  lapply(cq, function(cf) {
+    b <- gpboost(data = fx$X(tr, ctx), label = tr$y_log10, nrounds = cf$nrounds, params = cf$params, verbose = 0)
+    on.exit(try(b$finalize(), silent = TRUE), add = TRUE)
+    p <- predict(b, data = fx$X(df, ctx)); as.numeric(if (is.list(p)) p[[1]] else p) }) }
+
 ## inner folds for a tuning on rows tr: NULL (= INNER_K random folds inside the tuner) for random
 ## outer folds, k-means clusters of tr otherwise ("kmeans" and the k-means map calibration)
 tune_folds <- function(tr, scheme) if (identical(scheme, "random")) NULL else inner_folds(tr, "kmeans")

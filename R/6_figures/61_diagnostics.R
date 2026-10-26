@@ -81,7 +81,8 @@ bar_shapekey <- setNames(c("gp32", "gpest", "gpcov"), c(sprintf("GP (Matern %s)"
 bar_shapekey <- c(bar_shapekey,
                   "GPBoost"="gpboost", "GPBoost + cov"="gpboostcov", "GP + cov (est. shape)"="gpcovest",
                   "GP (cov mean+kernel)"="gpkernelcov", "IDW"="idw",
-                  "Linear (coords, no GP)"="idw", "Linear + cov (no GP)"="idw")   # idw key = "no GP"
+                  "Linear (coords, no GP)"="idw", "Linear + cov (no GP)"="idw",   # idw key = "no GP"
+                  "Boosting (coords, no GP)"="idw", "Boosting + cov (no GP)"="idw")
 shp_row <- function(key) { r <- shp_tbl[shp_tbl$key == key, ]; if (nrow(r)) r[1, ] else NULL }
 shp_cat <- function(key) {                                   # legend category
   r <- shp_row(key); if (is.null(r)) return("fixed nu")
@@ -513,6 +514,8 @@ addf("GP + cov (est. shape)", "gp_cov_maternshape_heldout_predictions.csv", "cov
 addf("GPBoost + cov",        "gpboost_cov_heldout_predictions.csv",     "cov")
 addf("Linear (coords, no GP)", "linear_heldout_predictions.csv",        "loc")   # 19
 addf("Linear + cov (no GP)",   "linear_cov_heldout_predictions.csv",    "cov")   # 19
+addf("Boosting (coords, no GP)", "boost_heldout_predictions.csv",       "loc")   # 19b
+addf("Boosting + cov (no GP)",   "boost_cov_heldout_predictions.csv",   "cov")   # 19b
 if (RUN_ARD) addf("GP (cov mean+kernel)", "gp_kernelcov_heldout_predictions.csv", "cov")
 
 ## generic horizontal bar: lowest value highlighted, direct labels
@@ -592,6 +595,11 @@ QS <- list(
   list(f = "quantile_linear_gauss_heldout_predictions.csv",     grp = "loc", lab = "Linear (Gauss)", fixed = TRUE),
   list(f = "quantile_linear_cov_heldout_predictions.csv",       grp = "cov", lab = "Quantile linear + cov (ALD)", fixed = TRUE),
   list(f = "quantile_linear_cov_gauss_heldout_predictions.csv", grp = "cov", lab = "Linear + cov (Gauss)", fixed = TRUE),
+  ## boosting without GP (19b)
+  list(f = "quantile_boost_qloss_heldout_predictions.csv",     grp = "loc", lab = "Boosting (quantile loss)", fixed = TRUE),
+  list(f = "quantile_boost_conf_heldout_predictions.csv",      grp = "loc", lab = "Boosting (conformal)", fixed = TRUE),
+  list(f = "quantile_boost_cov_qloss_heldout_predictions.csv", grp = "cov", lab = "Boosting + cov (quantile loss)", fixed = TRUE),
+  list(f = "quantile_boost_cov_conf_heldout_predictions.csv",  grp = "cov", lab = "Boosting + cov (conformal)", fixed = TRUE),
   ## co-located elements (30), with the coords-only GP as reference -> fig_elements_quantile_scorecard
   list(f = "quantile_gp_heldout_predictions.csv",       grp = "el", lab = "Quantile GP, coords only (ALD)", fixed = TRUE),
   list(f = "quantile_gp_gauss_heldout_predictions.csv", grp = "el", lab = "GP, coords only (Gauss)", fixed = TRUE),

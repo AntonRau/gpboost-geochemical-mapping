@@ -42,6 +42,7 @@ R/
     17_gp_cov_maternshape.R    # same, Matérn smoothness estimated
     18_gpboost_cov.R           # GPBoost + covariates (FEATURES toggle: all/pca/elevation/coords)
     19_linear.R                # linear models WITHOUT GP (coords trend / + cov / + elements): mean, Gauss + ALD quantiles
+    19b_boost_nogp.R           # boosting WITHOUT GP (coords, + cov): mean, quantile-loss boosting, residual conformal
   2_quantile/                  # quartiles Q25/Q75 (Results 2)
     20_quantile_gp.R           # ALD quantile GP + Gauss reference (intervals, posterior SE, grids)
     21_quantile_gp_cov.R       # same + covariates
