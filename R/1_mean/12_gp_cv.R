@@ -28,12 +28,12 @@ for (r in reps) {
   )
 
   pred_ppm <- 10^pr$mu               # back to ppm (geometric, like IDW_log10)
-  m <- metrics(te$cu_ppm, pred_ppm)
+  m <- metrics(te$y_ppm, pred_ppm)
   m$repeat_id <- r
   res <- rbind(res, m)
   pred_all <- rbind(pred_all,
     data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
-               observed_ppm = te$cu_ppm, predicted_ppm = pred_ppm))
+               observed_ppm = te$y_ppm, predicted_ppm = pred_ppm))
   cat(sprintf("repeat %2d: RMSE(log10)=%.3f | RMSE=%.1f ppm | R2=%.3f\n",
               r, m$rmse_log10, m$rmse_ppm, m$r2))
 }

@@ -458,7 +458,7 @@ if (MAKE_MAP) {
   mt <- theme_minimal(base_size = 9) + theme(panel.grid = element_blank(), plot.title = element_text(face = "bold"))
   qmap <- function(d, v, ttl) ggplot(cbind(d[, c("X", "Y")], v = 10^v), aes(X / 1000, Y / 1000, fill = v)) +
     geom_raster() + coord_equal() + labs(title = ttl, x = NULL, y = NULL) + mt +
-    scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)", limits = qlim)
+    scale_fill_viridis_c(trans = "log10", name = tlab("Cu (ppm)"), limits = qlim)
   wmap <- function(d, v, ttl) ggplot(cbind(d[, c("X", "Y")], v = v), aes(X / 1000, Y / 1000, fill = v)) +
     geom_raster() + coord_equal() + labs(title = ttl, x = NULL, y = NULL) + mt +
     scale_fill_viridis_c(option = "magma", name = "width (log10)", limits = wlim)

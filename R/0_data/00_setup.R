@@ -12,7 +12,31 @@ PROJECT_ROOT <- getwd()
 
 RAW_DIR  <- file.path(PROJECT_ROOT, "data", "raw")        # raw case-study data
 RAW_CSV  <- file.path(RAW_DIR, "golconda_espec_locality_25m.csv")
-PROC_DIR <- file.path(PROJECT_ROOT, "data", "processed")  # processed inputs
+PROC_DIR <- file.path(PROJECT_ROOT, "data", "processed")  # processed inputs SHARED by all targets
+                                                          # (localities, covariates, grid, demo files)
+
+## --- Target element ----------------------------------------------------------
+## TARGET (set BEFORE source(), e.g.  TARGET <- "Fe"; source("run_all.R"); default "Cu"): the E-spec
+## element that is modelled. Everything target-specific lives in its own folders:
+##   data/processed/<TARGET>/   model.csv, audit.csv, cv_folds.csv, correlation tables (01 / 02 / 03)
+##   output[_nu..]/<TARGET>/    results/<stage>/, figures/<stage>/, nested_tuning/
+## The target is always modelled in ppm (percent elements: 1 % = 10,000 ppm), so y_log10 = log10(ppm)
+## for every element and all *_ppm columns keep their meaning. run_targets.R runs several elements.
+TARGETS <- list(
+  Cu = list(col = "CUPPM_S", unit = "ppm", to_ppm = 1,   name = "copper"),
+  Fe = list(col = "FEPCT_S", unit = "%",   to_ppm = 1e4, name = "iron"),
+  Ca = list(col = "CAPCT_S", unit = "%",   to_ppm = 1e4, name = "calcium"),
+  Ni = list(col = "NIPPM_S", unit = "ppm", to_ppm = 1,   name = "nickel"))
+if (!exists("TARGET")) TARGET <- "Cu"
+if (!TARGET %in% names(TARGETS)) stop("TARGET must be one of ", paste(names(TARGETS), collapse = ", "))
+TG <- TARGETS[[TARGET]]
+## figure / console labels: "Cu" -> the target symbol, "copper" -> its name (tlab("log10 Cu (ppm)"))
+tlab <- function(s) {
+  s <- gsub("\\bCu\\b", TARGET, s)
+  s <- gsub("\\bcopper\\b", TG$name, s)
+  gsub("\\bCopper\\b", paste0(toupper(substr(TG$name, 1, 1)), substring(TG$name, 2)), s)
+}
+TPROC_DIR <- file.path(PROC_DIR, TARGET)                  # processed inputs of THIS target
 ## FIX_NU (set BEFORE source(), e.g.  FIX_NU <- 0.5; source("run_all.R")): every Matern kernel of the
 ## pipeline uses this smoothness, nothing estimates nu (the "est. shape" GPs 14/17 are skipped) and
 ## all results go to their own folder output_nu<..>/ (e.g. output_nu12 for nu = 1/2), so the default
@@ -21,24 +45,39 @@ if (!exists("FIX_NU")) FIX_NU <- NULL
 MATERN_SHAPE <- if (is.null(FIX_NU)) 1.5 else as.numeric(FIX_NU)   # Matern 3/2; alternatives: 0.5 (exponential), 2.5
 NU_LAB <- unname(c("0.5" = "1/2", "1.5" = "3/2", "2.5" = "5/2")[as.character(MATERN_SHAPE)])
 if (is.na(NU_LAB)) NU_LAB <- format(MATERN_SHAPE)
-OUT_DIR  <- file.path(PROJECT_ROOT,                       # generated results
+OUT_BASE <- file.path(PROJECT_ROOT,                       # generated results (all targets)
                       if (is.null(FIX_NU)) "output" else paste0("output_nu", gsub("[^0-9]", "", NU_LAB)))
-if (!is.null(FIX_NU)) cat(sprintf("[FIX_NU] Matern nu = %s fixed everywhere -> %s\n", NU_LAB, basename(OUT_DIR)))
+OUT_DIR  <- file.path(OUT_BASE, TARGET)                   # results of THIS target
+if (!is.null(FIX_NU)) cat(sprintf("[FIX_NU] Matern nu = %s fixed everywhere -> %s\n", NU_LAB, basename(OUT_BASE)))
+cat(sprintf("[TARGET] %s (%s, raw column %s) -> %s\n", TARGET, TG$name, TG$col,
+            file.path(basename(OUT_BASE), TARGET)))
 
 ## Only for the one-off verification in 01_prepare.R (original demo file, external).
 DEMO_DIR <- normalizePath(
   file.path(PROJECT_ROOT, "..", "..", "2_data", "golconda_idw_demo"),
   mustWork = FALSE)
 
-dir.create(PROC_DIR, showWarnings = FALSE, recursive = TRUE)
-dir.create(OUT_DIR,  showWarnings = FALSE, recursive = TRUE)
+## one-off migration of the former single-target layout: output[_nu..]/{results,figures,nested_tuning}
+## held the copper run -> moved to output[_nu..]/Cu/ (only if Cu/ does not have them yet)
+for (.d in c("results", "figures", "nested_tuning")) {
+  .from <- file.path(OUT_BASE, .d); .to <- file.path(OUT_BASE, "Cu", .d)
+  if (dir.exists(.from) && !dir.exists(.to)) {
+    dir.create(dirname(.to), showWarnings = FALSE, recursive = TRUE)
+    if (file.rename(.from, .to)) cat(sprintf("[layout] moved %s -> %s\n", .from, .to))
+  }
+}
+rm(.d, .from, .to)
+
+dir.create(PROC_DIR,  showWarnings = FALSE, recursive = TRUE)
+dir.create(TPROC_DIR, showWarnings = FALSE, recursive = TRUE)
+dir.create(OUT_DIR,   showWarnings = FALSE, recursive = TRUE)
 
 ## --- Constants (identical to the IDW demo, for a fair comparison) -----------
 SEED         <- 42L      # same seed as the demo
 ## MATERN_SHAPE: see FIX_NU above (1.5 = Matern 3/2 by default)
 COORD_SCALE  <- 1000     # metres -> kilometres (better-conditioned range params)
 GRID_M       <- 100      # prediction-grid resolution in metres (13_gp_grid.R)
-RUN_KRIG     <- FALSE    # "Boosting + elements + kriged Cu" (30 -> 40 -> 61). Dropped from the
+RUN_KRIG     <- FALSE    # "Boosting + elements + kriged Cu" (kriged TARGET) (30 -> 40 -> 61). Dropped from the
                          # report (ad-hoc stacking outside y = F(X) + b(s) + eps); TRUE brings it back
 RUN_ARD      <- FALSE    # "GP + cov, covariates in mean + ARD kernel" (R/archive/gp_kernelcov_ard.R
                          # -> 61). Not part of the report; TRUE runs it and puts the model back into 61
@@ -54,10 +93,11 @@ if (!exists("GP_NUM_NEIGHBORS")) GP_NUM_NEIGHBORS <- 30L   # Vecchia neighbours 
 
 set.seed(SEED)
 
-## --- Output layout: results and figures sorted by pipeline stage ----------------
-## output/results/<stage>/  CSV / RDS written by the scripts   (out_file("<name>"))
-## output/figures/<stage>/  PNG figures                         (fig_file("<name>"))
-## output/nested_tuning/    cache of the nested-CV tuning (functions/tuning.R)
+## --- Output layout: results and figures sorted by TARGET and pipeline stage -------
+## output/<TARGET>/results/<stage>/  CSV / RDS written by the scripts   (out_file("<name>"))
+## output/<TARGET>/figures/<stage>/  PNG figures                         (fig_file("<name>"))
+## output/<TARGET>/nested_tuning/    cache of the nested-CV tuning (functions/tuning.R)
+## output/_comparison/               all targets side by side (R/6_figures/63_compare_targets.R)
 ## The stage folders mirror R/<stage>/; the FILE NAME decides the folder (first matching pattern
 ## wins; unknown names -> 9_other), so no script needs to know where another one writes.
 RES_ROOT <- file.path(OUT_DIR, "results")
@@ -68,9 +108,9 @@ RES_GROUPS <- c(
   "2_quantile"   = "^quantile_",
   "4_kmeans_cv"  = "^kmeans_cv_",
   "x_old_spatial_cv" = "^spatial_cv_",           # results of the former block CV (superseded)
-  "1_mean"       = "^(gp_|idw_|gpboost_|linear_|boost_|rf_|rfgp_|model_shape_sources)")
+  "1_mean"       = "^(gp_|idw_|gpboost_|linear_|boost_|rf_|rfgp_|model_shape_sources|pooled_)")
 FIG_GROUPS <- c(
-  "0_data"       = "^fig0[123]_|^fig_covariate_cu|^fig_cu_predictor",
+  "0_data"       = "^fig0[123]_|^fig_covariate_|^fig_predictor_contrast",
   "5_conformal"  = "^fig11_quantile_surfaces_uacqr",
   "1_mean"       = "^fig0[4567]_|^fig_models_|^gp_|^fig10_|^fig12_",
   "2_quantile"   = "^fig11_|^fig_quantile_",
@@ -89,7 +129,7 @@ FIG_GROUPS <- c(
     file.path(d, basename(n))
   }, "", USE.NAMES = FALSE)
 out_file <- .stage_path(RES_ROOT, RES_GROUPS)   # e.g. out_file("gp_prediction_grid.csv")
-fig_file <- .stage_path(FIG_ROOT, FIG_GROUPS)   # e.g. fig_file("fig01_copper_overview.png")
+fig_file <- .stage_path(FIG_ROOT, FIG_GROUPS)   # e.g. fig_file("fig01_overview.png")
 fig_folder <- function(name) .group_of(name, FIG_GROUPS)
 
 ## Move every result / figure that is not in its stage folder (files written by an older

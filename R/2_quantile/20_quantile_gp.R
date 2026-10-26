@@ -79,7 +79,7 @@ for (r in reps) {
   yl <- te$y_log10
   qlo <- pr$lo$q; qhi <- pr$hi$q
   pa <- rbind(pa, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
-              observed_ppm = te$cu_ppm, observed_log10 = yl,
+              observed_ppm = te$y_ppm, observed_log10 = yl,
               qlo_log10 = qlo, qhi_log10 = qhi,
               se_lo = pr$lo$se, se_hi = pr$hi$se))
   ev <- rbind(ev, data.frame(repeat_id = r,
@@ -104,7 +104,7 @@ if (RUN_GAUSS_REF) {
                   predict_var = TRUE, predict_response = TRUE)                 # var incl. nugget
     mu <- as.numeric(p$mu); sd <- sqrt(pmax(as.numeric(p$var), 0))
     pg <- rbind(pg, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
-                observed_ppm = te$cu_ppm, observed_log10 = te$y_log10,
+                observed_ppm = te$y_ppm, observed_log10 = te$y_log10,
                 qlo_log10 = mu + qnorm(TAU_LO) * sd, qhi_log10 = mu + qnorm(TAU_HI) * sd,
                 mu_log10 = mu, sd_log10 = sd, method = "gaussian"))
   }

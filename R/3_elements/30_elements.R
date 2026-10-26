@@ -107,7 +107,7 @@ cfg_bst_fold <- function(r, tr) { cf <- nested_cfg("boost_elements", "random", r
 if (RUN_KRIG) {
   fkrig  <- function(df, kf) cbind(ftree(df), krig_cu = kf)
   KF_ALL <- krige_feature(me, me[0, ])$tr
-  cat(sprintf("Kriged neighbour Cu (LOO): cor with observed log10 Cu = %.3f\n", cor(KF_ALL, me$y_log10)))
+  cat(sprintf(tlab("Kriged neighbour Cu (LOO): cor with observed log10 Cu = %.3f\n"), cor(KF_ALL, me$y_log10)))
   CFG_KRG <- tune_one(FALSE, fkrig(me, KF_ALL))
   save_gpb_config("krig_elements",    params = CFG_KRG$params, nrounds = CFG_KRG$nrounds)   # -> 40 (k-means CV)
 }
@@ -121,7 +121,7 @@ if (RUN_KRIG) P$krig <- data.frame()
 for (r in reps) {
   ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
   it <- me$CLUSTER_ID %in% ids_test; tr <- me[!it, ]; te <- me[it, ]
-  base <- data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID, observed_ppm = te$cu_ppm)
+  base <- data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID, observed_ppm = te$y_ppm)
   cfg_g <- cfg_gpb_fold(r, tr); cfg_b <- cfg_bst_fold(r, tr)
   ## GP + elements (linear mean)
   st <- lin_stats(tr)
@@ -164,7 +164,7 @@ for (ref in list(c("GP (coords only)", "gp_random_heldout_predictions.csv"),
                  c("GPBoost (coords only)", "gpboost_heldout_predictions.csv")))
   if (file.exists(out_file(ref[2]))) res <- rbind(res, score(read.csv(out_file(ref[2])), ref[1]))
 write.csv(res, out_file("elements_models_metrics.csv"), row.names = FALSE)
-cat("\n== Cu from co-located elements: pooled held-out error (log10, 10 random folds) ==\n")
+cat(tlab("\n== Cu from co-located elements: pooled held-out error (log10, 10 random folds) ==\n"))
 print(transform(res[order(res$rmse_log10), ], rmse_log10 = round(rmse_log10, 3), mae_log10 = round(mae_log10, 3)),
       row.names = FALSE)
 
@@ -203,12 +203,12 @@ if (requireNamespace("ggplot2", quietly = TRUE) && requireNamespace("patchwork",
     scale_fill_manual(values = c(trees = "#009E73", GP = "#9a9a9a"), guide = "none") +
     coord_flip(clip = "off") + ylim(0, max(im$mean_abs_shap) * 1.2) +
     labs(title = "GPBoost + elements: importance",
-         subtitle = "mean |SHAP| (log10 Cu), top 15; grey = GP posterior mean b(s)",
-         x = NULL, y = "mean |SHAP| (log10 Cu)") + th
+         subtitle = tlab("mean |SHAP| (log10 Cu), top 15; grey = GP posterior mean b(s)"),
+         x = NULL, y = tlab("mean |SHAP| (log10 Cu)")) + th
   p <- ((mbar("rmse_log10", "Pooled RMSE (log10)") / mbar("mae_log10", "Pooled MAE (log10)")) | pim) +
     plot_layout(widths = c(1.4, 1), guides = "collect") & theme(legend.position = "bottom")
   ggsave(fig_file("fig_elements_models.png"),
-         p + plot_annotation(title = "Predicting Cu from co-located E-spec elements (10 random folds)",
+         p + plot_annotation(title = tlab("Predicting Cu from co-located E-spec elements (10 random folds)"),
                subtitle = "NOT a mapping model (elements only at sampled localities); grey = coordinates-only references",
                theme = theme(plot.title = element_text(face = "bold", size = 12),
                              plot.subtitle = element_text(size = 9, colour = "#6b6b6b"))),
@@ -292,7 +292,7 @@ if (RUN_QUANTILE) {
     ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
     it <- me$CLUSTER_ID %in% ids_test; tr <- me[!it, ]; te <- me[it, ]
     add <- function(key, q) QP[[key]] <<- rbind(QP[[key]], data.frame(repeat_id = r,
-      CLUSTER_ID = te$CLUSTER_ID, observed_ppm = te$cu_ppm, observed_log10 = te$y_log10,
+      CLUSTER_ID = te$CLUSTER_ID, observed_ppm = te$y_ppm, observed_log10 = te$y_log10,
       qlo_log10 = q$lo, qhi_log10 = q$hi, method = QMETH[[key]]))
     cfg_g <- cfg_gpb_fold(r, tr); cfg_b <- cfg_bst_fold(r, tr)        # nested (cached from above)
     fb  <- function(a, b, var = FALSE) fit_boost(a, b, var, cfg_b)

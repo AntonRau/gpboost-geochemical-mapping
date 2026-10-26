@@ -6,12 +6,12 @@
 ##   lin_stats(tr), Xlin(df, st)
 ##               linear-mean design: intercept + standardised log10 elements (below DL -> half
 ##               the smallest positive value; standardisation from the TRAINING rows; NA -> 0)
-## Selection: every (PPM|PCT)_S column except Cu with >= min_finite finite values at the
+## Selection: every (PPM|PCT)_S column except the TARGET (00_setup.R; for Fe / Ca / Ni, Cu is a feature) with >= min_finite finite values at the
 ## modelled localities and >= min_levels distinct values (E-spec is semi-quantitative).
 ## ASSUMPTION of every model using these: the elements are KNOWN at the prediction point.
 elements_data <- function(model, raw_csv = RAW_CSV, min_finite = 0.90, min_levels = 3L) {
   esp  <- utils::read.csv(raw_csv, check.names = FALSE)
-  cand <- setdiff(grep("(PPM|PCT)_S$", names(esp), value = TRUE), "CUPPM_S")
+  cand <- setdiff(grep("(PPM|PCT)_S$", names(esp), value = TRUE), TG$col)
   me   <- merge(model, esp[, c("CLUSTER_ID", cand)], by = "CLUSTER_ID", sort = FALSE)
   me   <- me[order(me$CLUSTER_ID), ]
   for (c in cand) me[[c]] <- suppressWarnings(as.numeric(me[[c]]))

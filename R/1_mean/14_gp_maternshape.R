@@ -9,7 +9,7 @@ source("functions/gp_helpers.R")
 coords <- as.matrix(model[, c("X_km", "Y_km")])
 
 ## ---- full-data fit: what smoothness does the data prefer? ------------------
-cat("Fitting GP with estimated Matern shape (all 902 localities)...\n")
+cat(sprintf("Fitting GP with estimated Matern shape (all %d localities)...\n", nrow(model)))
 gp_es <- fitGPModel(gp_coords = coords, cov_function = "matern_estimate_shape",
                     X = make_X(model), y = model$y_log10, likelihood = "gaussian")
 cat("\n== estimated covariance parameters (including the shape nu) ==\n")
@@ -37,7 +37,7 @@ for (r in reps) {
   pr <- predict(gp, gp_coords_pred = as.matrix(te[, c("X_km", "Y_km")]),
                 X_pred = make_X(te), predict_var = FALSE, predict_response = TRUE)
   pred_all <- rbind(pred_all, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
-                    observed_ppm = te$cu_ppm, predicted_ppm = 10^pr$mu))
+                    observed_ppm = te$y_ppm, predicted_ppm = 10^pr$mu))
   cat(sprintf("repeat %2d done\n", r))
 }
 write.csv(pred_all, out_file("gp_maternshape_heldout_predictions.csv"), row.names = FALSE)

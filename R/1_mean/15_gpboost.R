@@ -82,7 +82,7 @@ for (r in reps) {
   pr <- predict(bst, data = feat(te), gp_coords_pred = feat(te),
                 predict_var = FALSE, pred_latent = FALSE)
   pred_all <- rbind(pred_all, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
-                    observed_ppm = te$cu_ppm, predicted_ppm = 10^pr$response_mean))
+                    observed_ppm = te$y_ppm, predicted_ppm = 10^pr$response_mean))
   cat(sprintf("repeat %2d done\n", r))
 }
 write.csv(pred_all, out_file("gpboost_heldout_predictions.csv"), row.names = FALSE)

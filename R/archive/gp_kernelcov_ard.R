@@ -156,9 +156,9 @@ for (r in reps) {
   ctx <- prep(tr)
   pr  <- pred_fold(fit_fold(tr, ctx), te, ctx)
   pred_ppm <- 10^pr$mu
-  m <- metrics(te$cu_ppm, pred_ppm); m$repeat_id <- r; res <- rbind(res, m)
+  m <- metrics(te$y_ppm, pred_ppm); m$repeat_id <- r; res <- rbind(res, m)
   pred_all <- rbind(pred_all, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
-                    observed_ppm = te$cu_ppm, predicted_ppm = pred_ppm))
+                    observed_ppm = te$y_ppm, predicted_ppm = pred_ppm))
   dt <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
   cat(sprintf("repeat %2d: RMSE(log10)=%.3f | R2=%.3f (%.1fs)\n", r, m$rmse_log10, m$r2, dt))
   if (r == reps[1])

@@ -1,5 +1,5 @@
 ## 60_gp_maps.R -- maps from the GP prediction surface (AFTER R/1_mean/13_gp_grid.R).
-## PNGs in output/figures/: GP prediction (ppm), GP uncertainty (SD), GP-IDW difference.
+## PNGs in output/<TARGET>/figures/: GP prediction (ppm), GP uncertainty (SD), GP-IDW difference.
 
 source("R/0_data/00_setup.R")
 if (!requireNamespace("ggplot2", quietly = TRUE))
@@ -9,7 +9,7 @@ library(ggplot2)
 grid_file <- out_file("gp_prediction_grid.csv")
 if (!file.exists(grid_file)) stop("Run R/1_mean/13_gp_grid.R first.")
 g   <- read.csv(grid_file)
-pts <- read.csv(file.path(PROC_DIR, "copper_model.csv"))
+pts <- read.csv(file.path(TPROC_DIR, "model.csv"))
 
 FIG <- file.path(OUT_DIR, "figures"); dir.create(FIG, showWarnings = FALSE, recursive = TRUE)
 g$log10_diff <- g$gp_log10 - log10(g$idw_ppm)      # GP - IDW on the log10 scale
@@ -23,7 +23,7 @@ sample_layer <- geom_point(data = pts, aes(X / 1000, Y / 1000), inherit.aes = FA
 ## 1) GP prediction (ppm, log colour scale)
 p1 <- ggplot(g, aes(X / 1000, Y / 1000, fill = gp_ppm)) +
   geom_raster() + sample_layer + coord_equal() +
-  scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)") +
+  scale_fill_viridis_c(trans = "log10", name = tlab("Cu (ppm)")) +
   labs(title = sprintf("GP prediction (intercept, Matern %s)", NU_LAB), x = XLAB, y = YLAB) + base_theme
 
 ## 2) GP uncertainty (predictive SD, log10) -- what IDW cannot provide

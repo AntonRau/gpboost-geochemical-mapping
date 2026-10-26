@@ -87,7 +87,7 @@ wlim <- range(unlist(lapply(rows, function(r) r$hi - r$lo)), na.rm = TRUE)
 mt <- theme_minimal(base_size = 9) + theme(panel.grid = element_blank(), plot.title = element_text(face = "bold"))
 qmap <- function(v, ttl) ggplot(data.frame(X = G$X, Y = G$Y, v = 10^v), aes(X / 1000, Y / 1000, fill = v)) +
   geom_raster() + coord_equal() + labs(title = ttl, x = NULL, y = NULL) + mt +
-  scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)", limits = qlim)
+  scale_fill_viridis_c(trans = "log10", name = tlab("Cu (ppm)"), limits = qlim)
 wmap <- function(v, ttl) ggplot(data.frame(X = G$X, Y = G$Y, v = v), aes(X / 1000, Y / 1000, fill = v)) +
   geom_raster() + coord_equal() + labs(title = ttl, x = NULL, y = NULL) + mt +
   scale_fill_viridis_c(option = "magma", name = "width (log10)", limits = wlim)

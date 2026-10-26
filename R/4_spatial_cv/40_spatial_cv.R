@@ -120,7 +120,7 @@ pred_gp_est <- function(tr, te) {                                       # = 14
   10^mu
 }
 pred_idw <- function(tr, te)                                            # = 10 (scale-free weights)
-  idw_predict(feat(tr), tr$cu_ppm, feat(te), k = IDW_K, power = IDW_POWER, log_space = TRUE)$pred
+  idw_predict(feat(tr), tr$y_ppm, feat(te), k = IDW_K, power = IDW_POWER, log_space = TRUE)$pred
 
 ## GPBoost with the saved config. If nu-estimation breaks on a holed (spatial) fold -- an
 ## error OR non-finite predictions, which matern_estimate_shape can return silently -- refit
@@ -207,7 +207,7 @@ run_cv <- function(folds, dat, fn) {
     tr <- dat[dat$CLUSTER_ID %in% fr$CLUSTER_ID[fr$role == "train"], ]
     te <- dat[dat$CLUSTER_ID %in% fr$CLUSTER_ID[fr$role == "test"],  ]
     if (nrow(te) == 0 || nrow(tr) < 20) next
-    pa <- rbind(pa, data.frame(observed_ppm = te$cu_ppm, predicted_ppm = fn(tr, te)))
+    pa <- rbind(pa, data.frame(observed_ppm = te$y_ppm, predicted_ppm = fn(tr, te)))
   }
   pa
 }

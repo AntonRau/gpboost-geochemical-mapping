@@ -1,4 +1,4 @@
-## 61_diagnostics.R -- the complete figure suite. Reads only the CSVs in output/results/,
+## 61_diagnostics.R -- the complete figure suite. Reads only the CSVs in output/<TARGET>/results/,
 ## so it runs after all model stages (1-5). Three parts:
 ##   PART A: a model registry drives the cross-model figures. EVERY comparison figure is
 ##           produced once per DATA GROUP -- location-only (coordinates) vs covariate
@@ -7,9 +7,9 @@
 ##   PART B: per-model diagnostics for the Matern-shape GP, the GPBoost models and the
 ##           quantile models, plus the pooled RMSE / MAE / pinball comparison bars (per group).
 ##
-## Figures in output/figures/<stage>/ (see FIG_GROUPS in 00_setup.R)
+## Figures in output/<TARGET>/figures/<stage>/ (see FIG_GROUPS in 00_setup.R)
 ## ( _loconly = coords only, _cov = terrain + Sentinel ):
-##   fig01_copper_overview.png        fig02_holdout_design.png      fig03_support.png
+##   fig01_overview.png        fig02_holdout_design.png      fig03_support.png
 ##   fig04_heldout_perf_<key>.png     fig05_error_by_distance_{loconly,cov}.png
 ##   fig06_surfaces_{loconly,cov}.png fig07_uncertainty_{loconly,cov}.png
 ##   fig10_maternshape_perf.png
@@ -101,7 +101,7 @@ shp_suffix <- function(key) {                                # title / label suf
     sprintf("  (nu=%.1f, fixed)", if (is.finite(nu)) nu else MATERN_SHAPE)) }
 SHP_FILL <- c(`fixed nu` = "#0072B2", `estimated nu` = "#E69F00", `no GP` = "#BBBBBB")
 
-loc   <- model[, c("CLUSTER_ID", "X", "Y", "cu_ppm")]
+loc   <- model[, c("CLUSTER_ID", "X", "Y", "y_ppm")]
 locxy <- as.matrix(loc[, c("X", "Y")])
 
 ## ===========================================================================
@@ -154,18 +154,18 @@ GRID <- setNames(lapply(REG, function(m) add_support(read.csv(out_file(m$grid)))
 ppm_lims <- range(unlist(Map(function(m, g) g[[m$ppm]], REG, GRID)), na.rm = TRUE)
 
 ## ---- fig 01: copper overview (shared) -------------------------------------
-h <- ggplot(loc, aes(cu_ppm)) +
+h <- ggplot(loc, aes(y_ppm)) +
   geom_histogram(bins = 40, fill = PAL["GP"], colour = "white", linewidth = .15) +
-  scale_x_log10() + labs(title = "Copper distribution", subtitle = "902 eligible localities",
-                         x = "Cu (ppm, log scale)", y = "Localities") + base_theme
-mp <- ggplot(loc, aes(X / 1000, Y / 1000, colour = cu_ppm)) +
+  scale_x_log10() + labs(title = tlab("Copper distribution"), subtitle = sprintf("%d eligible localities", nrow(model)),
+                         x = tlab("Cu (ppm, log scale)"), y = "Localities") + base_theme
+mp <- ggplot(loc, aes(X / 1000, Y / 1000, colour = y_ppm)) +
   geom_point(size = .8) + coord_equal() +
-  scale_colour_viridis_c(trans = "log10", name = "Cu (ppm)") +
+  scale_colour_viridis_c(trans = "log10", name = tlab("Cu (ppm)")) +
   labs(title = "Sampled localities", x = XLAB, y = YLAB) + map_theme
-ec <- ggplot(loc, aes(cu_ppm)) + stat_ecdf(geom = "step", colour = PAL["GP"], linewidth = .6) +
-  scale_x_log10() + labs(title = "Empirical CDF", x = "Cu (ppm, log scale)",
+ec <- ggplot(loc, aes(y_ppm)) + stat_ecdf(geom = "step", colour = PAL["GP"], linewidth = .6) +
+  scale_x_log10() + labs(title = "Empirical CDF", x = tlab("Cu (ppm, log scale)"),
                          y = "Fraction <= x") + base_theme
-ggsave(fig_file("fig01_copper_overview.png"), (h | mp | ec), width = 15, height = 5, dpi = 150)
+ggsave(fig_file("fig01_overview.png"), (h | mp | ec), width = 15, height = 5, dpi = 150)
 
 ## ---- fig 02: hold-out design (shared) -------------------------------------
 design_panel <- function(scheme, rep, title) {
@@ -205,7 +205,7 @@ perf_fig <- function(m) {
              label = sprintf("RMSE %.3f\nMAE  %.3f", rmse, mae)) +
     scale_x_log10(limits = lims) + scale_y_log10(limits = lims) + coord_equal() +
     labs(title = "Held-out: observed vs predicted",
-         x = "Observed Cu (ppm)", y = "Held-out prediction (ppm)") + base_theme
+         x = tlab("Observed Cu (ppm)"), y = "Held-out prediction (ppm)") + base_theme
   agg <- aggregate(le ~ CLUSTER_ID, h, mean)
   agg <- merge(agg, model[, c("CLUSTER_ID", "X", "Y")], by = "CLUSTER_ID")
   lim <- max(abs(agg$le))
@@ -269,7 +269,7 @@ surf_only <- function(m) {
   ggplot(df, aes(X / 1000, Y / 1000, fill = ppm)) + geom_raster() +
     geom_point(data = loc, aes(X / 1000, Y / 1000), size = .1,
                colour = "white", alpha = .4, inherit.aes = FALSE) +
-    coord_equal() + scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)", limits = ppm_lims,
+    coord_equal() + scale_fill_viridis_c(trans = "log10", name = tlab("Cu (ppm)"), limits = ppm_lims,
       breaks = c(1, 10, 100, 1000, 10000), labels = c("1", "10", "100", "1k", "10k")) +
     labs(title = paste0(m$title, shp_suffix(reg_shapekey[m$key])), x = NULL, y = NULL) + map_theme
 }
@@ -280,7 +280,7 @@ fig06_build <- function(reg, file, grouplab) {
   ggsave(fig_file(file),
          patchwork::wrap_plots(lapply(reg, surf_only), ncol = nc, guides = "collect") +
            patchwork::plot_annotation(
-             title = sprintf("Predicted copper surface -- %s (shared colour scale)", grouplab),
+             title = sprintf(tlab("Predicted copper surface -- %s (shared colour scale)"), grouplab),
              theme = theme(plot.title = element_text(face = "bold", size = 11))),
          width = 5.4 * nc, height = 5 * ceiling(length(reg) / nc), dpi = 150)
   cat(file, "written\n")
@@ -329,7 +329,7 @@ perf_panel <- function(pred_file, title, col = ACCENT) {
     annotate("text", x = lims[1], y = lims[2], hjust = 0, vjust = 1, size = 3, colour = INK,
              label = sprintf("RMSE %.3f\nMAE  %.3f", rmse, mae)) +
     scale_x_log10(limits = lims) + scale_y_log10(limits = lims) + coord_equal() +
-    labs(title = "Held-out: observed vs predicted", x = "Observed Cu (ppm)", y = "Prediction (ppm)") + base_theme
+    labs(title = "Held-out: observed vs predicted", x = tlab("Observed Cu (ppm)"), y = "Prediction (ppm)") + base_theme
   agg <- aggregate(le ~ CLUSTER_ID, h, mean)
   agg <- merge(agg, model[, c("CLUSTER_ID", "X", "Y")], by = "CLUSTER_ID")
   lim <- max(abs(agg$le))
@@ -375,7 +375,7 @@ shap_imp_plot <- function(stem, title, col, top = 15) {
                       labels = c(trees = "tree features (TreeSHAP)", GP = "GP posterior mean")) +
     coord_flip(clip = "off") + scale_y_continuous(expand = expansion(mult = c(0, .3))) +
     labs(title = title, subtitle = "mean |SHAP| over all localities (full-data fit); % = share of the total",
-         x = NULL, y = "mean |SHAP|  (log10 Cu)") + base_theme
+         x = NULL, y = tlab("mean |SHAP|  (log10 Cu)")) + base_theme
 }
 .shap_smooth <- function(x, y) {
   u <- sort(unique(x))
@@ -425,8 +425,8 @@ shap_dep_plot <- function(stem, title, top = 6, logx = character(0), ncol = 3) {
     facet_wrap(~ panel, scales = "free_x", ncol = min(ncol, length(feats))) +
     labs(title = title,
          subtitle = paste("point = one locality (full-data fit); y = how much this feature moves its prediction",
-                          "(log10 Cu, 0 = average); black = smooth; shared y scale"),
-         x = "feature value", y = "SHAP value (log10 Cu)") +
+                          tlab("(log10 Cu, 0 = average); black = smooth; shared y scale")),
+         x = "feature value", y = tlab("SHAP value (log10 Cu)")) +
     base_theme + theme(strip.text = element_text(size = 8.5, colour = INK, hjust = 0))
 }
 
@@ -447,9 +447,9 @@ gpboost_block <- function(suffix, title, col) {
     s <- ggplot(gb, aes(X / 1000, Y / 1000, fill = .data[[ppmc]])) + geom_raster() +
       geom_point(data = model, aes(X / 1000, Y / 1000), size = .1,
                  colour = "white", alpha = .4, inherit.aes = FALSE) +
-      coord_equal() + scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)",
+      coord_equal() + scale_fill_viridis_c(trans = "log10", name = tlab("Cu (ppm)"),
         breaks = c(1, 10, 100, 1000, 10000), labels = c("1", "10", "100", "1k", "10k")) +
-      labs(title = "Prediction (Cu ppm)", x = XLAB, y = YLAB) + map_theme
+      labs(title = tlab("Prediction (Cu ppm)"), x = XLAB, y = YLAB) + map_theme
     panels <- s
     if (!is.null(gb[[sdc]]) && any(is.finite(gb[[sdc]]))) {
       u <- ggplot(gb, aes(X / 1000, Y / 1000, fill = .data[[sdc]])) + geom_raster() +
@@ -488,7 +488,7 @@ quantile_block <- function(gridf, heldf, cvf, tag, title) {
     lim <- range(c(g$lo_ppm, g$hi_ppm))
     qmap <- function(col, ttl) ggplot(g, aes(X / 1000, Y / 1000, fill = .data[[col]])) +
       geom_raster() + coord_equal() +
-      scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)", limits = lim) +
+      scale_fill_viridis_c(trans = "log10", name = tlab("Cu (ppm)"), limits = lim) +
       labs(title = ttl, x = NULL, y = NULL) + map_theme
     bmap <- ggplot(g, aes(X / 1000, Y / 1000, fill = iqr_log10)) + geom_raster() + coord_equal() +
       scale_fill_viridis_c(option = "magma", name = "log10") +
@@ -528,7 +528,7 @@ quantile_block <- function(gridf, heldf, cvf, tag, title) {
       scale_colour_manual(values = c("TRUE" = "grey30", "FALSE" = "#D55E00"),
                           name = NULL, labels = c("outside", "inside")) +
       labs(title = sprintf("Held-out IQR [Q25,Q75] (coverage %.0f%%, nominal 50%%)", 100 * cov),
-           x = "Locality (sorted by interval midpoint)", y = "log10 Cu") + base_theme
+           x = "Locality (sorted by interval midpoint)", y = tlab("log10 Cu")) + base_theme
     if (have(cvf)) {
       cv <- read.csv(out_file(cvf))
       cvp <- ggplot(cv, aes(repeat_id, 100 * coverage)) +
@@ -560,7 +560,7 @@ if (have("quantile_gp_prediction_grid.csv") && have("quantile_gp_gauss_predictio
   qlim <- range(c(ga$lo_ppm, ga$hi_ppm, gs$lo_ppm, gs$hi_ppm), na.rm = TRUE)
   wlim <- range(c(ga$iqr_log10, gs$iqr_log10), na.rm = TRUE)
   qmap2 <- function(d, col, ttl) ggplot(d, aes(X / 1000, Y / 1000, fill = .data[[col]])) + geom_raster() +
-    coord_equal() + scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)", limits = qlim) +
+    coord_equal() + scale_fill_viridis_c(trans = "log10", name = tlab("Cu (ppm)"), limits = qlim) +
     labs(title = ttl, x = NULL, y = NULL) + map_theme
   wmap2 <- function(d, ttl) ggplot(d, aes(X / 1000, Y / 1000, fill = iqr_log10)) + geom_raster() +
     coord_equal() + scale_fill_viridis_c(option = "magma", name = "width (log10)", limits = wlim) +
@@ -655,6 +655,7 @@ if (length(rows)) {
   }
   bars_for(df[df$grp == "loc", ], "loconly", "location-only models", "gp_random_heldout_predictions.csv")
   bars_for(df[df$grp == "cov", ], "cov",     "covariate models",     "gp_cov_heldout_predictions.csv")
+  write.csv(df[, c("model", "grp", "rmse", "mae")], out_file("pooled_error_comparison.csv"), row.names = FALSE)   # -> 63
   cat("\n== pooled error summary (log10) ==\n")
   print(round(df[order(df$rmse), c("rmse", "mae")], 3))
 }
@@ -872,7 +873,7 @@ if (all(vapply(EL_MODELS, function(m) have(m$f), logical(1)))) {
          x = "RMSE difference (log10)", y = NULL) + base_theme
   ggsave(fig_file("fig_elements_folds.png"),
          (c1a | c1b) + patchwork::plot_layout(widths = c(1.15, 1)) +
-           patchwork::plot_annotation(title = "Cu from co-located elements: is the ranking robust across folds? (10 random folds)",
+           patchwork::plot_annotation(title = tlab("Cu from co-located elements: is the ranking robust across folds? (10 random folds)"),
              theme = theme(plot.title = element_text(face = "bold", size = 12))),
          width = 14.5, height = 5.6, dpi = 150)
   cat("fig_elements_folds.png written\n")
@@ -894,14 +895,14 @@ if (all(vapply(EL_MODELS, function(m) have(m$f), logical(1)))) {
       geom_line(linewidth = .8) + geom_point(size = 2.6) +
       scale_colour_manual(values = EL_PAL, name = NULL) + scale_shape_manual(values = EL_SHP, name = NULL) +
       scale_x_continuous(breaks = seq_along(lv), labels = xlabs, expand = expansion(mult = .08)) +
-      labs(title = ttl, subtitle = sub, x = "Observed Cu (sextiles of the held-out values)", y = "log10") + base_theme
+      labs(title = ttl, subtitle = sub, x = tlab("Observed Cu (sextiles of the held-out values)"), y = "log10") + base_theme
     p
   }
   c2 <- (lvl_plot("bias", "Bias: mean(predicted - observed)",
                   "> 0 over-predicts, < 0 under-predicts; all models shrink toward the mean", 0) |
-         lvl_plot("rmse", "RMSE by observed Cu level", "lower is better")) +
+         lvl_plot("rmse", tlab("RMSE by observed Cu level"), "lower is better")) +
     patchwork::plot_layout(guides = "collect") +
-    patchwork::plot_annotation(title = "Where do the co-located elements help? Error by observed copper level",
+    patchwork::plot_annotation(title = tlab("Where do the co-located elements help? Error by observed copper level"),
       theme = theme(plot.title = element_text(face = "bold", size = 12))) & theme(legend.position = "bottom")
   ggsave(fig_file("fig_elements_error_by_level.png"), c2, width = 13.5, height = 5.6, dpi = 150)
   cat("fig_elements_error_by_level.png written\n")
@@ -953,9 +954,9 @@ if (have("elements_gpboost_shap_importance.csv") && file.exists(RAW_CSV)) {
       scale_x_continuous(breaks = function(l) NULL) +
       geom_text(aes(y = -Inf, label = lev), vjust = -0.4, size = 2.3, colour = MUTED, angle = 90, hjust = 0) +
       facet_wrap(~ element, scales = "free_x", ncol = 3) +
-      labs(title = "Copper against the six most important elements (GPBoost + elements)",
-           subtitle = "point = median log10 Cu per measured E-spec level (only levels with >= 5 samples), bar = IQR; dashed = overall median; open = below detection",
-           x = "element concentration level (E-spec steps, increasing ->)", y = "log10 Cu (ppm)") +
+      labs(title = tlab("Copper against the six most important elements (GPBoost + elements)"),
+           subtitle = tlab("point = median log10 Cu per measured E-spec level (only levels with >= 5 samples), bar = IQR; dashed = overall median; open = below detection"),
+           x = "element concentration level (E-spec steps, increasing ->)", y = tlab("log10 Cu (ppm)")) +
       base_theme + theme(panel.grid.major.x = element_blank())
     ggsave(fig_file("fig_elements_relationships.png"), c3, width = 12.5, height = 7.2, dpi = 150)
     cat("fig_elements_relationships.png written\n")

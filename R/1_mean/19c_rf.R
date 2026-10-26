@@ -60,7 +60,7 @@ for (s in SETS) {
     inn <- inner_folds(tr, "random")
     res_rf <- unlist(lapply(inn, function(i) tr$y_log10[i] - pred_rf(s$fx, tr[-i, ], tr[i, ], cf)))
     res_gp <- unlist(lapply(inn, function(i) tr$y_log10[i] - pred_rfgp(s$fx, tr[-i, ], tr[i, ], cf)))
-    id  <- data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID, observed_ppm = te$cu_ppm)
+    id  <- data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID, observed_ppm = te$y_ppm)
     iq  <- cbind(id, observed_log10 = te$y_log10)
     cq  <- function(m, r0) cbind(iq, qlo_log10 = m + unname(quantile(r0, TAU[["lo"]])),
                                  qhi_log10 = m + unname(quantile(r0, TAU[["hi"]])), method = "conformal")

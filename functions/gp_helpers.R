@@ -206,7 +206,7 @@ write_shap <- function(s, ids, stem, top_print = 15) {
                      value = as.numeric(s$X), shap = as.numeric(s$phi))
   if (!is.null(s$gp)) long <- rbind(long, data.frame(CLUSTER_ID = ids, Feature = SHAP_GP, value = NA_real_, shap = s$gp))
   write.csv(long, out_file(paste0(stem, "_shap_values.csv")), row.names = FALSE)
-  cat(sprintf("\n== %s: mean |SHAP| (log10 Cu; baseline %.3f) ==\n", stem, s$base[1]))
+  cat(sprintf(tlab("\n== %s: mean |SHAP| (log10 Cu; baseline %.3f) ==\n"), stem, s$base[1]))
   print(transform(head(imp, top_print), mean_abs_shap = round(mean_abs_shap, 4), mean_shap = round(mean_shap, 4),
                   share_pct = round(share_pct, 1)), row.names = FALSE)
   invisible(imp)

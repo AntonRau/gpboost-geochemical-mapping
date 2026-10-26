@@ -41,7 +41,7 @@ for (r in sort(unique(random_splits$rep_id))) {
                 X_pred = make_Xcov(te, st$center, st$scale),
                 predict_var = FALSE, predict_response = TRUE)
   pred_all <- rbind(pred_all, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
-                    observed_ppm = te$cu_ppm, predicted_ppm = 10^pr$mu))
+                    observed_ppm = te$y_ppm, predicted_ppm = 10^pr$mu))
   cat(sprintf("repeat %2d done\n", r))
 }
 write.csv(pred_all, out_file("gp_cov_maternshape_heldout_predictions.csv"), row.names = FALSE)

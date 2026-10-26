@@ -4,7 +4,7 @@
 ## INDEPENDENT qualitative validation -- NOT predictors; never used in fitting or selection.
 ## Question: do predicted Cu highs coincide with mapped mineralisation / alteration?
 ##
-## Two outputs in output/figures/:
+## Two outputs in output/<TARGET>/figures/:
 ##   fig_geologic_validation.png   predicted Cu surface + mining/alteration/rock-contact overlay
 ##   fig_geologic_validation_quant.png  predicted Cu at mining / alteration points vs the whole grid
 ## Needs sf + ggplot2 (+ patchwork, FNN). The predicted surface is taken from output/:
@@ -97,14 +97,14 @@ if (!is.null(alter))  pmap <- pmap + geom_point(data = pts_df(alter),
 if (!is.null(mining)) pmap <- pmap + geom_point(data = pts_df(mining),
   aes(X / 1000, Y / 1000, colour = "Mining feature"), shape = 4, size = 1.4, stroke = .7)
 pmap <- pmap +
-  scale_fill_viridis_c(trans = "log10", name = "Cu (ppm)",
+  scale_fill_viridis_c(trans = "log10", name = tlab("Cu (ppm)"),
     breaks = c(1, 10, 100, 1000, 10000), labels = c("1", "10", "100", "1k", "10k"))
 if (length(present_labels))
   pmap <- pmap + scale_colour_manual(values = GEOCOL, name = NULL, limits = present_labels) +
     guides(colour = guide_legend(override.aes = list(linewidth = 1, size = 2)))
 pmap <- pmap +
   coord_equal() +
-  labs(title = sprintf("Predicted Cu (%s) vs mapped geology", SURF_LAB),
+  labs(title = sprintf(tlab("Predicted Cu (%s) vs mapped geology"), SURF_LAB),
        subtitle = "Independent validation: the interpretation shapefiles are NOT predictors (withheld from fitting).\nDo the predicted highs sit on known mineralisation?",
        x = "Easting (km; EPSG:26911)", y = "Northing (km)") +
   theme_minimal(base_size = 10.5) +
@@ -131,17 +131,17 @@ if (requireNamespace("FNN", quietly = TRUE) && (!is.null(mining) || !is.null(alt
   lev  <- intersect(c("whole grid", "at mining features", "at alteration points"), unique(dens$where))
   dens$where <- factor(dens$where, levels = lev)
   med <- tapply(dens$ppm, dens$where, median)
-  cat("\n== median predicted Cu (ppm) ==\n"); print(round(med, 1))
+  cat(tlab("\n== median predicted Cu (ppm) ==\n")); print(round(med, 1))
   DCOL <- c("whole grid" = "grey70", "at mining features" = "#D55E00", "at alteration points" = "#E69F00")
   pq <- ggplot(dens, aes(ppm, fill = where, colour = where)) +
     geom_density(alpha = .35, linewidth = .5) + scale_x_log10() +
     scale_fill_manual(values = DCOL, name = NULL) + scale_colour_manual(values = DCOL, name = NULL) +
-    labs(title = sprintf("Predicted Cu (%s) at mapped features vs the whole grid", SURF_LAB),
+    labs(title = sprintf(tlab("Predicted Cu (%s) at mapped features vs the whole grid"), SURF_LAB),
          subtitle = sprintf("median: grid %.0f ppm%s%s -- features shifted right = predictions agree with geology",
             med[["whole grid"]],
             if ("at mining features" %in% lev) sprintf(" | mining %.0f", med[["at mining features"]]) else "",
             if ("at alteration points" %in% lev) sprintf(" | alteration %.0f", med[["at alteration points"]]) else ""),
-         x = "Predicted Cu (ppm, log scale)", y = "density") +
+         x = tlab("Predicted Cu (ppm, log scale)"), y = "density") +
     theme_minimal(base_size = 10.5) +
     theme(panel.grid.minor = element_blank(), legend.position = "bottom",
           plot.title = element_text(face = "bold", size = 11),

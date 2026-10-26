@@ -10,7 +10,7 @@
 ## The pipeline runs stage by stage; the folders of R/ are the stages, numbered in run order:
 ##
 ##   0_data        00_setup                 packages, paths, constants, output layout (sourced by all)
-##                 01_prepare               raw CSV -> data/processed/copper_model.csv (verified = IDW demo)
+##                 01_prepare               raw CSV -> data/processed/<TARGET>/model.csv (Cu verified = IDW demo)
 ##                 02_load_data             read the processed inputs, scale to km (sourced by all)
 ##                 03_extract_covariates    terrain + Sentinel covariates at localities + grid (terra)
 ##   1_mean        10_idw                   IDW baseline + grid
@@ -36,7 +36,12 @@
 ## Not in the pipeline: R/tools/nested_prefill.R (parallel pre-tuning of the nested-CV cache) and
 ## R/archive/ (cv_sentinel_mean.R, gp_kernelcov_ard.R, spatial_folds.R = the former block CV;
 ## gp_kernelcov_ard.R runs only with RUN_ARD <- TRUE).
-## Outputs: output/results/<stage>/ (CSV, RDS) and output/figures/<stage>/ (PNG), see 00_setup.R.
+## Outputs: output/<TARGET>/results/<stage>/ (CSV, RDS) and output/<TARGET>/figures/<stage>/ (PNG), see 00_setup.R.
+##
+## TARGET (element): TARGET <- "Fe"; source("run_all.R") runs the whole pipeline for iron (Cu default;
+## Cu, Fe, Ca, Ni defined in 00_setup.R). Each target has its own data/processed/<TARGET>/ and
+## output/<TARGET>/ (results, figures, tuning cache). All targets in one go, each in a fresh R process,
+## + the cross-target comparison: source("run_targets.R").
 
 ## Toggles (stages that can be skipped). Each can also be set BEFORE source("run_all.R"), e.g.
 ##   RUN_CONFORMAL <- FALSE; RUN_FIGURES <- FALSE; source("run_all.R")
@@ -57,7 +62,7 @@ if (!file.exists("R/0_data/00_setup.R"))
        "or setwd() to the folder that contains R/ and functions/.")
 
 ## --- package check (fail early with a clear message) -----------------------
-need <- c("gpboost", "FNN", "sf")                     # core pipeline
+need <- c("gpboost", "ranger", "FNN", "sf")           # core pipeline (ranger: random forests, 19c)
 if (RUN_FIGURES)    need <- c(need, "ggplot2", "patchwork")
 if (RUN_COV_MODELS) need <- c(need, "terra")          # raster extraction in 03_extract_covariates
 miss <- need[!vapply(need, requireNamespace, logical(1), quietly = TRUE)]
@@ -108,7 +113,7 @@ if (RUN_COV_MODELS) {
 }
 ## 3  co-located elements
 if (RUN_ELEMENTS)
-  run_step("R/3_elements/30_elements.R",        "30  Cu from co-located elements (CV only)")
+  run_step("R/3_elements/30_elements.R",        tlab("30  Cu from co-located elements (CV only)"))
 ## 4  k-means CV, 5  conformal calibration
 if (RUN_KMEANS_CV)
   run_step("R/4_kmeans_cv/40_kmeans_cv.R",      "40  k-means CV vs random CV")
@@ -126,4 +131,4 @@ cat("\n", strrep("=", 70), "\n",
     sprintf("  PIPELINE COMPLETE in %.1f s. Outputs in %s\n",
             as.numeric(difftime(Sys.time(), t_all, units = "secs")), OUT_DIR),
     strrep("=", 70), "\n", sep = "")
-rm(list = intersect(c(.TOGGLES, ".TOGGLES", "FIX_NU", "GP_APPROX", "GP_NUM_NEIGHBORS"), ls(all.names = TRUE)))   # toggles (and FIX_NU) apply to this run only
+rm(list = intersect(c(.TOGGLES, ".TOGGLES", "FIX_NU", "GP_APPROX", "GP_NUM_NEIGHBORS", "TARGET"), ls(all.names = TRUE)))   # toggles, FIX_NU and TARGET apply to this run only

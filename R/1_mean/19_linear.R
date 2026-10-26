@@ -56,7 +56,7 @@ for (d in DESIGNS) {
     Xtr <- d$X(tr, tr); Xte <- d$X(tr, te)
     g  <- pred_lin(fit_lin(Xtr, tr$y_log10), Xte)                                   # Gaussian
     q  <- lapply(TAU, function(tau) pred_lin_q(fit_lin(Xtr, tr$y_log10, QR_LIK, tau), Xte))   # ALD
-    id <- data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID, observed_ppm = te$cu_ppm)
+    id <- data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID, observed_ppm = te$y_ppm)
     pm <- rbind(pm, cbind(id, predicted_ppm = 10^g$mu))
     pg <- rbind(pg, cbind(id, observed_log10 = te$y_log10,
                           qlo_log10 = g$mu + qnorm(TAU[["lo"]]) * g$sd, qhi_log10 = g$mu + qnorm(TAU[["hi"]]) * g$sd,

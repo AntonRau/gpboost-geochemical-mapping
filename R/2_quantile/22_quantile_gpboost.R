@@ -142,7 +142,7 @@ for (r in reps) {
   qq <- qpred_both(tr, te, cfg_r, r); qlo <- qq$lo; qhi <- qq$hi
   yl <- te$y_log10
   pa <- rbind(pa, data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID,
-              observed_ppm = te$cu_ppm, observed_log10 = yl,
+              observed_ppm = te$y_ppm, observed_log10 = yl,
               qlo_log10 = qlo, qhi_log10 = qhi, method = QUANTILE_METHOD))
   ev <- rbind(ev, data.frame(repeat_id = r,
               pinball_lo  = pinball(yl, qlo,  TAU_LO),

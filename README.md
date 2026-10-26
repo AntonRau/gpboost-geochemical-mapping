@@ -1,6 +1,7 @@
 # Semester Project: Gaussian Process (linear mean) with GPBoost
 
-Spatial prediction of copper (Cu, ppm) in the Golconda quadrangle (Nevada) with a
+Spatial prediction of copper (Cu, ppm) — and with the same pipeline iron (Fe), calcium (Ca) and
+nickel (Ni), one run per element (`TARGET`, see *Several elements*) — in the Golconda quadrangle (Nevada) with a
 Gaussian process regression model — a **Matérn GP on the coordinates plus a linear
 fixed-effects mean** — fitted with [GPBoost](https://github.com/fabsig/GPBoost) in R:
 
@@ -60,6 +61,7 @@ R/
   6_figures/
     60_gp_maps.R               # GP prediction / uncertainty / GP−IDW difference maps
     61_diagnostics.R           # full figure suite (cross-model + per-model + comparison figures)
+    63_compare_targets.R       # all elements side by side -> output/_comparison/
     62_geologic_validation.R   # predicted Cu vs the independent interpretation shapefiles
   tools/
     nested_prefill.R           # optional: fill the nested-CV tuning cache in parallel sessions
@@ -74,16 +76,21 @@ functions/
   covariates.R                 # terrain + Sentinel (+ PCA) covariates: load/merge, standardise, X
   elements.R                   # co-located E-spec elements as features
   cv_folds.R                   # outer folds (random / k-means 10-fold), inner folds + calibration split of the same scheme
-  tuning.R                     # nested CV: booster tuned inside every outer fold; cache in output/nested_tuning/
+  tuning.R                     # nested CV: booster tuned inside every outer fold; cache in output/<TARGET>/nested_tuning/
   rf.R                         # random forests (ranger): tuning, QRF, RF + GP residual kriging
 data/
   raw/                         # raw case-study CSV (source of the target)
-  processed/                   # copper_model.csv, folds, grid, IDW baseline, covariates
-output/                        # generated, git-ignored; sorted by stage (mapping in R/0_data/00_setup.R)
-  results/<stage>/             #   CSV / RDS, e.g. results/1_mean/gp_prediction_grid.csv
-  figures/<stage>/             #   PNG,       e.g. figures/2_quantile/fig_quantile_scorecard_loconly.png
-  nested_tuning/               #   cache of the nested-CV tuning
-run_all.R                      # one entry point that runs the whole pipeline in order
+  processed/                   # shared: localities, grid, IDW demo files, covariates
+    <TARGET>/                  #   per element: model.csv, audit.csv, cv_folds.csv, correlation tables
+output/                        # generated, git-ignored (output_nu12/ etc. under FIX_NU)
+  <TARGET>/                    #   one folder per element: Cu/, Fe/, Ca/, Ni/
+    results/<stage>/           #     CSV / RDS, e.g. Fe/results/1_mean/gp_prediction_grid.csv
+    figures/<stage>/           #     PNG,       e.g. Fe/figures/2_quantile/fig_quantile_scorecard_loconly.png
+    nested_tuning/             #     cache of the nested-CV tuning
+    run_all.log                #     console log (run_targets.R)
+  _comparison/                 #   all elements side by side (63_compare_targets.R)
+run_all.R                      # one entry point that runs the whole pipeline in order (one TARGET)
+run_targets.R                  # run_all.R for several elements (fresh R process each) + 63
 ```
 
 Scripts write and read results only through `out_file("<name>")` and `fig_file("<name>")`;
@@ -95,21 +102,30 @@ the file name decides the stage folder. Files from an older layout are moved aut
 All inputs live in `data/` (see `data/README.md`):
 
 - `data/raw/golconda_espec_locality_25m.csv` — raw E-spec table (956 localities), source of the target.
-- `data/processed/copper_model.csv` — 902 eligible localities, reproduced from raw by `01_prepare.R` and verified bit-for-bit against the demo.
-- `data/processed/cv_folds.csv` — the CV folds of every model (`scheme` = random / kmeans, `rep_id`, `role`), written by `02_load_data.R`.
+- `data/processed/<TARGET>/model.csv` — the eligible localities of the element (`CLUSTER_ID, X, Y, y_ppm, y_log10`;
+  Cu 902, Fe 919, Ca 877, Ni 908), reproduced from raw by `01_prepare.R` (Cu verified bit-for-bit against the
+  demo); `audit.csv` says for all 956 localities why each is kept or dropped. Fe and Ca are reported in
+  percent and converted to ppm (1 % = 10,000 ppm), so `y_log10 = log10(ppm)` for every element.
+- `data/processed/localities.csv` — all 948 localities inside the quadrangle (shared by the elements).
+- `data/processed/<TARGET>/cv_folds.csv` — the CV folds of every model (`scheme` = random / kmeans, `rep_id`,
+  `role`), written by `02_load_data.R`. The folds are drawn once on `localities.csv` and restricted to the
+  element's localities, so a locality is in the same fold for every element.
 - `data/processed/split_membership.csv` — the IDW demo's 20 random 80/20 splits (only for the IDW check in `10_idw.R`).
 - `data/processed/prediction_grid.csv` — the 100 m query grid (with IDW predictions).
 - `data/processed/pooled_metrics.csv` — the IDW baseline metrics.
 - `data/processed/sentinel_indices_at_localities.csv` — optional covariates for `X`.
-- `data/processed/covariate_cu_correlations.csv` — Pearson/Spearman of each terrain + Sentinel
-  covariate vs log10(Cu), written by `03_extract_covariates.R`.
-- `data/processed/element_cu_correlations.csv` — Spearman (+ log-Pearson) of the co-located
-  geochemical elements vs log10(Cu), written by `03_extract_covariates.R`.
+- `data/processed/covariates_at_localities.csv`, `covariates_at_grid.csv` — terrain + Sentinel covariates
+  at all localities / grid cells, extracted once by `03_extract_covariates.R` and re-used by every element
+  (`COV_REEXTRACT <- TRUE` forces a new extraction).
+- `data/processed/<TARGET>/covariate_correlations.csv` — Pearson/Spearman of each terrain + Sentinel
+  covariate vs log10(TARGET), written by `03_extract_covariates.R`.
+- `data/processed/<TARGET>/element_correlations.csv` — Spearman (+ log-Pearson) of the co-located
+  geochemical elements (all but the target) vs log10(TARGET), written by `03_extract_covariates.R`.
 
-Two figures accompany the covariate analysis (in `output/figures/0_data/`, written by `03`):
-`fig_covariate_cu_correlation.png` (terrain + Sentinel vs Cu, Sentinel bands labelled by what they
-measure, not `s2_01..s2_12`) and `fig_cu_predictor_contrast.png` (the strong co-located elements
-V/Ni/Fe/Ag… vs the near-zero terrain/Sentinel covariates, Spearman, one scale).
+Two figures accompany the covariate analysis (in `output/<TARGET>/figures/0_data/`, written by `03`):
+`fig_covariate_correlation.png` (terrain + Sentinel vs the target, Sentinel bands labelled by what they
+measure, not `s2_01..s2_12`) and `fig_predictor_contrast.png` (the co-located elements vs the
+terrain/Sentinel covariates, Spearman, one scale).
 
 Paths resolve relative to the project root, so open the project via its `.Rproj` file
 (RStudio then sets the working directory correctly). The one-time verification in
@@ -124,6 +140,27 @@ posterior mean b(s) is reported as its own term next to them. Written as
 `<model>_shap_importance.csv` (mean |SHAP| per term) and `<model>_shap_values.csv` (per locality);
 `61_diagnostics.R` draws the importance bars (`fig12_gpboost_importance[_cov].png`) and the
 dependence plots (`fig12_gpboost_shap_dependence[_cov].png`, `fig_elements_shap_dependence.png`).
+
+## Several elements (TARGET)
+
+`TARGET` (00_setup.R) picks the modelled element: `Cu` (default), `Fe`, `Ca` or `Ni`. Everything
+target-specific goes to its own folders, `data/processed/<TARGET>/` and `output/<TARGET>/` (results,
+figures, tuning cache), so the elements never overwrite each other. In the co-located elements models
+the target is removed from the features and the other elements (incl. Cu) are used.
+
+```r
+TARGET <- "Fe"; source("run_all.R")             # one element
+source("run_targets.R")                         # Cu, Fe, Ca, Ni one after another + comparison
+TARGETS_RUN <- c("Fe", "Ni"); source("run_targets.R")   # a subset
+```
+
+`run_targets.R` starts every element as a fresh R process (`Rscript`), logs it to
+`output/<TARGET>/run_all.log`, passes on `FIX_NU`, `NUM_TRY_*`, `INNER_K`, `GP_APPROX` and the
+`RUN_*` toggles, and finally runs `R/6_figures/63_compare_targets.R`, which writes
+`output/_comparison/` (pooled RMSE, k-means vs random CV and the quantile scorecard per model and
+element; the figures use errors relative to each element's sd of log10 values).
+A results folder from before this layout (`output/results`, `figures`, `nested_tuning`) is moved
+to `output/Cu/` automatically.
 
 ## Run order
 

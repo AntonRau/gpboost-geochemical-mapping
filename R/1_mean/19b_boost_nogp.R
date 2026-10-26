@@ -51,7 +51,7 @@ for (s in SETS) {
     q  <- pred_qboost_nogp(s$fx, tr, te, cq)
     res <- unlist(lapply(inner_folds(tr, "random"), function(i)                     # out-of-fold residuals
       tr$y_log10[i] - pred_boost_nogp(s$fx, tr[-i, ], tr[i, ], cf)))
-    id <- data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID, observed_ppm = te$cu_ppm)
+    id <- data.frame(repeat_id = r, CLUSTER_ID = te$CLUSTER_ID, observed_ppm = te$y_ppm)
     pm <- rbind(pm, cbind(id, predicted_ppm = 10^mu))
     pq <- rbind(pq, cbind(id, observed_log10 = te$y_log10, qlo_log10 = q$lo, qhi_log10 = q$hi, method = "quantile_loss"))
     pc <- rbind(pc, cbind(id, observed_log10 = te$y_log10,
