@@ -147,10 +147,12 @@ nested_cfg <- function(model, scheme, rep, train_ids, tune_fun) {
   cfg <- tune_fun()
   saveRDS(list(cfg = cfg, train_ids = ids, model = model, scheme = scheme, rep = rep,
                version = NEST_VERSION, time = Sys.time()), f)
-  cat(sprintf("    [nested] %s %s rep %d tuned in %.0fs: nrounds=%s\n", model, scheme, as.integer(rep),
-              as.numeric(difftime(Sys.time(), t0, units = "secs")),
-              paste(if (!is.null(cfg$nrounds)) cfg$nrounds else vapply(cfg, function(z) as.numeric(z$nrounds), 0),
-                    collapse = "/")))
+  info <- if (!is.null(cfg$mean$mtry))                          # random forest (functions/rf.R)
+    sprintf("mtry=%d node=%d (%s)", as.integer(cfg$mean$mtry), as.integer(cfg$mean$min.node.size), cfg$validation)
+  else paste0("nrounds=", paste(if (!is.null(cfg$nrounds)) cfg$nrounds else
+                                  vapply(cfg, function(z) as.numeric(z$nrounds), 0), collapse = "/"))
+  cat(sprintf("    [nested] %s %s rep %d tuned in %.0fs: %s\n", model, scheme, as.integer(rep),
+              as.numeric(difftime(Sys.time(), t0, units = "secs")), info))
   cfg
 }
 

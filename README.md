@@ -43,6 +43,8 @@ R/
     18_gpboost_cov.R           # GPBoost + covariates (FEATURES toggle: all/pca/elevation/coords)
     19_linear.R                # linear models WITHOUT GP (coords trend / + cov / + elements): mean, Gauss + ALD quantiles
     19b_boost_nogp.R           # boosting WITHOUT GP (coords, + cov): mean, quantile-loss boosting, residual conformal
+    19c_rf.R                   # random forest WITHOUT GP and RF + GP (GP on the OOB residuals), coords / + cov / + elements:
+                               #   mean, quantile regression forest / Gauss, residual conformal (nested CV)
   2_quantile/                  # quartiles Q25/Q75 (Results 2)
     20_quantile_gp.R           # ALD quantile GP + Gauss reference (intervals, posterior SE, grids)
     21_quantile_gp_cov.R       # same + covariates
@@ -73,6 +75,7 @@ functions/
   elements.R                   # co-located E-spec elements as features
   cv_folds.R                   # outer folds (random / k-means 10-fold), inner folds + calibration split of the same scheme
   tuning.R                     # nested CV: booster tuned inside every outer fold; cache in output/nested_tuning/
+  rf.R                         # random forests (ranger): tuning, QRF, RF + GP residual kriging
 data/
   raw/                         # raw case-study CSV (source of the target)
   processed/                   # copper_model.csv, folds, grid, IDW baseline, covariates
@@ -138,7 +141,7 @@ the project root, e.g. `source("R/2_quantile/20_quantile_gp.R")`; each one re-so
 `RUN_FAMILIES <- "gpboost"` for `50_quantile_uacqr.R` or `GEO_SURFACE <- "gp"` for
 `62_geologic_validation.R`.
 
-Requires `gpboost` (`install.packages("gpboost")`); `01_prepare.R` and the grid need `sf`,
+Requires `gpboost` and `ranger` (`install.packages(c("gpboost", "ranger"))`); `01_prepare.R` and the grid need `sf`,
 the figures need `ggplot2` + `patchwork`, and `03_extract_covariates.R` needs `terra`. CRS
 is EPSG:26911 (NAD83 / UTM 11N), coordinates scaled to km inside the code for
 better-conditioned range parameters.

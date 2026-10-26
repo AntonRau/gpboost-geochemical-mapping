@@ -10,6 +10,9 @@
 ##   Linear (coords) / Linear + cov / Linear + elements: linear models WITHOUT GP (= 19, fit_lin).
 ##   Boosting (coords) / Boosting + cov: trees WITHOUT GP on the features of GPBoost / GPBoost + cov
 ##     (= 19b), nested like GPBoost; quantiles by quantile-loss boosting and residual conformal.
+##   RF / RF + GP (coords, + cov, + elements): random forest without GP and with a GP on its out-of-bag
+##     residuals (= 19c, functions/rf.R), nested (OOB tuning in random folds, inner k-means folds in
+##     k-means folds); quantiles by QRF / Gauss (RF + GP) and residual conformal.
 ## KM_ONLY (regex, set before source(), e.g. KM_ONLY <- "^(Quantile )?[Ll]inear"): refit only the models whose name
 ## matches and merge their rows into the existing kmeans_cv_*metrics.csv (all other rows kept).
 ##   GPBoost / GPBoost + cov / boosted element models: NESTED CV (functions/tuning.R). In every
@@ -35,6 +38,7 @@ source("functions/idw.R")
 source("functions/covariates.R")
 source("functions/elements.R")
 source("functions/tuning.R")
+source("functions/rf.R")
 
 IDW_K <- 12L; IDW_POWER <- 2           # = 10_idw.R (demo policy)
 feat <- function(df) as.matrix(df[, c("X_km", "Y_km")])
@@ -176,6 +180,14 @@ FX_NOGP <- list(coords = nogp_features("coords"),
 cfg_bng  <- function(key) function(tr) fold_cfg(paste0("boost_", key), tr,
   function() tune_boost_nogp(FX_NOGP[[key]], tr, folds = ifolds(tr)))
 pred_bng <- function(key) function(tr, te, cfg = cfg_bng(key)(tr)) 10^pred_boost_nogp(FX_NOGP[[key]], tr, te, cfg)
+## random forests WITHOUT / WITH GP (= 19c): one nested tuning per fold (cache rf_<key>, shared with 19c)
+FX_RF <- list(coords = rf_features("coords"),
+              cov    = rf_features("cov", CFG_GPB_COV$features, CFG_GPB_COV$n_pc))
+if (have_el) FX_RF$elements <- rf_features("elements", el = EL)
+cfg_rf     <- function(key) function(tr) fold_cfg(paste0("rf_", key), tr,
+  function() tune_rf(FX_RF[[key]], tr, RF_TAU, folds = ifolds(tr)))    # random: OOB; k-means: inner k-means folds
+pred_rf_k   <- function(key) function(tr, te, cfg = cfg_rf(key)(tr)) 10^pred_rf(FX_RF[[key]], tr, te, cfg)
+pred_rfgp_k <- function(key) function(tr, te, cfg = cfg_rf(key)(tr)) 10^pred_rfgp(FX_RF[[key]], tr, te, cfg)
 ## main-pipeline held-out predictions, for the consistency check at the end
 MODELS <- list(
   list(name = "GP",              dat = model, fn = pred_gp,      main = "gp_random_heldout_predictions.csv"),
@@ -183,18 +195,24 @@ MODELS <- list(
   list(name = "IDW",             dat = model, fn = pred_idw,     main = "idw_random_heldout_predictions.csv"),
   list(name = "GPBoost",         dat = model, fn = pred_gpboost, main = "gpboost_heldout_predictions.csv"),
   list(name = "Linear (coords)", dat = model, fn = pred_lin_x(XD_trend), main = "linear_heldout_predictions.csv"),
-  list(name = "Boosting (coords, no GP)", dat = model, fn = pred_bng("coords"), main = "boost_heldout_predictions.csv"))
+  list(name = "Boosting (coords, no GP)", dat = model, fn = pred_bng("coords"), main = "boost_heldout_predictions.csv"),
+  list(name = "RF (coords, no GP)", dat = model, fn = pred_rf_k("coords"),   main = "rf_heldout_predictions.csv"),
+  list(name = "RF + GP (coords)",   dat = model, fn = pred_rfgp_k("coords"), main = "rfgp_heldout_predictions.csv"))
 if (!is.null(FIX_NU)) MODELS <- Filter(function(m) m$name != "GP (est. shape)", MODELS)   # nu fixed: = "GP"
 if (have_cov) MODELS <- c(MODELS, list(
   list(name = "GP + cov",      dat = mc, fn = pred_gp_cov,      main = "gp_cov_heldout_predictions.csv"),
   list(name = "GPBoost + cov", dat = mc, fn = pred_gpboost_cov, main = "gpboost_cov_heldout_predictions.csv"),
   list(name = "Linear + cov",  dat = mc, fn = pred_lin_x(XD_cov), main = "linear_cov_heldout_predictions.csv"),
-  list(name = "Boosting + cov (no GP)", dat = mc, fn = pred_bng("cov"), main = "boost_cov_heldout_predictions.csv")))
+  list(name = "Boosting + cov (no GP)", dat = mc, fn = pred_bng("cov"), main = "boost_cov_heldout_predictions.csv"),
+  list(name = "RF + cov (no GP)", dat = mc, fn = pred_rf_k("cov"),   main = "rf_cov_heldout_predictions.csv"),
+  list(name = "RF + GP + cov",    dat = mc, fn = pred_rfgp_k("cov"), main = "rfgp_cov_heldout_predictions.csv")))
 if (have_el) MODELS <- c(MODELS, list(
   list(name = "GP + elements (linear)",      dat = mel, fn = pred_gplin_el,   main = "elements_gplin_heldout_predictions.csv"),
   list(name = "Boosting + elements (no GP)", dat = mel, fn = pred_boost_el,   main = "elements_boost_heldout_predictions.csv"),
   list(name = "GPBoost + elements",          dat = mel, fn = pred_gpboost_el, main = "elements_gpboost_heldout_predictions.csv"),
-  list(name = "Linear + elements",           dat = mel, fn = pred_lin_x(XD_el), main = "elements_linear_heldout_predictions.csv")))
+  list(name = "Linear + elements",           dat = mel, fn = pred_lin_x(XD_el), main = "elements_linear_heldout_predictions.csv"),
+  list(name = "RF + elements (no GP)",       dat = mel, fn = pred_rf_k("elements"),   main = "elements_rf_heldout_predictions.csv"),
+  list(name = "RF + GP + elements",          dat = mel, fn = pred_rfgp_k("elements"), main = "elements_rfgp_heldout_predictions.csv")))
 if (have_el && have_krig) MODELS <- c(MODELS, list(
   list(name = "Boosting + elements + kriged Cu", dat = mel, fn = pred_krig_el, main = "elements_krig_heldout_predictions.csv")))
 if (!is.null(KM_ONLY)) MODELS <- Filter(function(m) grepl(KM_ONLY, m$name), MODELS)
@@ -287,8 +305,10 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {
     ggsave(fig_file(file), p, width = 8.5, height = 4.8, dpi = 150)
     cat(file, "written\n")
   }
-  LOC_M <- c("GP", "GP (est. shape)", "IDW", "GPBoost", "Linear (coords)", "Boosting (coords, no GP)")   # coordinates only
-  COV_M <- c("GP + cov", "GPBoost + cov", "Linear + cov", "Boosting + cov (no GP)")  # terrain + Sentinel
+  LOC_M <- c("GP", "GP (est. shape)", "IDW", "GPBoost", "Linear (coords)", "Boosting (coords, no GP)",
+             "RF (coords, no GP)", "RF + GP (coords)")                                           # coordinates only
+  COV_M <- c("GP + cov", "GPBoost + cov", "Linear + cov", "Boosting + cov (no GP)",
+             "RF + cov (no GP)", "RF + GP + cov")                                                # terrain + Sentinel
   metric_bar("rmse_log10", "Random vs. k-means CV (RMSE) -- location-only models",
              "Pooled RMSE (log10, lower is better)", "fig_kmeans_cv_rmse_loconly.png", LOC_M)
   metric_bar("mae_log10",  "Random vs. k-means CV (MAE) -- location-only models",
@@ -301,6 +321,7 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {
   }
 
   EL_M <- c("GP", "GP + elements (linear)", "Boosting + elements (no GP)", "GPBoost + elements", "Linear + elements",
+            "RF + elements (no GP)", "RF + GP + elements",
             if (RUN_KRIG) "Boosting + elements + kriged Cu")
   if (any(EL_M[-1] %in% res$model)) {
     metric_bar("rmse_log10", "Random vs. k-means CV (RMSE) -- elements (GP = coords only)",
@@ -428,19 +449,29 @@ if (RUN_QUANTILE) {
   q_qbng <- function(key) function(tr, te) {
     cq <- fold_cfg(paste0("qboost_", key, "_q"), tr, function() tune_qboost_nogp(FX_NOGP[[key]], tr, TAU_Q, folds = ifolds(tr)))
     pred_qboost_nogp(FX_NOGP[[key]], tr, te, cq) }
+  ## random forests (= 19c): QRF (config per tau), RF + GP Gauss quantiles, conformal for both
+  q_qrf    <- function(key) function(tr, te) pred_qrf(FX_RF[[key]], tr, te, cfg_rf(key)(tr), TAU_Q)
+  q_rfgp_g <- function(key) function(tr, te) { g <- pred_rfgp(FX_RF[[key]], tr, te, cfg_rf(key)(tr), var = TRUE)
+    gq(g$mu, g$sd) }
+  rf_q <- function(key, lab, labgp, grp, dat) list(
+    list(name = paste(lab, "(QRF)"),         grp = grp, dat = dat, fn = q_qrf(key)),
+    list(name = paste(lab, "(conformal)"),   grp = grp, dat = dat, fn = q_conf(pred_rf_k(key), cfg_rf(key))),
+    list(name = paste(labgp, "(Gauss)"),     grp = grp, dat = dat, fn = q_rfgp_g(key)),
+    list(name = paste(labgp, "(conformal)"), grp = grp, dat = dat, fn = q_conf(pred_rfgp_k(key), cfg_rf(key))))
   ## linear models WITHOUT GP (= 19): ALD linear quantile regression and Gauss quantiles
   q_lin_ald <- function(Xf) function(tr, te) { xs <- Xf(tr, te)
     lapply(TAU_Q, function(tau) pred_lin_q(fit_lin(xs$tr, tr$y_log10, QR_LIK, tau), xs$te)) }
   q_lin_g   <- function(Xf) function(tr, te) { xs <- Xf(tr, te)
     p <- pred_lin(fit_lin(xs$tr, tr$y_log10), xs$te); gq(p$mu, p$sd) }
-  QMODELS <- list(
+  QMODELS <- c(list(
     list(name = "Quantile linear (ALD)", grp = "loc", dat = model, fn = q_lin_ald(XD_trend)),
     list(name = "Linear (Gauss)",        grp = "loc", dat = model, fn = q_lin_g(XD_trend)),
     list(name = "Boosting (quantile loss)", grp = "loc", dat = model, fn = q_qbng("coords")),
     list(name = "Boosting (conformal)",     grp = "loc", dat = model, fn = q_conf(pred_bng("coords"), cfg_bng("coords"))),
     list(name = "Quantile GP (ALD)", grp = "loc", dat = model, fn = q_ald(X_int)),
     list(name = "GP (Gauss)",        grp = "loc", dat = model, fn = q_gpg(X_int)),
-    list(name = "GPBoost (Gauss)",   grp = "loc", dat = model, fn = q_gpb))
+    list(name = "GPBoost (Gauss)",   grp = "loc", dat = model, fn = q_gpb)),
+    rf_q("coords", "RF", "RF + GP", "loc", model))
   if (have_cov) QMODELS <- c(QMODELS, list(
     list(name = "Quantile GP + cov (ALD)", grp = "cov", dat = mc, fn = q_ald(X_cov)),
     list(name = "GP + cov (Gauss)",        grp = "cov", dat = mc, fn = q_gpg(X_cov)),
@@ -448,7 +479,8 @@ if (RUN_QUANTILE) {
     list(name = "Quantile linear + cov (ALD)", grp = "cov", dat = mc, fn = q_lin_ald(XD_cov)),
     list(name = "Linear + cov (Gauss)",        grp = "cov", dat = mc, fn = q_lin_g(XD_cov)),
     list(name = "Boosting + cov (quantile loss)", grp = "cov", dat = mc, fn = q_qbng("cov")),
-    list(name = "Boosting + cov (conformal)",     grp = "cov", dat = mc, fn = q_conf(pred_bng("cov"), cfg_bng("cov")))))
+    list(name = "Boosting + cov (conformal)",     grp = "cov", dat = mc, fn = q_conf(pred_bng("cov"), cfg_bng("cov")))),
+    rf_q("cov", "RF + cov", "RF + GP + cov", "cov", mc))
 
   ## ---- co-located elements (= the quantile section of 30) ------------------------
   ## conformal: out-of-fold residuals from inner folds of the TRAINING fold, SAME scheme as the
@@ -474,7 +506,8 @@ if (RUN_QUANTILE) {
       list(name = "Boosting + elements (conformal)",     grp = "el", dat = mel, fn = q_conf(pred_boost_el, cfg_bst_el)),
       list(name = "GPBoost + elements (conformal)",      grp = "el", dat = mel, fn = q_conf(pred_gpboost_el, cfg_gpb_el)),
       list(name = "Quantile linear + elements (ALD)",    grp = "el", dat = mel, fn = q_lin_ald(XD_el)),
-      list(name = "Linear + elements (Gauss)",           grp = "el", dat = mel, fn = q_lin_g(XD_el))))
+      list(name = "Linear + elements (Gauss)",           grp = "el", dat = mel, fn = q_lin_g(XD_el))),
+      rf_q("elements", "RF + elements", "RF + GP + elements", "el", mel))
   }
   if (!is.null(KM_ONLY)) QMODELS <- Filter(function(m) grepl(KM_ONLY, m$name), QMODELS)
 

@@ -23,6 +23,8 @@
 ##                                          mean, Gauss quantiles and ALD linear quantile regression
 ##                 19b_boost_nogp           boosting WITHOUT GP (coords, + cov): mean, quantile-loss
 ##                                          boosting, residual conformal (nested CV)
+##                 19c_rf                   random forest WITHOUT GP and RF + GP (residual kriging)
+##                                          (coords, + cov, + elements): mean, QRF / Gauss, conformal
 ##   2_quantile    20_quantile_gp / 21_quantile_gp_cov          ALD quantile GP (+ Gauss reference)
 ##                 22_quantile_gpboost / 23_quantile_gpboost_cov quantile GPBoost (Gaussian quantiles)
 ##   3_elements    30_elements              Cu from co-located E-spec elements (CV only, no map)
@@ -96,6 +98,7 @@ if (RUN_COV_MODELS) {
 }
 run_step("R/1_mean/19_linear.R",                "19  Linear models without GP (mean + quantile)")
 run_step("R/1_mean/19b_boost_nogp.R",           "19b Boosting without GP (coords, + cov): mean + quantile")
+run_step("R/1_mean/19c_rf.R",                   "19c Random forest without / with GP: mean + quantile")
 ## 2  quantile prediction
 run_step("R/2_quantile/20_quantile_gp.R",       "20  Quantile GP (ALD) + Gauss reference")
 run_step("R/2_quantile/22_quantile_gpboost.R",  "22  Quantile GPBoost")

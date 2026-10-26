@@ -23,7 +23,8 @@ if (!exists("DO_RANDOM"))       DO_RANDOM  <- TRUE
 if (!exists("DO_KMEANS"))       DO_KMEANS  <- TRUE
 ## models with a tuned booster; order = queue order (GP models first: they are the slow ones)
 if (!exists("PREFILL_MODELS"))  PREFILL_MODELS  <- c("gpboost_cov", "gpboost_elements", "gpboost", "boost_elements",
-                                                     "boost_coords", "boost_cov")   # boost_*: no GP (19b / 30 / 40)
+                                                     "boost_coords", "boost_cov",   # boost_*: no GP (19b / 30 / 40)
+                                                     "rf_coords", "rf_cov", "rf_elements")   # rf_*: 19c / 40
 if (!exists("PREFILL_REVERSE")) PREFILL_REVERSE <- FALSE   # TRUE: folds of each model from the last rep down
 
 source("R/0_data/02_load_data.R")
@@ -31,6 +32,7 @@ source("functions/gp_helpers.R")
 source("functions/covariates.R")
 source("functions/elements.R")
 source("functions/tuning.R")
+source("functions/rf.R")
 
 ## ---- the GP covariance type / FEATURES each model's scripts use (from the saved configs) ----
 FB  <- list(gp_cov = "matern", features = "pca", n_pc = 3L)
@@ -40,9 +42,12 @@ CF  <- list(gpboost          = load_gpb_config("gpboost",          FB),
 mc  <- if (file.exists(file.path(PROC_DIR, "covariates_at_localities.csv"))) add_cov_localities(model) else NULL
 EL  <- if (file.exists(RAW_CSV)) elements_data(model) else NULL
 DAT <- list(gpboost = model, gpboost_cov = mc, gpboost_elements = EL$me, boost_elements = EL$me,
-            boost_coords = model, boost_cov = mc)
+            boost_coords = model, boost_cov = mc, rf_coords = model, rf_cov = mc, rf_elements = EL$me)
 FX_NOGP <- list(coords = nogp_features("coords"),
                 cov    = nogp_features("cov", CF$gpboost_cov$features, CF$gpboost_cov$n_pc))
+FX_RF <- list(coords = rf_features("coords"),
+              cov    = rf_features("cov", CF$gpboost_cov$features, CF$gpboost_cov$n_pc),
+              elements = if (!is.null(EL)) rf_features("elements", el = EL))
 qname <- function(m) paste0(sub("^boost_", "qboost_", m), "_q")      # quantile-loss cache of a boost_* model
 
 ## ---- outer folds: random 10-fold (as 15/18/30) and k-means 10-fold (as 40), functions/cv_folds.R ----
@@ -98,7 +103,10 @@ run_job <- function(j) {
                                            gp_cov = CF$gpboost_elements$gp_cov, folds = fl),
     boost_elements   = function() tune_gpb(EL$ftree(tr), tr$y_log10, folds = fl),
     boost_coords     = function() tune_boost_nogp(FX_NOGP$coords, tr, folds = fl),
-    boost_cov        = function() tune_boost_nogp(FX_NOGP$cov,    tr, folds = fl))
+    boost_cov        = function() tune_boost_nogp(FX_NOGP$cov,    tr, folds = fl),
+    rf_coords        = function() tune_rf(FX_RF$coords,   tr, RF_TAU, folds = fl),    # mean + QRF configs in one
+    rf_cov           = function() tune_rf(FX_RF$cov,      tr, RF_TAU, folds = fl),
+    rf_elements      = function() tune_rf(FX_RF$elements, tr, RF_TAU, folds = fl))
   cf <- nested_cfg(j$model, j$scheme, j$rep, tr$CLUSTER_ID, tune)
   if (isTRUE(j$qboost)) {                               # quantile-loss boosting (19b / 30 / 40): own tuning per tau
     taus <- c(lo = 0.25, hi = 0.75)
@@ -107,8 +115,10 @@ run_job <- function(j) {
       boost_coords   = function() tune_qboost_nogp(FX_NOGP$coords, tr, taus, folds = fl),
       boost_cov      = function() tune_qboost_nogp(FX_NOGP$cov,    tr, taus, folds = fl)))
   }
-  line <- sprintf("%s  %-16s %-7s rep %2d  nrounds=%s  (%.0f s)", format(Sys.time(), "%H:%M:%S"),
-                  j$model, j$scheme, as.integer(j$rep), paste(cf$nrounds, collapse = "/"),
+  line <- sprintf("%s  %-16s %-7s rep %2d  %s  (%.0f s)", format(Sys.time(), "%H:%M:%S"),
+                  j$model, j$scheme, as.integer(j$rep),
+                  if (startsWith(j$model, "rf_")) sprintf("mtry=%d node=%d", as.integer(cf$mean$mtry), as.integer(cf$mean$min.node.size))
+                  else paste0("nrounds=", paste(cf$nrounds, collapse = "/")),
                   as.numeric(difftime(Sys.time(), t0, units = "secs")))
   cat(line, "\n", file = file.path(NEST_DIR, "_prefill_progress.log"), append = TRUE)
   line
@@ -124,10 +134,10 @@ parallel::clusterEvalQ(cl, {
   setwd(proj)
   suppressMessages({ source("R/0_data/02_load_data.R"); source("functions/gp_helpers.R")
                      source("functions/covariates.R"); source("functions/elements.R") })
-  TUNE_THREADS <- 1L
-  source("functions/tuning.R")
+  TUNE_THREADS <- 1L; RF_THREADS <- 1L
+  source("functions/tuning.R"); source("functions/rf.R")
   NULL })
-parallel::clusterExport(cl, c("DAT", "CF", "EL", "FX_NOGP", "qname", "run_job"))
+parallel::clusterExport(cl, c("DAT", "CF", "EL", "FX_NOGP", "FX_RF", "qname", "run_job"))
 t_all <- Sys.time()
 res <- tryCatch(parallel::parLapplyLB(cl, JOBS, function(j)
   tryCatch(run_job(j), error = function(e) paste("FAILED", j$model, j$scheme, j$rep, conditionMessage(e)))),

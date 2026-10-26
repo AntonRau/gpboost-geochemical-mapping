@@ -68,7 +68,7 @@ RES_GROUPS <- c(
   "2_quantile"   = "^quantile_",
   "4_kmeans_cv"  = "^kmeans_cv_",
   "x_old_spatial_cv" = "^spatial_cv_",           # results of the former block CV (superseded)
-  "1_mean"       = "^(gp_|idw_|gpboost_|linear_|boost_|model_shape_sources)")
+  "1_mean"       = "^(gp_|idw_|gpboost_|linear_|boost_|rf_|rfgp_|model_shape_sources)")
 FIG_GROUPS <- c(
   "0_data"       = "^fig0[123]_|^fig_covariate_cu|^fig_cu_predictor",
   "5_conformal"  = "^fig11_quantile_surfaces_uacqr",
