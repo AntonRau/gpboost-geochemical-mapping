@@ -47,10 +47,10 @@ ctx_all <- feat_ctx(mc)
 
 ## ---- tune the booster -----------------------------------------------------
 param_grid <- PARAM_GRID                          # functions/tuning.R
-NUM_TRY <- 25L                                    # full-data fit only
+NUM_TRY <- NUM_TRY_NESTED                         # random-search budget (functions/tuning.R), full-data fit
 
 ## REUSE_FULL_TUNING = TRUE: re-use the saved full-data config (same GP_COV / FEATURES / N_PC) instead
-## of the 25-combo search on all localities. That config only drives the full-data fit (grid, feature
+## of the NUM_TRY-combo search on all localities. That config only drives the full-data fit (grid, feature
 ## importance); the CV scores use the nested per-fold configs and are not affected.
 if (!exists("REUSE_FULL_TUNING")) REUSE_FULL_TUNING <- TRUE
 best_params  <- list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L, min_data_in_leaf = 20L)
@@ -58,7 +58,8 @@ best_nrounds <- 50L
 f_cfg <- out_file("gpboost_cov_config.rds")
 old_cfg <- if (REUSE_FULL_TUNING && file.exists(f_cfg)) readRDS(f_cfg) else NULL
 reuse <- !is.null(old_cfg) && identical(old_cfg$gp_cov, GP_COV) &&
-         identical(old_cfg$features, FEATURES) && identical(as.integer(old_cfg$n_pc), as.integer(N_PC))
+         identical(old_cfg$features, FEATURES) && identical(as.integer(old_cfg$n_pc), as.integer(N_PC)) &&
+         identical(old_cfg$tune_tag, TUNE_TAG)
 if (reuse) {
   cat("Re-using the saved full-data config (REUSE_FULL_TUNING = TRUE):", f_cfg, "\n")
   tune <- structure("reused", class = "try-error")

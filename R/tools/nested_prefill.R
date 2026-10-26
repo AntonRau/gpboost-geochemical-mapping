@@ -107,7 +107,7 @@ run_job <- function(j) {
 dir.create(NEST_DIR, showWarnings = FALSE, recursive = TRUE)
 cl <- parallel::makeCluster(N_WORKERS)
 proj <- getwd()
-parallel::clusterExport(cl, c("proj", "FIX_NU"))   # FIX_NU: same nu + output folder as this session
+parallel::clusterExport(cl, c("proj", "FIX_NU", "INNER_K", "NUM_TRY_NESTED", "NUM_TRY_QGPB"))   # same nu (+ output folder), inner folds and search budget as this session
 parallel::clusterEvalQ(cl, {
   Sys.setenv(OMP_NUM_THREADS = "1")                     # before gpboost loads: one thread per worker
   setwd(proj)

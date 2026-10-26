@@ -29,10 +29,16 @@ PARAM_GRID <- list(
   min_data_in_leaf = c(10L, 20L, 50L),
   lambda_l2        = c(0, 1, 10),
   bagging_fraction = c(0.7, 1.0))
-NUM_TRY_NESTED <- 10L          # random-search combinations per inner tuning
-if (!exists("NUM_TRY_QGPB")) NUM_TRY_QGPB <- NUM_TRY_NESTED   # same for the ALD quantile GPBoost (slow: Laplace
-                               #   approximation in every boosting round) -- lower it before source() to save time
-NEST_VERSION   <- "cv10-same-scheme"   # fold design of the cache (old caches are re-tuned)
+## Search budget = random-search combinations per tuning (of the 3^5 * 2 = 486 in PARAM_GRID), used by
+## EVERY tuning: nested per-fold (mean + quantile models) and the full-data fits of 15 / 18 / 30.
+## Set before source() to change it, e.g. NUM_TRY_NESTED <- 100L (default) or NUM_TRY_QGPB <- 20L.
+if (!exists("NUM_TRY_NESTED")) NUM_TRY_NESTED <- 100L
+if (!exists("NUM_TRY_QGPB"))   NUM_TRY_QGPB   <- NUM_TRY_NESTED   # ALD quantile GPBoost (slow: Laplace
+                               #   approximation in every boosting round) -- the expensive part of the pipeline
+## the cache and the saved full-data configs remember the fold design AND the budget they were tuned
+## with; a change of INNER_K, NUM_TRY_NESTED or NUM_TRY_QGPB re-tunes automatically
+TUNE_TAG     <- sprintf("k%d-try%d-q%d", INNER_K, NUM_TRY_NESTED, NUM_TRY_QGPB)
+NEST_VERSION <- paste0("same-scheme-", TUNE_TAG)
 NEST_DIR       <- file.path(OUT_DIR, "nested_tuning")
 if (!exists("NESTED_RETUNE")) NESTED_RETUNE <- FALSE
 if (!exists("TUNE_THREADS"))  TUNE_THREADS  <- NULL   # NULL = GPBoost default (all cores); 1 in the parallel prefill workers

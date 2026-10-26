@@ -27,9 +27,9 @@ make_gpm <- function(coords) make_gpb_gpm(coords, GP_COV)
 
 ## ---- tune the booster -----------------------------------------------------
 param_grid <- PARAM_GRID                          # functions/tuning.R
-NUM_TRY <- 25L                                    # random-search budget (combos), full-data fit only
+NUM_TRY <- NUM_TRY_NESTED                         # random-search budget (functions/tuning.R), full-data fit
 
-## REUSE_FULL_TUNING = TRUE: re-use the saved full-data config (same GP_COV) instead of the 25-combo
+## REUSE_FULL_TUNING = TRUE: re-use the saved full-data config (same GP_COV) instead of the NUM_TRY-combo
 ## search on all localities. That config only drives the full-data fit (grid, feature importance);
 ## the CV scores use the nested per-fold configs and are not affected.
 if (!exists("REUSE_FULL_TUNING")) REUSE_FULL_TUNING <- TRUE
@@ -38,7 +38,7 @@ best_params <- list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L,
 best_nrounds <- 50L
 f_cfg <- out_file("gpboost_config.rds")
 old_cfg <- if (REUSE_FULL_TUNING && file.exists(f_cfg)) readRDS(f_cfg) else NULL
-if (!is.null(old_cfg) && identical(old_cfg$gp_cov, GP_COV)) {
+if (!is.null(old_cfg) && identical(old_cfg$gp_cov, GP_COV) && identical(old_cfg$tune_tag, TUNE_TAG)) {
   cat("Re-using the saved full-data config (REUSE_FULL_TUNING = TRUE):", f_cfg, "\n")
   tune <- structure("reused", class = "try-error")
   best_params  <- old_cfg$params[setdiff(names(old_cfg$params), "verbose")]

@@ -18,7 +18,7 @@
 ## Needs columns CLUSTER_ID, X_km, Y_km and SEED (00_setup.R).
 
 CV_K     <- 10L     # outer folds (both schemes)
-INNER_K  <- 10L     # inner folds (same scheme as the outer fold)
+if (!exists("INNER_K")) INNER_K <- 10L   # inner folds (same scheme as the outer fold); set before source() to change
 CAL_FRAC <- 0.25    # share of a training fold used for conformal calibration
 KM_NSTART <- 50L    # k-means restarts (stable clusters)
 

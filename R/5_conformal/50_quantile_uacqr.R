@@ -286,7 +286,7 @@ run_job <- function(i) {
   list(P = if (inherits(r, "failed")) NULL else r, log = SHAPE_LOG, msg = msg)
 }
 settings_id <- function() { f <- tempfile(); writeLines(c(QR_LIK, QGB_SHAPE, QGB_SNAP_NU, NU_RANGE, "qgpb-tuned",
-  NUM_TRY_NESTED, unlist(PARAM_GRID), CAL_FRAC, INNER_K, CV_K, "kmeans",
+  NUM_TRY_NESTED, NUM_TRY_QGPB, unlist(PARAM_GRID), CAL_FRAC, INNER_K, CV_K, "kmeans",
   TAU_LO, TAU_HI, Q_RANDOM_REPS), f); substr(unname(tools::md5sum(f)), 1, 8) }
 JOB_DIR <- file.path(dirname(out_file("quantile_gp_uacqr_metrics.csv")), paste0("_jobs_", settings_id()))
 dir.create(JOB_DIR, showWarnings = FALSE, recursive = TRUE)

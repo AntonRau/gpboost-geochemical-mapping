@@ -101,7 +101,8 @@ make_gpb_gpm <- function(coords, gp_cov = "matern", shape = MATERN_SHAPE) {
 ## Persist / reload the configuration a GPBoost script actually used (tuned params, nrounds,
 ## GP covariance, feature set), so 40_kmeans_cv.R re-scores EXACTLY the main-pipeline model.
 save_gpb_config <- function(name, ...) {
-  saveRDS(list(...), out_file(paste0(name, "_config.rds")))
+  saveRDS(c(list(...), list(tune_tag = if (exists("TUNE_TAG")) TUNE_TAG else NA_character_)),
+          out_file(paste0(name, "_config.rds")))
 }
 load_gpb_config <- function(name, default) {
   f <- out_file(paste0(name, "_config.rds"))

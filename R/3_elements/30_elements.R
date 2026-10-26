@@ -45,7 +45,7 @@ source("functions/elements.R")
 source("functions/tuning.R")
 
 GP_COV  <- "matern"     # fixed nu = 3/2 (stable; matern_estimate_shape gave silent NaNs in CV)
-NUM_TRY <- 25L
+NUM_TRY <- NUM_TRY_NESTED   # random-search budget (functions/tuning.R), full-data fits
 FIG <- file.path(OUT_DIR, "figures"); dir.create(FIG, showWarnings = FALSE, recursive = TRUE)
 
 ## ---- elements at the modelled localities (functions/elements.R, shared with 40) ----
@@ -79,14 +79,14 @@ tune_one <- function(with_gp, X = ftree(me)) {
               paste(sprintf("%s=%s", names(out$params), unlist(out$params)), collapse = ", ")))
   out
 }
-## REUSE_FULL_TUNING = TRUE: re-use the saved full-data configs instead of the 25-combo searches on all
+## REUSE_FULL_TUNING = TRUE: re-use the saved full-data configs instead of the NUM_TRY-combo searches on all
 ## localities. They only drive the full-data fits (feature importance); the CV scores use the nested
 ## per-fold configs and are not affected.
 if (!exists("REUSE_FULL_TUNING")) REUSE_FULL_TUNING <- TRUE
 reuse_cfg <- function(name, with_gp) {
   f <- out_file(paste0(name, "_config.rds"))
   z <- if (REUSE_FULL_TUNING && file.exists(f)) readRDS(f) else NULL
-  if (!is.null(z) && !is.null(z$params) && !is.null(z$nrounds) &&
+  if (!is.null(z) && !is.null(z$params) && !is.null(z$nrounds) && identical(z$tune_tag, TUNE_TAG) &&
       (!with_gp || identical(z$gp_cov, GP_COV))) {
     cat("Re-using the saved full-data config (REUSE_FULL_TUNING = TRUE):", f, "\n")
     return(list(params = z$params, nrounds = z$nrounds))
