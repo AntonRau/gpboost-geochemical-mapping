@@ -165,3 +165,49 @@ gp_approx_args <- function() if (!exists("GP_APPROX") || identical(GP_APPROX, "n
 .with_gp_approx <- function(a) if (!is.null(a$gp_coords) && is.null(a$gp_approx)) c(a, gp_approx_args()) else a
 fitGPModel <- function(...) do.call(gpboost::fitGPModel, .with_gp_approx(list(...)))
 GPModel    <- function(...) do.call(gpboost::GPModel,    .with_gp_approx(list(...)))
+
+## ---- SHAP values (TreeSHAP) for a GPBoost / boosting model --------------------------------------
+## Replaces the split-gain importance. For locality i the TREE part of the prediction splits exactly:
+##   F(x_i) = baseline + sum_j phi_ij        phi_ij = SHAP value of feature j, in log10 Cu units
+## (TreeSHAP of LightGBM: predict(..., predcontrib = TRUE); the GP is ignored there). GPBoost adds the
+## GP posterior mean b(s_i) on top, latent mean = F(x_i) + b(s_i); b is returned as its own term
+## "GP b(s)" so trees and GP are compared on the same scale (both compete for the spatial signal).
+## X: feature matrix with column names; coords: GP coordinates (NULL for boosting without a GP).
+SHAP_GP <- "GP b(s)"
+shap_gpb <- function(bst, X, coords = NULL) {
+  phi <- predict(bst, data = X, predcontrib = TRUE)
+  if (!is.matrix(phi)) phi <- matrix(phi, nrow = nrow(X), byrow = TRUE)
+  p <- ncol(X); stopifnot(ncol(phi) == p + 1)
+  colnames(phi) <- c(colnames(X), "baseline")
+  gp <- NULL
+  if (!is.null(coords)) {
+    pr  <- predict(bst, data = X, gp_coords_pred = coords, pred_latent = TRUE)
+    gp  <- as.numeric(pr$random_effect_mean)
+    gap <- max(abs(rowSums(phi) - as.numeric(pr$fixed_effect)))
+    if (gap > 1e-6) warning(sprintf("shap_gpb: trees != baseline + sum(SHAP) (max gap %.2g)", gap))
+  }
+  list(phi = phi[, seq_len(p), drop = FALSE], base = phi[, p + 1], gp = gp, X = X)
+}
+## global importance = mean |SHAP| per term (average shift of the prediction it causes, log10 Cu)
+shap_importance <- function(s) {
+  a <- colMeans(abs(s$phi), na.rm = TRUE)
+  d <- data.frame(Feature = names(a), term = "trees", mean_abs_shap = unname(a), mean_shap = unname(colMeans(s$phi)))
+  if (!is.null(s$gp))
+    d <- rbind(d, data.frame(Feature = SHAP_GP, term = "GP", mean_abs_shap = mean(abs(s$gp)), mean_shap = mean(s$gp)))
+  d$share_pct <- 100 * d$mean_abs_shap / sum(d$mean_abs_shap)
+  d[order(-d$mean_abs_shap), ]
+}
+## <stem>_shap_importance.csv  Feature, term (trees / GP), mean_abs_shap, mean_shap, share_pct
+## <stem>_shap_values.csv      long: CLUSTER_ID, Feature, value (feature value), shap   (+ GP rows)
+write_shap <- function(s, ids, stem, top_print = 15) {
+  imp <- shap_importance(s)
+  write.csv(imp, out_file(paste0(stem, "_shap_importance.csv")), row.names = FALSE)
+  long <- data.frame(CLUSTER_ID = rep(ids, ncol(s$phi)), Feature = rep(colnames(s$phi), each = nrow(s$phi)),
+                     value = as.numeric(s$X), shap = as.numeric(s$phi))
+  if (!is.null(s$gp)) long <- rbind(long, data.frame(CLUSTER_ID = ids, Feature = SHAP_GP, value = NA_real_, shap = s$gp))
+  write.csv(long, out_file(paste0(stem, "_shap_values.csv")), row.names = FALSE)
+  cat(sprintf("\n== %s: mean |SHAP| (log10 Cu; baseline %.3f) ==\n", stem, s$base[1]))
+  print(transform(head(imp, top_print), mean_abs_shap = round(mean_abs_shap, 4), mean_shap = round(mean_shap, 4),
+                  share_pct = round(share_pct, 1)), row.names = FALSE)
+  invisible(imp)
+}

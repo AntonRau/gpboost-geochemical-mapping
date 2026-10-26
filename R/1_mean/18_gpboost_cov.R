@@ -17,7 +17,7 @@
 ##
 ## NESTED CV (functions/tuning.R): every outer fold is scored with hyperparameters tuned on
 ## its own training rows (same FEATURES, PCA fitted on those rows). The tuning on ALL
-## localities is used only for the full-data fit (grid, importance).
+## localities is used only for the full-data fit (grid, SHAP).
 
 source("R/0_data/02_load_data.R")
 source("functions/gp_helpers.R")
@@ -51,7 +51,7 @@ NUM_TRY <- NUM_TRY_NESTED                         # random-search budget (functi
 
 ## REUSE_FULL_TUNING = TRUE: re-use the saved full-data config (same GP_COV / FEATURES / N_PC) instead
 ## of the NUM_TRY-combo search on all localities. That config only drives the full-data fit (grid, feature
-## importance); the CV scores use the nested per-fold configs and are not affected.
+## SHAP); the CV scores use the nested per-fold configs and are not affected.
 if (!exists("REUSE_FULL_TUNING")) REUSE_FULL_TUNING <- TRUE
 best_params  <- list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L, min_data_in_leaf = 20L)
 best_nrounds <- 50L
@@ -85,7 +85,7 @@ params <- c(best_params, list(verbose = -1L))
 cat("Best params: ",
     paste(sprintf("%s=%s", names(best_params), unlist(best_params)), collapse = ", "),
     sprintf(" | nrounds=%d\n", best_nrounds))
-## full-data config (grid / importance; FEATURES + N_PC are read by 23 and 40)
+## full-data config (grid / SHAP; FEATURES + N_PC are read by 23 and 40)
 save_gpb_config("gpboost_cov", params = params, nrounds = best_nrounds, gp_cov = GP_COV,
                 features = FEATURES, n_pc = N_PC)
 
@@ -115,7 +115,7 @@ cat("\n== GPBoost + terrain + Sentinel (nested CV): POOLED ==\n")
 print(round(m[, c("n", "rmse_log10", "rmse_ppm", "mae_ppm", "r2")], 3))
 cat("Reference (pooled RMSE log10): GPBoost location-only 0.624 | GP 3/2 0.627 | IDW 0.662\n")
 
-## ---- full-data fit -> grid surface + importance ---------------------------
+## ---- full-data fit -> grid surface + SHAP ---------------------------
 bst_full <- gpboost(data = feat_sel(mc, ctx_all), label = mc$y_log10, gp_model = make_gpm(coords(mc)),
                     nrounds = best_nrounds, params = params, verbose = 0)
 g  <- add_cov_grid(build_grid(GRID_M))
@@ -129,7 +129,6 @@ write.csv(g[, c("X", "Y", "gpboost_cov_log10", "gpboost_cov_ppm", "gpboost_cov_s
 cat(sprintf("\nGrid saved (ppm: min=%.1f median=%.1f max=%.1f)\n",
             min(g$gpboost_cov_ppm), median(g$gpboost_cov_ppm), max(g$gpboost_cov_ppm)))
 
-imp <- gpb.importance(bst_full, percentage = TRUE)
-write.csv(imp, out_file("gpboost_cov_feature_importance.csv"), row.names = FALSE)
-cat("\n== GPBoost feature importance (Gain %) -- do the covariates earn their place? ==\n")
-print(imp)
+## SHAP (TreeSHAP) of the full-data fit -- do the covariates earn their place next to the coordinates
+## and the GP? -> gpboost_cov_shap_{importance,values}.csv (importance + dependence figures in 61)
+write_shap(shap_gpb(bst_full, feat_sel(mc, ctx_all), coords(mc)), mc$CLUSTER_ID, "gpboost_cov")

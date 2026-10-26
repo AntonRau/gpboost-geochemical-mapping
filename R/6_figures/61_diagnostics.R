@@ -15,11 +15,14 @@
 ##   fig10_maternshape_perf.png
 ##   fig11_quantile_surfaces[_cov].png   fig11_quantile_se[_cov].png  fig11_quantile_calibration[_cov].png
 ##   fig11_quantile_surfaces_ald_vs_gauss.png (ALD vs Gauss quantile maps, shared scales)
-##   fig12_gpboost_perf[_cov].png        fig12_gpboost_surface[_cov].png  fig12_gpboost_importance[_cov].png
+##   fig12_gpboost_perf[_cov].png        fig12_gpboost_surface[_cov].png
+##   fig12_gpboost_importance[_cov].png  (mean |SHAP|, GP b(s) as its own bar)
+##   fig12_gpboost_shap_dependence[_cov].png (SHAP dependence of the top features)
 ##   fig_models_{loconly,cov}_rmse.png   fig_models_{loconly,cov}_mae.png
 ##   fig_quantile_scorecard_{loconly,cov}.png  (pinball per tau + calibration + width + crossing)
 ##   PART C (results of 30 + the quantile part of 40; skipped if those have not run):
 ##   fig_elements_folds.png  fig_elements_error_by_level.png  fig_elements_relationships.png
+##   fig_elements_shap_dependence.png (SHAP dependence, GPBoost + elements)
 ##   fig_elements_quantile_scorecard.png (quantile scorecard for the elements models)
 ##   fig_kmeans_cv_quantile_shift.png
 
@@ -350,11 +353,86 @@ if (have("gp_maternshape_heldout_predictions.csv")) {
   cat("fig10_maternshape_perf.png written\n")
 }
 
-## ---- GPBoost perf + surface + importance, location-only and +cov (fig12) --
+## ---- SHAP figures (TreeSHAP values written by 15 / 18 / 30 via gp_helpers::write_shap) --------
+## importance: mean |SHAP| per term = average shift of the prediction (log10 Cu) it causes; the GP
+##             posterior mean b(s) is its own (grey) bar, so trees and GP are on one scale.
+## dependence: one panel per top feature, x = feature value, y = its SHAP value at each locality,
+##             black = smooth (loess, or per-level means for few distinct values) = the learned
+##             marginal effect; colour = percentile of the feature that best explains the vertical
+##             spread around the smooth (|Spearman| with the residual) = the strongest interaction.
+SHAP_GP <- "GP b(s)"
+shap_imp_plot <- function(stem, title, col, top = 15) {
+  imp <- read.csv(out_file(paste0(stem, "_shap_importance.csv")), stringsAsFactors = FALSE)
+  imp <- head(imp[order(-imp$mean_abs_shap), ], top)
+  imp$lab <- factor(ifelse(imp$term == "GP", "GP b(s)  (spatial random effect)", imp$Feature),
+                    levels = rev(ifelse(imp$term == "GP", "GP b(s)  (spatial random effect)", imp$Feature)))
+  ggplot(imp, aes(lab, mean_abs_shap, fill = term)) + geom_col(width = .7) +
+    geom_text(aes(label = sprintf("%.3f  (%.0f%%)", mean_abs_shap, share_pct)), hjust = -0.08,
+              size = 2.9, colour = INK) +
+    scale_fill_manual(values = c(trees = col, GP = "#9a9a9a"), name = NULL,
+                      labels = c(trees = "tree features (TreeSHAP)", GP = "GP posterior mean")) +
+    coord_flip(clip = "off") + scale_y_continuous(expand = expansion(mult = c(0, .3))) +
+    labs(title = title, subtitle = "mean |SHAP| over all localities (full-data fit); % = share of the total",
+         x = NULL, y = "mean |SHAP|  (log10 Cu)") + base_theme
+}
+.shap_smooth <- function(x, y) {
+  u <- sort(unique(x))
+  if (length(u) < 12) return(data.frame(x = u, y = vapply(u, function(a) mean(y[x == a]), 0)))
+  f <- tryCatch(loess(y ~ x, span = .5, degree = 1), error = function(e) lm(y ~ x))
+  g <- seq(min(x), max(x), length.out = 120)
+  data.frame(x = g, y = as.numeric(predict(f, data.frame(x = g))))
+}
+shap_dep_plot <- function(stem, title, top = 6, logx = character(0), ncol = 3) {
+  v   <- read.csv(out_file(paste0(stem, "_shap_values.csv")), stringsAsFactors = FALSE)
+  imp <- read.csv(out_file(paste0(stem, "_shap_importance.csv")), stringsAsFactors = FALSE)
+  it  <- imp[imp$term == "trees", ]
+  feats <- head(it$Feature[order(-it$mean_abs_shap)], top)
+  v  <- v[v$Feature != SHAP_GP, ]
+  Vx <- tapply(v$value, list(v$CLUSTER_ID, v$Feature), function(z) z[1])
+  Vs <- tapply(v$shap,  list(v$CLUSTER_ID, v$Feature), function(z) z[1])
+  tx <- function(f, x) if (!f %in% logx) x else {            # elements: log10, <DL at half the minimum
+    pos <- x[is.finite(x) & x > 0]; log10(pmax(x, if (length(pos)) min(pos) / 2 else 1)) }
+  rows <- lapply(feats, function(f) {
+    x <- Vx[, f]; s <- Vs[, f]; ok <- is.finite(x) & is.finite(s); xt <- tx(f, x)
+    sm  <- .shap_smooth(xt[ok], s[ok])
+    res <- if (nrow(sm) < 2) s - mean(s[ok]) else s - approx(sm$x, sm$y, xt, rule = 2, ties = mean)$y
+    oth <- setdiff(colnames(Vx), f)
+    r <- vapply(oth, function(k) { z <- Vx[, k]; o <- ok & is.finite(z)
+      if (sum(o) < 20 || length(unique(z[o])) < 2 || sd(res[o]) < 1e-10) 0 else
+        abs(cor(res[o], z[o], method = "spearman")) }, 0)
+    r[!is.finite(r)] <- 0
+    k  <- if (length(oth) && max(r) > 0) oth[which.max(r)] else NA
+    pc <- if (is.na(k)) rep(NA_real_, length(x)) else
+      100 * rank(Vx[, k], na.last = "keep", ties.method = "average") / sum(is.finite(Vx[, k]))
+    lab <- sprintf("%s%s   mean|SHAP| %.3f\ncolour: %s", f, if (f %in% logx) " (log10)" else "",
+                   mean(abs(s[ok])), if (is.na(k)) "none" else k)
+    list(pts  = data.frame(panel = lab, x = xt[ok], shap = s[ok], pc = pc[ok],
+                           dl = ifelse(f %in% logx & x[ok] == 0, "below detection", "measured")),
+         line = data.frame(panel = lab, x = sm$x, y = sm$y))
+  })
+  P <- do.call(rbind, lapply(rows, `[[`, "pts")); L <- do.call(rbind, lapply(rows, `[[`, "line"))
+  P$panel <- factor(P$panel, levels = unique(P$panel)); L$panel <- factor(L$panel, levels = levels(P$panel))
+  ggplot(P, aes(x, shap)) +
+    geom_hline(yintercept = 0, colour = MUTED, linewidth = .3) +
+    geom_point(aes(colour = pc, shape = dl), size = 1.2, alpha = .8) +
+    geom_line(data = L, aes(x, y), colour = INK, linewidth = .8, inherit.aes = FALSE) +
+    scale_colour_gradient2(low = "#2166AC", mid = "#d9d9d9", high = "#B2182B", midpoint = 50,
+                           limits = c(0, 100), na.value = "grey60", name = "percentile of the\ncolour feature") +
+    scale_shape_manual(values = c(measured = 16, `below detection` = 1), name = NULL,
+                       guide = if (any(P$dl == "below detection")) "legend" else "none") +
+    facet_wrap(~ panel, scales = "free_x", ncol = min(ncol, length(feats))) +
+    labs(title = title,
+         subtitle = paste("point = one locality (full-data fit); y = how much this feature moves its prediction",
+                          "(log10 Cu, 0 = average); black = smooth; shared y scale"),
+         x = "feature value", y = "SHAP value (log10 Cu)") +
+    base_theme + theme(strip.text = element_text(size = 8.5, colour = INK, hjust = 0))
+}
+
+## ---- GPBoost perf + surface + SHAP, location-only and +cov (fig12) -------
 gpboost_block <- function(suffix, title, col) {
   predf <- sprintf("gpboost%s_heldout_predictions.csv", suffix)
   gridf <- sprintf("gpboost%s_prediction_grid.csv", suffix)
-  impf  <- sprintf("gpboost%s_feature_importance.csv", suffix)
+  stem  <- sprintf("gpboost%s", suffix)
   ppmc  <- sprintf("gpboost%s_ppm", suffix); sdc <- sprintf("gpboost%s_sd_log10", suffix)
   tag   <- if (suffix == "_cov") "_cov" else ""
   if (have(predf)) {
@@ -383,16 +461,18 @@ gpboost_block <- function(suffix, title, col) {
            width = 11, height = 5.4, dpi = 150)
     cat(sprintf("fig12_gpboost_surface%s.png written\n", tag))
   }
-  if (have(impf)) {
-    imp <- read.csv(out_file(impf))
-    gcol <- intersect(c("Gain", "gain"), names(imp))[1]
-    imp[[gcol]] <- 100 * imp[[gcol]]                 # gpb.importance returns a fraction -> percent
-    imp <- imp[order(imp[[gcol]]), ]; imp$Feature <- factor(imp$Feature, levels = imp$Feature)
-    p <- ggplot(imp, aes(Feature, .data[[gcol]])) + geom_col(fill = col, width = .7) + coord_flip() +
-      labs(title = paste(title, "- feature gain"), x = NULL, y = "Gain (%)") + base_theme
+  if (have(paste0(stem, "_shap_importance.csv"))) {
+    p <- shap_imp_plot(stem, paste(title, "- SHAP importance"), col)
     ggsave(fig_file(sprintf("fig12_gpboost_importance%s.png", tag)), p,
-           width = 6.5, height = max(3, 0.32 * nrow(imp)), dpi = 150)
+           width = 7.5, height = max(3, 0.36 * nrow(p$data) + 1.4), dpi = 150)
     cat(sprintf("fig12_gpboost_importance%s.png written\n", tag))
+  }
+  if (have(paste0(stem, "_shap_values.csv"))) {
+    p <- shap_dep_plot(stem, paste(title, "- SHAP dependence"), top = 6)
+    nf <- length(unique(p$data$panel))
+    ggsave(fig_file(sprintf("fig12_gpboost_shap_dependence%s.png", tag)), p,
+           width = if (nf < 3) 4.6 * nf + 1.4 else 13, height = 4.2 * ceiling(nf / 3) + 1.2, dpi = 150)
+    cat(sprintf("fig12_gpboost_shap_dependence%s.png written\n", tag))
   }
 }
 gpboost_block("",     "GPBoost (coords + Matern GP)", "#009E73")
@@ -804,11 +884,20 @@ if (all(vapply(EL_MODELS, function(m) have(m$f), logical(1)))) {
   cat("fig_elements_error_by_level.png written\n")
 }
 
-## ---- (C3) Cu vs the most important elements, per measured E-spec level ------
-if (have("elements_gpboost_importance.csv") && file.exists(RAW_CSV)) {
-  imp <- read.csv(out_file("elements_gpboost_importance.csv"))
-  gcol <- intersect(c("Gain", "gain"), names(imp))[1]
-  top <- head(setdiff(imp$Feature[order(-imp[[gcol]])], c("X_km", "Y_km")), 6)
+## ---- (C3b) SHAP dependence of the GPBoost + elements model (top 6 features) -------------------
+if (have("elements_gpboost_shap_values.csv")) {
+  ev <- read.csv(out_file("elements_gpboost_shap_importance.csv"), stringsAsFactors = FALSE)$Feature
+  p  <- shap_dep_plot("elements_gpboost", "GPBoost + elements - SHAP dependence (top 6 features)", top = 6,
+                      logx = setdiff(ev, c("X_km", "Y_km", SHAP_GP)))
+  ggsave(fig_file("fig_elements_shap_dependence.png"), p, width = 13, height = 9.6, dpi = 150)
+  cat("fig_elements_shap_dependence.png written\n")
+}
+
+## ---- (C3) Cu vs the most important elements (top 6 by mean |SHAP|), per measured E-spec level --
+if (have("elements_gpboost_shap_importance.csv") && file.exists(RAW_CSV)) {
+  imp <- read.csv(out_file("elements_gpboost_shap_importance.csv"), stringsAsFactors = FALSE)
+  imp <- imp[imp$term == "trees", ]
+  top <- head(setdiff(imp$Feature[order(-imp$mean_abs_shap)], c("X_km", "Y_km")), 6)
   esp <- read.csv(RAW_CSV, check.names = FALSE)
   col_of <- function(sym) { u <- toupper(sym)
     hit <- intersect(c(paste0(u, "PPM_S"), paste0(u, "PCT_S")), names(esp)); if (length(hit)) hit[1] else NA }
@@ -820,8 +909,7 @@ if (have("elements_gpboost_importance.csv") && file.exists(RAW_CSV)) {
     lev <- ifelse(x[ok] == 0, "<DL", format(x[ok], drop0trailing = TRUE, trim = TRUE))
     a <- aggregate(y ~ lev, data.frame(lev = lev, y = d$y_log10[ok]),
                    function(v) c(med = median(v), lo = quantile(v, .25), hi = quantile(v, .75), n = length(v)))
-    a <- data.frame(element = sprintf("%s (%s)  gain %.1f%%", s, unit,
-                                      100 * imp[[gcol]][imp$Feature == s] / if (max(imp[[gcol]]) > 1) 100 else 1),
+    a <- data.frame(element = sprintf("%s (%s)  mean|SHAP| %.3f", s, unit, imp$mean_abs_shap[imp$Feature == s]),
                     lev = a$lev, a$y)
     names(a)[3:6] <- c("med", "lo", "hi", "n")
     a <- a[a$n >= 5, ]

@@ -8,7 +8,7 @@
 ## NESTED CV (functions/tuning.R): the CV score uses, in every outer fold, hyperparameters
 ## tuned on that fold's TRAINING rows only (inner random 10-fold CV, random search, NUM_TRY_NESTED combos),
 ## so the held-out localities never influence the tuning. The tuning on ALL localities below
-## (NUM_TRY combos) is used only for the full-data fit (grid surface, importance).
+## (NUM_TRY combos) is used only for the full-data fit (grid surface, SHAP).
 
 source("R/0_data/02_load_data.R")
 source("functions/gp_helpers.R")
@@ -30,7 +30,7 @@ param_grid <- PARAM_GRID                          # functions/tuning.R
 NUM_TRY <- NUM_TRY_NESTED                         # random-search budget (functions/tuning.R), full-data fit
 
 ## REUSE_FULL_TUNING = TRUE: re-use the saved full-data config (same GP_COV) instead of the NUM_TRY-combo
-## search on all localities. That config only drives the full-data fit (grid, feature importance);
+## search on all localities. That config only drives the full-data fit (grid, SHAP values);
 ## the CV scores use the nested per-fold configs and are not affected.
 if (!exists("REUSE_FULL_TUNING")) REUSE_FULL_TUNING <- TRUE
 best_params <- list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L,
@@ -63,7 +63,7 @@ params <- c(best_params, list(verbose = -1L))
 cat("Best params: ",
     paste(sprintf("%s=%s", names(best_params), unlist(best_params)), collapse = ", "),
     sprintf(" | nrounds=%d\n", best_nrounds))
-## full-data config (grid / importance; 22 uses it for its grid only)
+## full-data config (grid / SHAP; 22 uses it for its grid only)
 save_gpb_config("gpboost", params = params, nrounds = best_nrounds, gp_cov = GP_COV)
 
 ## ---- NESTED CV on the same random 10-fold CV ----------------------------------
@@ -109,6 +109,6 @@ write.csv(g[, c("X", "Y", "gpboost_log10", "gpboost_ppm", "gpboost_sd_log10")],
 cat(sprintf("\nGrid saved (ppm: min=%.1f median=%.1f max=%.1f)\n",
             min(g$gpboost_ppm), median(g$gpboost_ppm), max(g$gpboost_ppm)))
 
-imp <- gpb.importance(bst_full, percentage = TRUE)
-write.csv(imp, out_file("gpboost_feature_importance.csv"), row.names = FALSE)
-cat("\n== GPBoost coordinate importance (Gain %) ==\n"); print(imp)
+## SHAP (TreeSHAP) of the full-data fit: per-locality contribution of each coordinate to the trees +
+## the GP posterior mean b(s) as its own term -> gpboost_shap_{importance,values}.csv (figures in 61)
+write_shap(shap_gpb(bst_full, feat(model), feat(model)), model$CLUSTER_ID, "gpboost")

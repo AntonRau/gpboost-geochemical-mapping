@@ -31,11 +31,11 @@
 ## positive value before log10 for the linear mean. Standardisation on the training fold only.
 ## NESTED CV (functions/tuning.R): every outer fold is scored with boosters tuned on that fold's
 ## training rows only (cached in output/nested_tuning/, re-used by 40). The tuning on ALL
-## localities (tune_one) is used only for the full-data importance and as the 40 switch.
+## localities (tune_one) is used only for the full-data SHAP values and as the 40 switch.
 ##
 ## Outputs: elements_models_metrics.csv, elements_{gplin,boost,gpboost}_heldout_predictions.csv,
-##          elements_gpboost_importance.csv, elements_used.csv,
-##          figures/fig_elements_models.png (RMSE/MAE bars + GPBoost importance)
+##          elements_gpboost_shap_{importance,values}.csv (TreeSHAP), elements_used.csv,
+##          figures/fig_elements_models.png (RMSE/MAE bars + GPBoost mean |SHAP|)
 ##          + the QUANTILE section at the end (Gauss / quantile-loss boosting / conformal),
 ##            elements_quantile_*_heldout_predictions.csv -> scorecard in 61
 
@@ -80,7 +80,7 @@ tune_one <- function(with_gp, X = ftree(me)) {
   out
 }
 ## REUSE_FULL_TUNING = TRUE: re-use the saved full-data configs instead of the NUM_TRY-combo searches on all
-## localities. They only drive the full-data fits (feature importance); the CV scores use the nested
+## localities. They only drive the full-data fits (SHAP values); the CV scores use the nested
 ## per-fold configs and are not affected.
 if (!exists("REUSE_FULL_TUNING")) REUSE_FULL_TUNING <- TRUE
 reuse_cfg <- function(name, with_gp) {
@@ -168,19 +168,17 @@ cat("\n== Cu from co-located elements: pooled held-out error (log10, 10 random f
 print(transform(res[order(res$rmse_log10), ], rmse_log10 = round(rmse_log10, 3), mae_log10 = round(mae_log10, 3)),
       row.names = FALSE)
 
-## ---- full-data GPBoost -> importance ---------------------------------------
+## ---- full-data GPBoost -> SHAP values ----------------------------------------
+## TreeSHAP per locality and feature (+ the GP posterior mean b(s) as its own term):
+## elements_gpboost_shap_{importance,values}.csv -> importance panel below, dependence plots in 61
 gf  <- gpboost(data = ftree(me), label = me$y_log10, gp_model = make_gpm(coords(me)),
                nrounds = CFG_GPB$nrounds, params = CFG_GPB$params, verbose = 0)
-imp <- gpb.importance(gf, percentage = TRUE)
-write.csv(imp, out_file("elements_gpboost_importance.csv"), row.names = FALSE)
-cat("\n== GPBoost + elements: feature importance (Gain %) ==\n"); print(head(imp, 15))
+imp <- write_shap(shap_gpb(gf, ftree(me), coords(me)), me$CLUSTER_ID, "elements_gpboost")
 try({ cat("\nGP covariance (full-data GPBoost):\n"); print(gf$get_gp_model()$get_cov_pars()) }, silent = TRUE)
 if (RUN_KRIG) {
   kfull <- gpboost(data = fkrig(me, KF_ALL), label = me$y_log10, nrounds = CFG_KRG$nrounds,
                    params = CFG_KRG$params, verbose = 0)
-  imp_k <- gpb.importance(kfull, percentage = TRUE)
-  write.csv(imp_k, out_file("elements_krig_importance.csv"), row.names = FALSE)
-  cat("\n== Boosting + elements + kriged Cu: feature importance (Gain %) ==\n"); print(head(imp_k, 10))
+  write_shap(shap_gpb(kfull, fkrig(me, KF_ALL)), me$CLUSTER_ID, "elements_krig", top_print = 10)
 }
 
 ## ---- figure ----------------------------------------------------------------
@@ -199,13 +197,14 @@ if (requireNamespace("ggplot2", quietly = TRUE) && requireNamespace("patchwork",
       ylim(0, max(d[[m]]) * 1.15) + labs(title = ttl, x = NULL, y = "log10") + th +
       theme(legend.position = "bottom")
   }
-  gcol <- intersect(c("Gain", "gain"), names(imp))[1]
-  im <- head(imp[order(-imp[[gcol]]), ], 15); im$Feature <- factor(im$Feature, levels = rev(im$Feature))
-  if (max(im[[gcol]]) <= 1) im[[gcol]] <- 100 * im[[gcol]]
-  pim <- ggplot(im, aes(Feature, .data[[gcol]])) + geom_col(fill = "#009E73", width = .68) +
-    geom_text(aes(label = sprintf("%.1f", .data[[gcol]])), hjust = -0.15, size = 2.9) +
-    coord_flip(clip = "off") + ylim(0, max(im[[gcol]]) * 1.15) +
-    labs(title = "GPBoost + elements: importance", subtitle = "Gain (%), top 15", x = NULL, y = "Gain (%)") + th
+  im <- head(imp, 15); im$Feature <- factor(im$Feature, levels = rev(im$Feature))
+  pim <- ggplot(im, aes(Feature, mean_abs_shap, fill = term)) + geom_col(width = .68) +
+    geom_text(aes(label = sprintf("%.3f", mean_abs_shap)), hjust = -0.15, size = 2.9) +
+    scale_fill_manual(values = c(trees = "#009E73", GP = "#9a9a9a"), guide = "none") +
+    coord_flip(clip = "off") + ylim(0, max(im$mean_abs_shap) * 1.2) +
+    labs(title = "GPBoost + elements: importance",
+         subtitle = "mean |SHAP| (log10 Cu), top 15; grey = GP posterior mean b(s)",
+         x = NULL, y = "mean |SHAP| (log10 Cu)") + th
   p <- ((mbar("rmse_log10", "Pooled RMSE (log10)") / mbar("mae_log10", "Pooled MAE (log10)")) | pim) +
     plot_layout(widths = c(1.4, 1), guides = "collect") & theme(legend.position = "bottom")
   ggsave(fig_file("fig_elements_models.png"),

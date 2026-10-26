@@ -66,7 +66,7 @@ R/
     gp_kernelcov_ard.R         # GP with covariates in mean + ARD kernel (runs only if RUN_ARD)
     spatial_folds.R            # the former spatially buffered block CV (replaced by k-means CV)
 functions/
-  gp_helpers.R                 # metrics(), fit_gp(), make_X(), resolve_matern_shape(), GPBoost configs
+  gp_helpers.R                 # metrics(), fit_gp(), make_X(), resolve_matern_shape(), GPBoost configs, SHAP (shap_gpb / write_shap)
   build_grid.R                 # regular prediction grid at GRID_M metres, masked to the quadrangle
   idw.R                        # native inverse-distance-weighting predictor
   covariates.R                 # terrain + Sentinel (+ PCA) covariates: load/merge, standardise, X
@@ -111,6 +111,16 @@ V/Ni/Fe/Ag… vs the near-zero terrain/Sentinel covariates, Spearman, one scale)
 Paths resolve relative to the project root, so open the project via its `.Rproj` file
 (RStudio then sets the working directory correctly). The one-time verification in
 `R/0_data/01_prepare.R` also reads the original demo file from `../../2_data/golconda_idw_demo/`.
+
+## Feature attribution (SHAP)
+
+The GPBoost models (15, 18, 30) explain their full-data fit with SHAP values (TreeSHAP,
+`predict(..., predcontrib = TRUE)`) instead of LightGBM's split gain. For every locality the tree
+prediction splits exactly into a baseline plus one SHAP value per feature (log10 Cu); the GP
+posterior mean b(s) is reported as its own term next to them. Written as
+`<model>_shap_importance.csv` (mean |SHAP| per term) and `<model>_shap_values.csv` (per locality);
+`61_diagnostics.R` draws the importance bars (`fig12_gpboost_importance[_cov].png`) and the
+dependence plots (`fig12_gpboost_shap_dependence[_cov].png`, `fig_elements_shap_dependence.png`).
 
 ## Run order
 
