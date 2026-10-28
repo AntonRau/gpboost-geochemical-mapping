@@ -315,12 +315,23 @@ if (N_WORKERS > 1) {
   attempts <- integer(nrow(JOBS)); round <- 0L
   while (length(jobs <- setdiff(todo(), which(attempts >= 2))) && round < 25L) {
     round <- round + 1L
-    cl <- makeCluster(min(N_WORKERS, length(jobs)))
+    ## workers are started one after another (setup_strategy = "sequential"): with many workers the
+    ## default parallel start-up times out on a cluster node ("x of 64 workers failed to connect");
+    ## if the start-up still fails, retry with half the workers instead of stopping the pipeline
+    n_w <- min(N_WORKERS, length(jobs)); cl <- NULL
+    while (is.null(cl) && n_w >= 1) {
+      cl <- tryCatch(makeCluster(n_w, setup_strategy = "sequential", setup_timeout = 600),
+                     error = function(e) { message("cluster start-up with ", n_w, " workers failed (",
+                                                   conditionMessage(e), ")"); NULL })
+      if (is.null(cl)) n_w <- n_w %/% 2L
+    }
+    if (is.null(cl)) stop("could not start any worker")
     ok <- tryCatch({
       root <- getwd()
-      clusterCall(cl, function(root, fix_nu) { Sys.setenv(OMP_NUM_THREADS = "1"); setwd(root)
-        assign("FIX_NU", fix_nu, envir = globalenv())            # same nu + output folder as the master
-        suppressMessages(suppressWarnings(capture.output(source("R/0_data/02_load_data.R")))); invisible(NULL) }, root, FIX_NU)
+      clusterCall(cl, function(root, fix_nu, target) { Sys.setenv(OMP_NUM_THREADS = "1"); setwd(root)
+        assign("FIX_NU", fix_nu, envir = globalenv())            # same nu, target + output folder as the master
+        assign("TARGET", target, envir = globalenv())
+        suppressMessages(suppressWarnings(capture.output(source("R/0_data/02_load_data.R")))); invisible(NULL) }, root, FIX_NU, TARGET)
       clusterExport(cl, setdiff(ls(globalenv(), all.names = TRUE), c("cl", ".Random.seed")))
       parLapplyLB(cl, jobs, function(i) { run_job_cached(i, plog); NULL }); TRUE
     }, error = function(e) { message("cluster stopped (", conditionMessage(e), ")"); FALSE },
