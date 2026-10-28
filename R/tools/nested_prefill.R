@@ -126,7 +126,17 @@ run_job <- function(j) {
 
 ## ---- workers: one thread each, same project + helpers ---------------------------------------
 dir.create(NEST_DIR, showWarnings = FALSE, recursive = TRUE)
-cl <- parallel::makeCluster(N_WORKERS)
+## start the workers one after another (as in 50): with many workers the default parallel start-up
+## can time out on a cluster node; if it still fails, retry with half the workers
+cl <- NULL; n_w <- N_WORKERS
+while (is.null(cl) && n_w >= 1) {
+  cl <- tryCatch(parallel::makeCluster(n_w, setup_strategy = "sequential", setup_timeout = 600),
+                 error = function(e) { message("cluster start-up with ", n_w, " workers failed (",
+                                               conditionMessage(e), ")"); NULL })
+  if (is.null(cl)) n_w <- n_w %/% 2L
+}
+if (is.null(cl)) stop("could not start any worker")
+cat(sprintf("%d workers running\n", length(cl)))
 proj <- getwd()
 parallel::clusterExport(cl, c("proj", "TARGET", "FIX_NU", "INNER_K", "NUM_TRY_NESTED", "NUM_TRY_QGPB", "GP_APPROX", "GP_NUM_NEIGHBORS"))   # same nu (+ output folder), inner folds and search budget as this session
 parallel::clusterEvalQ(cl, {
