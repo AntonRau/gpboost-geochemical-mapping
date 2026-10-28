@@ -45,7 +45,17 @@ LOCS  <- if (file.exists(file.path(PROC_DIR, "localities.csv")))
   utils::read.csv(file.path(PROC_DIR, "localities.csv")) else model[, c("CLUSTER_ID", "X", "Y")]
 if (!exists("COV_REEXTRACT")) COV_REEXTRACT <- FALSE
 if (!exists("COV_WRITE")) COV_WRITE <- TRUE
-need_extract <- COV_REEXTRACT || !file.exists(LOC_F) || !file.exists(GRD_F) ||
+## the grid must match build_grid() on THIS machine: the quadrangle mask depends on the PROJ version
+## (NAD83 -> WGS84 transform), so a covariate grid extracted elsewhere can miss a boundary cell
+grid_ok <- function() {
+  if (!file.exists(GRD_F)) return(FALSE)
+  key <- function(x, y) paste(round(x, 3), round(y, 3), sep = "_")
+  g <- build_grid(GRID_M); gr <- utils::read.csv(GRD_F)
+  ok <- all(key(g$X, g$Y) %in% key(gr$X, gr$Y))
+  if (!ok) cat("Covariate grid does not match build_grid() here (PROJ / GRID_M differs) -> re-extract\n")
+  ok
+}
+need_extract <- COV_REEXTRACT || !file.exists(LOC_F) || !grid_ok() ||
   !all(LOCS$CLUSTER_ID %in% utils::read.csv(LOC_F)$CLUSTER_ID)
 if (!need_extract) {
   loc <- utils::read.csv(LOC_F, check.names = FALSE); grd <- utils::read.csv(GRD_F, check.names = FALSE)
