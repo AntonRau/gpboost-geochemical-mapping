@@ -50,20 +50,25 @@
 ## slightly from 20 / 40 -- compare the three methods within this script.
 ##
 ## Maps (MAKE_MAP): ALD + uncertainty-aware CQR vs Gauss, 2 x 3, for the quantile GP, GPBoost and
-## GPBoost + cov (fitted on all localities except the k-means calibration clusters, t from those;
-## shared colour scales; see the map section). The raw ALD bounds stay in the grid CSVs.
+## GPBoost + cov (fitted on all localities except the k-means calibration clusters; t = median over
+## N_CAL_SPLITS repeated k-means calibration splits, see the map section; shared colour scales).
+## The raw ALD bounds stay in the grid CSVs.
 ## RUN_CV = FALSE skips the cross-validation and only draws the maps. N_WORKERS > 1 runs the
 ## model x fold jobs in parallel (single-threaded gpboost per worker; progress in
 ## results/5_conformal/quantile_uacqr_progress.log; a crashed worker only costs its job). Finished
 ## jobs are cached in results/5_conformal/_jobs_<settings>/ until the run completes, so an aborted
-## run resumes. RUN_CV, RUN_FAMILIES, MAP_FAMILIES and
+## run resumes. RUN_CV, RUN_FAMILIES, MAP_FAMILIES, N_CAL_SPLITS and
 ## N_WORKERS can be set before source(); they apply to that run only (removed at the end).
 ## MAP_FAMILIES (default all) selects the maps: any of "gp", "gpboost", "gpboost_cov".
+## N_CAL_SPLITS (default 10) = repeated calibration splits behind the map t (1 = one split, as before 2 Nov).
+## MAP_REFIT = TRUE recomputes the map grids (and t) although the grid CSVs exist; with RUN_CV <- FALSE this
+## redoes only the maps (R/tools/uacqr_maps.sh runs that on Euler, one job per element).
 ##
 ## Outputs: quantile_gp_uacqr_heldout_predictions.csv (one row per model x scheme x method x point)
 ##          quantile_gp_uacqr_metrics.csv             (pinball, P(y<=lo), P(y<=hi), coverage, width, crossing)
 ##          quantile_gp_uacqr_prediction_grid.csv, quantile_gpboost_uacqr_prediction_grid.csv
-##                                                    (maps: raw + adjusted bounds, latent SDs, t)
+##                                                    (maps: raw + adjusted bounds, latent SDs, t, t_split1)
+##          <family>_uacqr_map_t_splits.csv           (the per-split t behind the map t)
 
 source("R/0_data/02_load_data.R")
 source("functions/gp_helpers.R")
@@ -88,6 +93,9 @@ QGB_SNAP_NU <- TRUE           # ... and snapped to the nearest half-integer (0.5
 ## quantile GPBoost boosting settings: tuned per fold and tau (tune_qgpb), nothing fixed
 if (!exists("N_WORKERS")) N_WORKERS <- 1L   # > 1: folds in parallel (e.g. N_WORKERS <- parallel::detectCores() - 1)
 if (!exists("RUN_CV")) RUN_CV <- TRUE   # FALSE: skip the CV (uses the existing CSVs) and only redraw the map
+if (!exists("N_CAL_SPLITS")) N_CAL_SPLITS <- 10L   # map t = median over this many k-means calibration splits (1 = one split, as before 2 Nov)
+if (!exists("MAP_REFIT")) MAP_REFIT <- FALSE   # TRUE: refit the map models and recompute t even if the grid CSVs exist
+                                               #   (maps only, without the CV: RUN_CV <- FALSE; MAP_REFIT <- TRUE; source(...), or R/tools/uacqr_maps.sh)
 if (!exists("QR_LIK")) QR_LIK <- "quantile_regression_tkc"
 cat(sprintf("UA-CQR for the ALD quantile GP | likelihood = %s | calibration share %.0f %%\n",
             QR_LIK, 100 * CAL_FRAC))
@@ -188,7 +196,10 @@ gp_quartiles <- function(m, tr, ca, te) {
 ## NU_RANGE and (QGB_SNAP_NU) snapped to the nearest half-integer. If the shape estimate fails, the
 ## fold falls back to nu = MATERN_SHAPE (logged as "fallback").
 SHAPE_LOG <- data.frame()
-gpb_quartiles <- function(m, tr, ca, te, tag = list(model = m$name, scheme = NA, rep = NA)) {
+## cfg_override = list(lo = <cfg>, hi = <cfg>) skips the tuning and boosts with those settings (map step:
+## the settings tuned on the first calibration split are reused for the other splits); the settings used
+## are returned as $lo$cfg / $hi$cfg.
+gpb_quartiles <- function(m, tr, ca, te, tag = list(model = m$name, scheme = NA, rep = NA), cfg_override = NULL) {
   ctx <- m$ctx(tr)
   setNames(lapply(c("lo", "hi"), function(nm) { tau <- if (nm == "lo") TAU_LO else TAU_HI
     fit_g0 <- function(cf) {
@@ -220,10 +231,11 @@ gpb_quartiles <- function(m, tr, ca, te, tag = list(model = m$name, scheme = NA,
     gpm$set_optim_params(params = list(init_cov_pars = cp))
     ## boosting settings tuned on the proper training rows (pinball loss, inner folds of the scheme)
     rep_id <- if (is.na(tag$rep)) 99L else tag$rep                         # 99 = map fit
-    cfg <- nested_cfg(sprintf("qgpb_%s_%s_%s", m$grp, nm, sub("^quantile_regression_?", "", QR_LIK)),
-                      tag$scheme, rep_id, tr$CLUSTER_ID,
-                      function() tune_qgpb(m$Ff(tr, ctx), tr$y_log10, feat(tr), tau, nu, cp,
-                                           folds = tune_folds(tr, tag$scheme)))
+    cfg <- if (!is.null(cfg_override)) cfg_override[[nm]] else
+      nested_cfg(sprintf("qgpb_%s_%s_%s", m$grp, nm, sub("^quantile_regression_?", "", QR_LIK)),
+                 tag$scheme, rep_id, tr$CLUSTER_ID,
+                 function() tune_qgpb(m$Ff(tr, ctx), tr$y_log10, feat(tr), tau, nu, cp,
+                                      folds = tune_folds(tr, tag$scheme)))
     prm <- cfg$params; if (!is.null(TUNE_THREADS)) prm$num_threads <- TUNE_THREADS
     bst <- gpboost(data = m$Ff(tr, ctx), label = tr$y_log10, gp_model = gpm,
                    nrounds = cfg$nrounds, params = prm, verbose = 0)
@@ -231,7 +243,7 @@ gpb_quartiles <- function(m, tr, ca, te, tag = list(model = m$name, scheme = NA,
                                      predict_var = TRUE, pred_latent = TRUE)
       list(q = as.numeric(p$fixed_effect + p$random_effect_mean),
            s = sqrt(pmax(as.numeric(p$random_effect_cov), 1e-12))) }
-    out <- list(ca = pr(ca), te = pr(te))
+    out <- list(ca = pr(ca), te = pr(te), cfg = cfg)
     try(bst$finalize(), silent = TRUE); rm(bst, g0); invisible(gc(FALSE))   # free the C++ handles
     out
   }), c("lo", "hi"))
@@ -394,8 +406,14 @@ print(within(M[, c("model", "scheme", "method", "pinball_mean", "p_below_q25", "
 ##   gpboost_cov : the same with covariates (trees on coords + 3 PCs, as in 23)
 ##                                                      -> fig11_quantile_surfaces_uacqr_gpboost_cov.png
 ## The ALD models are fitted on all localities except the k-means calibration clusters (~25 %), t on
-## those clusters. A family is refitted only if its grid CSV is missing or it was refitted in this run
-## (RUN_CV and in RUN_FAMILIES); otherwise the figure is redrawn from the CSV.
+## those clusters. One calibration split gives a noisy t (a handful of clusters: for Quantile GPBoost + cov
+## on Cu the first split gave t = -0.02 against a CV-fold median of 0.37), so the map step repeats the
+## split N_CAL_SPLITS times (seeds inner_seed + 1 .. + N; split 1 = the single split used before 2 Nov),
+## refits the ALD models on each proper-training part and takes t = median of the N per-split t. The grid
+## quartiles and posterior SDs come from the fit of split 1 (unchanged raw bounds); the boosting settings
+## tuned on split 1 (nested_tuning/qgpb_*_map_rep99) are reused for the other splits. The per-split t are
+## written to <family>_uacqr_map_t_splits.csv. A family is refitted only if its grid CSV is missing or it
+## was refitted in this run (RUN_CV and in RUN_FAMILIES); otherwise the figure is redrawn from the CSV.
 if (!exists("MAP_FAMILIES")) MAP_FAMILIES <- c("gp", "gpboost", "gpboost_cov")   # default: all maps
 if (MAKE_MAP) {
   library(ggplot2); library(patchwork)
@@ -417,22 +435,25 @@ if (MAKE_MAP) {
   fg <- out_file("quantile_gp_prediction_grid.csv")                 # the 100 m grid of 20 (= 22)
   if (!file.exists(fg)) stop("run 20_quantile_gp.R first (grid file missing)")
   g <- read.csv(fg)[, c("X", "Y")]; g$X_km <- g$X / COORD_SCALE; g$Y_km <- g$Y / COORD_SCALE
-  ic <- cal_split(dat_loc, "kmeans")                                 # calibration = whole k-means clusters
-  tr <- dat_loc[!ic, ]; ca <- dat_loc[ic, ]
-  ## latent quartiles + posterior SDs on calibration rows and grid, per family
-  map_quartiles <- function(fam) {
+  gc_cov <- if (INCLUDE_COV) add_cov_grid(g) else NULL
+  ## latent quartiles + posterior SDs on calibration rows and grid, per family, for calibration split r
+  ## (r = 1 is the split cal_split() draws by default; cfg_override reuses the boosting settings of split 1)
+  map_quartiles <- function(fam, r = 1L, cfg_override = NULL) {
+    ic <- cal_split(dat_loc, "kmeans", seed = inner_seed(dat_loc) + r)   # calibration = whole k-means clusters
+    tr <- dat_loc[!ic, ]; ca <- dat_loc[ic, ]
+    tag <- function(model) list(model = model, scheme = "map", rep = if (r == 1L) NA else r)   # rep NA -> cache rep99 (split 1)
     if (fam == "gpboost_cov") {                                      # covariates at localities + grid
-      dc <- dat_cov; icc <- cal_split(dc, "kmeans"); gc <- add_cov_grid(g)
+      dc <- dat_cov; icc <- cal_split(dc, "kmeans", seed = inner_seed(dc) + r)
       m <- list(grp = "cov", ctx = function(tr) gpb_feat_ctx(tr, "pca", 3L), Ff = function(d, ctx) gpb_feat(d, ctx, "pca"))
-      pq <- gpb_quartiles(m, dc[!icc, ], dc[icc, ], gc, list(model = "Quantile GPBoost + cov (ALD)", scheme = "map", rep = NA))
+      pq <- gpb_quartiles(m, dc[!icc, ], dc[icc, ], gc_cov, tag("Quantile GPBoost + cov (ALD)"), cfg_override)
       return(list(lo = list(ca = pq$lo$ca, g = pq$lo$te), hi = list(ca = pq$hi$ca, g = pq$hi$te),
-                  y_ca = dc$y_log10[icc]))
+                  y_ca = dc$y_log10[icc], cfg = list(lo = pq$lo$cfg, hi = pq$hi$cfg)))
     }
     if (fam == "gpboost") {
       m <- list(grp = "loc", ctx = function(tr) list(), Ff = function(d, ctx) feat(d))
-      pq <- gpb_quartiles(m, tr, ca, g, list(model = "Quantile GPBoost (ALD)", scheme = "map", rep = NA))
+      pq <- gpb_quartiles(m, tr, ca, g, tag("Quantile GPBoost (ALD)"), cfg_override)
       return(list(lo = list(ca = pq$lo$ca, g = pq$lo$te), hi = list(ca = pq$hi$ca, g = pq$hi$te),
-                  y_ca = ca$y_log10))
+                  y_ca = ca$y_log10, cfg = list(lo = pq$lo$cfg, hi = pq$hi$cfg)))
     }
     pr <- function(gp, d) { p <- predict(gp, gp_coords_pred = feat(d), X_pred = make_X(d),
                                          predict_var = TRUE, predict_response = FALSE)
@@ -446,21 +467,35 @@ if (MAKE_MAP) {
     mp <- MAPS[[fam]]; fu <- out_file(mp$ua); fs <- out_file(mp$gauss)
     if (!file.exists(fs)) { message("map ", fam, ": ", mp$gauss, " missing -> run ", mp$src, "; skipped")
       MAPS[[fam]] <- NULL; next }
-    if (file.exists(fu) && !(RUN_CV && mp$family %in% RUN_FAMILIES)) {
+    if (file.exists(fu) && !MAP_REFIT && !(RUN_CV && mp$family %in% RUN_FAMILIES)) {
       G <- read.csv(fu); cat("map", fam, ": redrawn from", basename(fu), "\n")
     } else {
-      pq <- map_quartiles(fam)
-      t_map <- t_hat(pq$y_ca, pq$lo$ca$q, pq$hi$ca$q, pq$lo$ca$s, pq$hi$ca$s)
+      ts <- rep(NA_real_, N_CAL_SPLITS); n_ca <- integer(N_CAL_SPLITS); pq <- NULL; cfg1 <- NULL
+      for (r in seq_len(N_CAL_SPLITS)) {                             # repeated k-means calibration splits
+        pr_r <- map_quartiles(fam, r, cfg1)
+        if (r == 1L) { pq <- pr_r; cfg1 <- pr_r$cfg }                # grid quartiles + SDs: fit of split 1
+        ts[r] <- t_hat(pr_r$y_ca, pr_r$lo$ca$q, pr_r$hi$ca$q, pr_r$lo$ca$s, pr_r$hi$ca$s)
+        n_ca[r] <- length(pr_r$y_ca)
+        cat(sprintf("  map %s: calibration split %d/%d (%d rows): t = %.2f\n", fam, r, N_CAL_SPLITS, n_ca[r], ts[r]))
+        rm(pr_r); invisible(gc(FALSE))
+      }
+      t_map <- median(ts)
+      cat(sprintf("  map %s: t = %.2f = median of %d splits (range %.2f to %.2f; split 1: %.2f)\n",
+                  fam, t_map, N_CAL_SPLITS, min(ts), max(ts), ts[1]))
+      write.csv(data.frame(family = fam, model = mp$ald, split = seq_len(N_CAL_SPLITS),
+                           seed = inner_seed(dat_loc) + seq_len(N_CAL_SPLITS), n_cal = n_ca, t = round(ts, 4)),
+                out_file(sub("_prediction_grid\\.csv$", "_map_t_splits.csv", mp$ua)), row.names = FALSE)
       G <- data.frame(X = g$X, Y = g$Y,
                       raw_lo_log10 = pq$lo$g$q, raw_hi_log10 = pq$hi$g$q, se_lo = pq$lo$g$s, se_hi = pq$hi$g$s,
                       ua_lo_log10 = pq$lo$g$q - t_map * pq$lo$g$s, ua_hi_log10 = pq$hi$g$q + t_map * pq$hi$g$s,
-                      t = t_map)
+                      t = t_map, t_split1 = ts[1], n_cal_splits = N_CAL_SPLITS)
       write.csv(G, fu, row.names = FALSE)
     }
     gs <- read.csv(fs); gs <- gs[match(paste(G$X, G$Y), paste(gs$X, gs$Y)), ]   # same cells, same order
     MAPS[[fam]]$rows <- list(list(lab = "ALD + UA-CQR", d = G, lo = G$ua_lo_log10, hi = G$ua_hi_log10),
                              list(lab = mp$gauss_lab, d = gs, lo = gs$lo_log10, hi = gs$hi_log10))
     MAPS[[fam]]$t <- G$t[1]
+    MAPS[[fam]]$n_splits <- if (!is.null(G$n_cal_splits)) G$n_cal_splits[1] else 1L   # old grid CSVs: one split
   }
   ## shared colour scales across all maps drawn here
   allr <- unlist(lapply(MAPS, `[[`, "rows"), recursive = FALSE)
@@ -482,8 +517,10 @@ if (MAKE_MAP) {
     p <- (pl[[1]] / pl[[2]]) + plot_layout(guides = "collect") +
       plot_annotation(title = sprintf("50 %% intervals, %s: %s + uncertainty-aware CQR vs %s",
                                       mp$scope, mp$ald, mp$gauss_lab),
-        subtitle = sprintf("UA-CQR: [Q25 - t*s25, Q75 + t*s75], t = %.2f from k-means calibration clusters; median width UA-CQR %.2f | %s %.2f (log10)",
-                           mp$t, median(rows[[1]]$hi - rows[[1]]$lo), mp$gauss_lab,
+        subtitle = sprintf("UA-CQR: [Q25 - t*s25, Q75 + t*s75], t = %.2f = %s; median width UA-CQR %.2f | %s %.2f (log10)",
+                           mp$t, if (mp$n_splits > 1L) sprintf("median over %d k-means calibration splits", mp$n_splits)
+                                 else "from one k-means calibration split",
+                           median(rows[[1]]$hi - rows[[1]]$lo), mp$gauss_lab,
                            median(rows[[2]]$hi - rows[[2]]$lo, na.rm = TRUE)),
         theme = theme(plot.title = element_text(face = "bold", size = 12), plot.subtitle = element_text(size = 9, colour = "grey40")))
     ggsave(fig_file(mp$fig), p, width = 14, height = 9.2, dpi = 150, bg = "white")
@@ -493,5 +530,5 @@ if (MAKE_MAP) {
 cat(sprintf("\nDone in %.1f min -> %s\n", as.numeric(difftime(Sys.time(), t0, units = "mins")), OUT_DIR))
 ## switches set before source() apply to this run only: drop them so the next source() or
 ## run_all.R uses the defaults again (a leftover RUN_CV <- FALSE would silently skip the CV)
-suppressWarnings(rm(list = intersect(c("RUN_CV", "RUN_FAMILIES", "MAP_FAMILIES", "N_WORKERS"), ls(globalenv())),
+suppressWarnings(rm(list = intersect(c("RUN_CV", "RUN_FAMILIES", "MAP_FAMILIES", "N_CAL_SPLITS", "MAP_REFIT", "N_WORKERS"), ls(globalenv())),
                     envir = globalenv()))
