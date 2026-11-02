@@ -13,6 +13,7 @@
 ## Elements models are not mapped: the elements are known only at the sampled localities.
 ##
 ## Run:  FIX_NU <- 0.5; TARGET <- "Cu"; source("R/1_mean/19d_mean_grids.R")   (then TARGET <- "Fe")
+##       on Euler as 4 parallel jobs (Cu / Fe x coords / cov):  bash R/tools/grids19d.sh
 ## Outputs (results/1_mean): {linear,boost,rf,rfgp}{,_cov}_prediction_grid.csv
 ##                           columns X, Y, <model>_log10, <model>_ppm
 
@@ -31,6 +32,9 @@ SETS <- list(list(key = "coords", suf = "", dat = model, grid = g0,
 if (file.exists(file.path(PROC_DIR, "covariates_at_localities.csv")))
   SETS <- c(SETS, list(list(key = "cov", suf = "_cov", dat = add_cov_localities(model), grid = add_cov_grid(g0),
                             Xlin = function(tr, df) { st <- cov_stats(tr); make_Xcov(df, st$center, st$scale) })))
+## optional: GRID_SETS <- "coords" (or "cov") before source() runs only that feature set, so the sets can
+## run as parallel jobs (R/tools/grids19d.sh); default: both
+if (exists("GRID_SETS")) SETS <- Filter(function(s) s$key %in% GRID_SETS, SETS)
 
 save_grid <- function(g, name, mu) {
   out <- data.frame(X = g$X, Y = g$Y, mu, 10^mu)
