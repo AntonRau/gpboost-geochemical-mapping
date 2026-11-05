@@ -25,6 +25,8 @@ if (!exists("DO_KMEANS"))       DO_KMEANS  <- TRUE
 if (!exists("PREFILL_MODELS"))  PREFILL_MODELS  <- c("gpboost_cov", "gpboost_elements", "gpboost", "boost_elements",
                                                      "boost_coords", "boost_cov",   # boost_*: no GP (19b / 30 / 40)
                                                      "rf_coords", "rf_cov", "rf_elements")   # rf_*: 19c / 40
+## "gpboost_covall" (18 with FEATURES = "all", trees on all 24 covariates; stage 7 design model) is not in the
+## default queue: PREFILL_MODELS <- "gpboost_covall" tunes its folds (R/tools/alc.sh tune)
 if (!exists("PREFILL_REVERSE")) PREFILL_REVERSE <- FALSE   # TRUE: folds of each model from the last rep down
 
 source("R/0_data/02_load_data.R")
@@ -38,10 +40,11 @@ source("functions/rf.R")
 FB  <- list(gp_cov = "matern", features = "pca", n_pc = 3L)
 CF  <- list(gpboost          = load_gpb_config("gpboost",          FB),
             gpboost_cov      = load_gpb_config("gpboost_cov",      FB),
+            gpboost_covall   = load_gpb_config("gpboost_covall",   c(FB, list(features = "all"))),
             gpboost_elements = load_gpb_config("gpboost_elements", FB))
 mc  <- if (file.exists(file.path(PROC_DIR, "covariates_at_localities.csv"))) add_cov_localities(model) else NULL
 EL  <- if (file.exists(RAW_CSV)) elements_data(model) else NULL
-DAT <- list(gpboost = model, gpboost_cov = mc, gpboost_elements = EL$me, boost_elements = EL$me,
+DAT <- list(gpboost = model, gpboost_cov = mc, gpboost_covall = mc, gpboost_elements = EL$me, boost_elements = EL$me,
             boost_coords = model, boost_cov = mc, rf_coords = model, rf_cov = mc, rf_elements = EL$me)
 FX_NOGP <- list(coords = nogp_features("coords"),
                 cov    = nogp_features("cov", CF$gpboost_cov$features, CF$gpboost_cov$n_pc))
@@ -99,6 +102,8 @@ run_job <- function(j) {
     gpboost_cov      = function() { ctx <- gpb_feat_ctx(tr, CF$gpboost_cov$features, CF$gpboost_cov$n_pc)
                                     tune_gpb(gpb_feat(tr, ctx, CF$gpboost_cov$features), tr$y_log10,
                                              gp_coords = feat(tr), gp_cov = CF$gpboost_cov$gp_cov, folds = fl) },
+    gpboost_covall   = function() tune_gpb(gpb_feat(tr, list(), "all"), tr$y_log10, gp_coords = feat(tr),
+                                           gp_cov = CF$gpboost_covall$gp_cov, folds = fl),
     gpboost_elements = function() tune_gpb(EL$ftree(tr), tr$y_log10, gp_coords = feat(tr),
                                            gp_cov = CF$gpboost_elements$gp_cov, folds = fl),
     boost_elements   = function() tune_gpb(EL$ftree(tr), tr$y_log10, folds = fl),
