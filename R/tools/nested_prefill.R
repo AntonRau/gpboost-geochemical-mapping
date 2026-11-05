@@ -138,7 +138,7 @@ while (is.null(cl) && n_w >= 1) {
 if (is.null(cl)) stop("could not start any worker")
 cat(sprintf("%d workers running\n", length(cl)))
 proj <- getwd()
-parallel::clusterExport(cl, c("proj", "TARGET", "FIX_NU", "INNER_K", "NUM_TRY_NESTED", "NUM_TRY_QGPB", "GP_APPROX", "GP_NUM_NEIGHBORS"))   # same nu (+ output folder), inner folds and search budget as this session
+parallel::clusterExport(cl, c("proj", "TARGET", "FIX_NU", "OUT_SUFFIX", "INNER_K", "NUM_TRY_NESTED", "NUM_TRY_QGPB", "GP_APPROX", "GP_NUM_NEIGHBORS"))   # same nu (+ output folder), inner folds and search budget as this session
 parallel::clusterEvalQ(cl, {
   Sys.setenv(OMP_NUM_THREADS = "1")                     # before gpboost loads: one thread per worker
   setwd(proj)

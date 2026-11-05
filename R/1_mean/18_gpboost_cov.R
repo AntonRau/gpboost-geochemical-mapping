@@ -1,5 +1,5 @@
 ## 18_gpboost_cov.R -- GPBoost WITH covariates, alongside the location-only GPBoost (15).
-##   fixed effect  F(X) : boosted trees on (X_km, Y_km, 7 terrain, 12 Sentinel)
+##   fixed effect  F(X) : boosted trees on (X_km, Y_km, 7 terrain, 12 Sentinel, 5 Sentinel PCA)
 ##   random effect f(s) : Matern GP on the coordinates
 ## This is where boosting has the best chance to beat the GP: the trees can exploit the
 ## terrain/spectral covariates that a location-only model cannot see. Booster tuned by
@@ -8,10 +8,16 @@
 ## go straight into the feature matrix.
 ##
 ## FEATURES toggle (which covariates the TREES see; the GP stays on coordinates):
-##   "all"       : coords + all 19 covariates (original GPBoost+cov)
-##   "pca"       : coords + first N_PC covariate PCs  (fewer, de-noised -> less overfit)
+##   "all"       : coords + all 24 covariates (COV_ALL)                  -> model "gpboost_covall"
+##   "pca"       : coords + first N_PC covariate PCs  (fewer, de-noised)  -> model "gpboost_cov" (default)
 ##   "elevation" : coords + elevation only (the one covariate that mildly correlates)
 ##   "coords"    : coords only (= location-only GPBoost, model 15)
+## Set it BEFORE source(), e.g.  FEATURES <- "all"; source("R/1_mean/18_gpboost_cov.R").
+## Every FEATURES value other than "pca" is its own model: STEM = "gpboost_cov<FEATURES>" names its
+## config (<STEM>_config.rds), its nested-tuning cache (nested_tuning/<STEM>_*), its held-out
+## predictions, grid and SHAP files, so the variants never overwrite each other and never share a
+## fold config. "gpboost_covall" is the design model of stage 7 (R/7_design/, active learning) and is
+## scored under k-means CV by 40 (model "GPBoost + cov (all)") once its config exists.
 ## The covariates carry ~no signal, so trimming them brings this model back toward the
 ## 0.623 location baseline rather than beating it.
 ##
@@ -25,14 +31,16 @@ source("functions/covariates.R")
 source("functions/build_grid.R")
 source("functions/tuning.R")
 
-FEATURES <- "pca"      # "all" | "pca" | "elevation" | "coords"
+if (!exists("FEATURES")) FEATURES <- "pca"      # "all" | "pca" | "elevation" | "coords"
 N_PC     <- 3L         # covariate PCs when FEATURES = "pca"
+STEM     <- if (identical(FEATURES, "pca")) "gpboost_cov" else paste0("gpboost_cov", FEATURES)
+KEY      <- gsub("_", "", STEM)                 # model_shape_sources.csv key (gpboostcov, gpboostcovall, ...)
 
 mc <- add_cov_localities(model)
 
 GP_COV <- "matern_estimate_shape"     # "matern_estimate_shape" also possible (slower in the grid search)
 if (!is.null(FIX_NU)) GP_COV <- "matern"     # FIX_NU run: nu fixed, not estimated
-record_shape("gpboostcov", if (GP_COV == "matern") "fixed" else "estimated",
+record_shape(KEY, if (GP_COV == "matern") "fixed" else "estimated",
              if (GP_COV == "matern") MATERN_SHAPE else NA_real_)
 make_gpm <- function(coords) make_gpb_gpm(coords, GP_COV)
 coords <- function(df) as.matrix(df[, c("X_km", "Y_km")])
@@ -41,8 +49,8 @@ coords <- function(df) as.matrix(df[, c("X_km", "Y_km")])
 ## shared with 40_kmeans_cv.R (functions/covariates.R): PCA fitted on the training fold only
 feat_ctx <- function(tr) gpb_feat_ctx(tr, FEATURES, N_PC)
 feat_sel <- function(df, ctx = list()) gpb_feat(df, ctx, FEATURES)
-cat(sprintf("FEATURES = %s%s\n", FEATURES,
-            if (FEATURES == "pca") sprintf(" (N_PC=%d)", N_PC) else ""))
+cat(sprintf("FEATURES = %s%s -> model %s\n", FEATURES,
+            if (FEATURES == "pca") sprintf(" (N_PC=%d)", N_PC) else "", STEM))
 ctx_all <- feat_ctx(mc)
 
 ## ---- tune the booster -----------------------------------------------------
@@ -55,7 +63,7 @@ NUM_TRY <- NUM_TRY_NESTED                         # random-search budget (functi
 if (!exists("REUSE_FULL_TUNING")) REUSE_FULL_TUNING <- TRUE
 best_params  <- list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L, min_data_in_leaf = 20L)
 best_nrounds <- 50L
-f_cfg <- out_file("gpboost_cov_config.rds")
+f_cfg <- out_file(paste0(STEM, "_config.rds"))
 old_cfg <- if (REUSE_FULL_TUNING && file.exists(f_cfg)) readRDS(f_cfg) else NULL
 reuse <- !is.null(old_cfg) && identical(old_cfg$gp_cov, GP_COV) &&
          identical(old_cfg$features, FEATURES) && identical(as.integer(old_cfg$n_pc), as.integer(N_PC)) &&
@@ -85,8 +93,8 @@ params <- c(best_params, list(verbose = -1L))
 cat("Best params: ",
     paste(sprintf("%s=%s", names(best_params), unlist(best_params)), collapse = ", "),
     sprintf(" | nrounds=%d\n", best_nrounds))
-## full-data config (grid / SHAP; FEATURES + N_PC are read by 23 and 40)
-save_gpb_config("gpboost_cov", params = params, nrounds = best_nrounds, gp_cov = GP_COV,
+## full-data config (grid / SHAP; FEATURES + N_PC are read by 23, 40 and 70)
+save_gpb_config(STEM, params = params, nrounds = best_nrounds, gp_cov = GP_COV,
                 features = FEATURES, n_pc = N_PC)
 
 ## ---- NESTED CV on the same random 10-fold CV (fold configs shared with 23 / 40) ----
@@ -98,7 +106,7 @@ for (r in reps) {
   it <- mc$CLUSTER_ID %in% ids_test
   tr <- mc[!it, ]; te <- mc[it, ]
   ctx <- feat_ctx(tr)
-  cfg <- nested_cfg("gpboost_cov", "random", r, tr$CLUSTER_ID,
+  cfg <- nested_cfg(STEM, "random", r, tr$CLUSTER_ID,
                     function() tune_gpb(feat_sel(tr, ctx), tr$y_log10, gp_coords = coords(tr), gp_cov = GP_COV))
   bst <- gpboost(data = feat_sel(tr, ctx), label = tr$y_log10, gp_model = make_gpm(coords(tr)),
                  nrounds = cfg$nrounds, params = cfg$params, verbose = 0)
@@ -108,10 +116,10 @@ for (r in reps) {
                     observed_ppm = te$y_ppm, predicted_ppm = 10^pr$response_mean))
   cat(sprintf("repeat %2d done\n", r))
 }
-write.csv(pred_all, out_file("gpboost_cov_heldout_predictions.csv"), row.names = FALSE)
+write.csv(pred_all, out_file(paste0(STEM, "_heldout_predictions.csv")), row.names = FALSE)
 
 m <- metrics(pred_all$observed_ppm, pred_all$predicted_ppm)
-cat("\n== GPBoost + terrain + Sentinel (nested CV): POOLED ==\n")
+cat(sprintf("\n== GPBoost + terrain + Sentinel [%s] (nested CV): POOLED ==\n", FEATURES))
 print(round(m[, c("n", "rmse_log10", "rmse_ppm", "mae_ppm", "r2")], 3))
 cat("Reference (pooled RMSE log10): GPBoost location-only 0.624 | GP 3/2 0.627 | IDW 0.662\n")
 
@@ -121,14 +129,14 @@ bst_full <- gpboost(data = feat_sel(mc, ctx_all), label = mc$y_log10, gp_model =
 g  <- add_cov_grid(build_grid(GRID_M))
 pg <- predict(bst_full, data = feat_sel(g, ctx_all), gp_coords_pred = coords(g),
               predict_var = TRUE, pred_latent = FALSE)
-g$gpboost_cov_log10    <- pg$response_mean
-g$gpboost_cov_ppm      <- 10^pg$response_mean
-g$gpboost_cov_sd_log10 <- if (!is.null(pg$response_var)) sqrt(pmax(pg$response_var, 0)) else NA_real_
-write.csv(g[, c("X", "Y", "gpboost_cov_log10", "gpboost_cov_ppm", "gpboost_cov_sd_log10")],
-          out_file("gpboost_cov_prediction_grid.csv"), row.names = FALSE)
+g[[paste0(STEM, "_log10")]]    <- pg$response_mean
+g[[paste0(STEM, "_ppm")]]      <- 10^pg$response_mean
+g[[paste0(STEM, "_sd_log10")]] <- if (!is.null(pg$response_var)) sqrt(pmax(pg$response_var, 0)) else NA_real_
+write.csv(g[, c("X", "Y", paste0(STEM, c("_log10", "_ppm", "_sd_log10")))],
+          out_file(paste0(STEM, "_prediction_grid.csv")), row.names = FALSE)
 cat(sprintf("\nGrid saved (ppm: min=%.1f median=%.1f max=%.1f)\n",
-            min(g$gpboost_cov_ppm), median(g$gpboost_cov_ppm), max(g$gpboost_cov_ppm)))
+            min(g[[paste0(STEM, "_ppm")]]), median(g[[paste0(STEM, "_ppm")]]), max(g[[paste0(STEM, "_ppm")]])))
 
 ## SHAP (TreeSHAP) of the full-data fit -- do the covariates earn their place next to the coordinates
-## and the GP? -> gpboost_cov_shap_{importance,values}.csv (importance + dependence figures in 61)
-write_shap(shap_gpb(bst_full, feat_sel(mc, ctx_all), coords(mc)), mc$CLUSTER_ID, "gpboost_cov")
+## and the GP? -> <STEM>_shap_{importance,values}.csv (importance + dependence figures in 61)
+write_shap(shap_gpb(bst_full, feat_sel(mc, ctx_all), coords(mc)), mc$CLUSTER_ID, STEM)

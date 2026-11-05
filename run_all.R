@@ -35,8 +35,9 @@
 ##                                          the ALD quantile GP and GPBoost; needs 20
 ##   6_figures     60_gp_maps / 61_diagnostics / 62_geologic_validation   all figures (read results only)
 ##
-## Not in the pipeline: R/tools/nested_prefill.R (parallel pre-tuning of the nested-CV cache) and
-## R/archive/ (cv_sentinel_mean.R, gp_kernelcov_ard.R, spatial_folds.R = the former block CV;
+## Not in the pipeline: R/7_design/ (stage 7, where to sample next: ALC active learning on the
+## GPBoost + cov (all) model, run via R/tools/alc.sh on Euler, see README), R/tools/nested_prefill.R
+## (parallel pre-tuning of the nested-CV cache) and R/archive/ (cv_sentinel_mean.R, gp_kernelcov_ard.R, spatial_folds.R = the former block CV;
 ## gp_kernelcov_ard.R runs only with RUN_ARD <- TRUE).
 ## Outputs: output/<TARGET>/results/<stage>/ (CSV, RDS) and output/<TARGET>/figures/<stage>/ (PNG), see 00_setup.R.
 ##
@@ -134,4 +135,4 @@ cat("\n", strrep("=", 70), "\n",
     sprintf("  PIPELINE COMPLETE in %.1f s. Outputs in %s\n",
             as.numeric(difftime(Sys.time(), t_all, units = "secs")), OUT_DIR),
     strrep("=", 70), "\n", sep = "")
-rm(list = intersect(c(.TOGGLES, ".TOGGLES", "FIX_NU", "GP_APPROX", "GP_NUM_NEIGHBORS", "TARGET"), ls(all.names = TRUE)))   # toggles, FIX_NU and TARGET apply to this run only
+rm(list = intersect(c(.TOGGLES, ".TOGGLES", "FIX_NU", "GP_APPROX", "GP_NUM_NEIGHBORS", "TARGET", "OUT_SUFFIX"), ls(all.names = TRUE)))   # toggles, FIX_NU and TARGET apply to this run only

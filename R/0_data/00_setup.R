@@ -49,8 +49,13 @@ if (!exists("FIX_NU")) FIX_NU <- NULL
 MATERN_SHAPE <- if (is.null(FIX_NU)) 1.5 else as.numeric(FIX_NU)   # Matern 3/2; alternatives: 0.5 (exponential), 2.5
 NU_LAB <- unname(c("0.5" = "1/2", "1.5" = "3/2", "2.5" = "5/2")[as.character(MATERN_SHAPE)])
 if (is.na(NU_LAB)) NU_LAB <- format(MATERN_SHAPE)
+## OUT_SUFFIX (set before source(), or as environment variable, e.g. OUT_SUFFIX <- "bench_vecchia"): a test run
+## writes everything (results, figures, tuning cache) to output[_nu..]_<suffix>/ and never touches the main
+## run. The environment variable also reaches the parallel workers of 50 / nested_prefill (they inherit it).
+if (!exists("OUT_SUFFIX")) OUT_SUFFIX <- Sys.getenv("OUT_SUFFIX", "")
 OUT_BASE <- file.path(PROJECT_ROOT,                       # generated results (all targets)
-                      if (is.null(FIX_NU)) "output" else paste0("output_nu", gsub("[^0-9]", "", NU_LAB)))
+                      paste0(if (is.null(FIX_NU)) "output" else paste0("output_nu", gsub("[^0-9]", "", NU_LAB)),
+                             if (nzchar(OUT_SUFFIX)) paste0("_", OUT_SUFFIX) else ""))
 OUT_DIR  <- file.path(OUT_BASE, TARGET)                   # results of THIS target
 if (!is.null(FIX_NU)) cat(sprintf("[FIX_NU] Matern nu = %s fixed everywhere -> %s\n", NU_LAB, basename(OUT_BASE)))
 cat(sprintf("[TARGET] %s (%s, raw column %s) -> %s\n", TARGET, TG$name, TG$col,
@@ -92,8 +97,9 @@ QR_LIK       <- "quantile_regression_tkc"   # ALD quantile models (20-23, 40, 50
 ## "none" = exact GP (default): with ~900 localities the exact GP is as fast as Vecchia (benchmarked).
 ## "vecchia" pays off only from a few thousand points; set before source(), e.g. GP_APPROX <- "vecchia".
 ## A change re-tunes all cached hyperparameters (it is part of TUNE_TAG, functions/tuning.R).
-if (!exists("GP_APPROX"))        GP_APPROX        <- "none"
-if (!exists("GP_NUM_NEIGHBORS")) GP_NUM_NEIGHBORS <- 30L   # Vecchia neighbours (only if GP_APPROX = "vecchia")
+## (also read from the environment variables GP_APPROX / GP_NUM_NEIGHBORS, so parallel workers inherit them)
+if (!exists("GP_APPROX"))        GP_APPROX        <- Sys.getenv("GP_APPROX", "none")
+if (!exists("GP_NUM_NEIGHBORS")) GP_NUM_NEIGHBORS <- as.integer(Sys.getenv("GP_NUM_NEIGHBORS", "30"))   # Vecchia neighbours (only if GP_APPROX = "vecchia")
 
 set.seed(SEED)
 
@@ -107,6 +113,7 @@ set.seed(SEED)
 RES_ROOT <- file.path(OUT_DIR, "results")
 FIG_ROOT <- file.path(OUT_DIR, "figures")
 RES_GROUPS <- c(
+  "7_design"     = "^alc_",                        # stage 7: active learning / sampling design (R/7_design)
   "3_elements"   = "^elements_|_elements_config\\.rds$",
   "5_conformal"  = "_uacqr_",
   "2_quantile"   = "^quantile_",
@@ -114,6 +121,7 @@ RES_GROUPS <- c(
   "x_old_spatial_cv" = "^spatial_cv_",           # results of the former block CV (superseded)
   "1_mean"       = "^(gp_|idw_|gpboost_|linear_|boost_|rf_|rfgp_|model_shape_sources|pooled_)")
 FIG_GROUPS <- c(
+  "7_design"     = "^fig_alc",
   "0_data"       = "^fig0[123]_|^fig_covariate_|^fig_predictor_contrast",
   "5_conformal"  = "^fig11_quantile_surfaces_uacqr",
   "1_mean"       = "^fig0[4567]_|^fig_models_|^gp_|^fig10_|^fig12_",

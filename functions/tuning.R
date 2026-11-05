@@ -32,7 +32,7 @@ PARAM_GRID <- list(
 ## Search budget = random-search combinations per tuning (of the 3^5 * 2 = 486 in PARAM_GRID), used by
 ## EVERY tuning: nested per-fold (mean + quantile models) and the full-data fits of 15 / 18 / 30.
 ## Set before source() to change it, e.g. NUM_TRY_NESTED <- 100L (default) or NUM_TRY_QGPB <- 20L.
-if (!exists("NUM_TRY_NESTED")) NUM_TRY_NESTED <- 100L
+if (!exists("NUM_TRY_NESTED")) NUM_TRY_NESTED <- as.integer(Sys.getenv("NUM_TRY_NESTED", "100"))   # env: test runs
 if (!exists("NUM_TRY_QGPB"))   NUM_TRY_QGPB   <- NUM_TRY_NESTED   # ALD quantile GPBoost (slow: Laplace
                                #   approximation in every boosting round) -- the expensive part of the pipeline
 ## the cache and the saved full-data configs remember the fold design AND the budget they were tuned

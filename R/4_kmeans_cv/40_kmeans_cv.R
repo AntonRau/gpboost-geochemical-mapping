@@ -50,9 +50,13 @@ FALLBACK <- list(params = list(learning_rate = 0.05, max_depth = 3L, num_leaves 
                  nrounds = 50L, gp_cov = "matern", features = "pca", n_pc = 3L)
 CFG_GPB     <- load_gpb_config("gpboost",     FALLBACK)
 CFG_GPB_COV <- load_gpb_config("gpboost_cov", FALLBACK)
-for (nm in c("CFG_GPB", "CFG_GPB_COV")) { cf <- get(nm)
-  cat(sprintf("%-11s: nrounds=%d, gp_cov=%s%s | %s\n", nm, cf$nrounds, cf$gp_cov,
-      if (nm == "CFG_GPB_COV") sprintf(", features=%s (n_pc=%d)", cf$features, cf$n_pc) else "",
+## GPBoost + cov (all): trees on all 24 covariates (18 with FEATURES = "all"; design model of stage 7).
+## Scored only once 18 has written its config, so the default pipeline is unchanged.
+CFG_GPB_COVALL <- if (file.exists(out_file("gpboost_covall_config.rds")))
+  load_gpb_config("gpboost_covall", c(FALLBACK, list(features = "all"))) else NULL
+for (nm in c("CFG_GPB", "CFG_GPB_COV", if (!is.null(CFG_GPB_COVALL)) "CFG_GPB_COVALL")) { cf <- get(nm)
+  cat(sprintf("%-14s: nrounds=%d, gp_cov=%s%s | %s\n", nm, cf$nrounds, cf$gp_cov,
+      if (nm != "CFG_GPB") sprintf(", features=%s (n_pc=%d)", cf$features, cf$n_pc) else "",
       paste(sprintf("%s=%s", names(cf$params), unlist(cf$params)), collapse = ", "))) }
 
 ## ---- model registry: each returns predicted ppm at the held-out rows -------
@@ -85,6 +89,10 @@ cfg_gpb_cov <- function(tr, ctx) { cf <- fold_cfg("gpboost_cov", tr, function()
     tune_gpb(gpb_feat(tr, ctx, CFG_GPB_COV$features), tr$y_log10, gp_coords = feat(tr),
              gp_cov = CFG_GPB_COV$gp_cov, folds = ifolds(tr)))
   cf$gp_cov <- CFG_GPB_COV$gp_cov; cf }
+cfg_gpb_covall <- function(tr) { cf <- fold_cfg("gpboost_covall", tr, function()
+    tune_gpb(gpb_feat(tr, list(), "all"), tr$y_log10, gp_coords = feat(tr),
+             gp_cov = CFG_GPB_COVALL$gp_cov, folds = ifolds(tr)))
+  cf$gp_cov <- CFG_GPB_COVALL$gp_cov; cf }
 cfg_gpb_el <- function(tr) { cf <- fold_cfg("gpboost_elements", tr, function()
     tune_gpb(EL$ftree(tr), tr$y_log10, gp_coords = feat(tr), gp_cov = CFG_GPB_EL$gp_cov, folds = ifolds(tr)))
   cf$gp_cov <- CFG_GPB_EL$gp_cov; cf }
@@ -145,6 +153,9 @@ pred_gpboost_cov <- function(tr, te) {                                  # = 18 (
   gpb_predict(gpb_feat(tr, ctx, CFG_GPB_COV$features), tr$y_log10, feat(tr),
               gpb_feat(te, ctx, CFG_GPB_COV$features), feat(te), cfg_gpb_cov(tr, ctx))
 }
+pred_gpboost_covall <- function(tr, te)                               # = 18 with FEATURES = "all"
+  gpb_predict(gpb_feat(tr, list(), "all"), tr$y_log10, feat(tr),
+              gpb_feat(te, list(), "all"), feat(te), cfg_gpb_covall(tr))
 ## co-located elements (= 30). NB the elements are KNOWN at the held-out points (they are
 ## sampled localities) -- k-means CV here tests prediction AWAY FROM OTHER SAMPLES, not mapping.
 pred_gplin_el <- function(tr, te) { st <- EL$lin_stats(tr)
@@ -206,6 +217,8 @@ if (have_cov) MODELS <- c(MODELS, list(
   list(name = "Boosting + cov (no GP)", dat = mc, fn = pred_bng("cov"), main = "boost_cov_heldout_predictions.csv"),
   list(name = "RF + cov (no GP)", dat = mc, fn = pred_rf_k("cov"),   main = "rf_cov_heldout_predictions.csv"),
   list(name = "RF + GP + cov",    dat = mc, fn = pred_rfgp_k("cov"), main = "rfgp_cov_heldout_predictions.csv")))
+if (have_cov && !is.null(CFG_GPB_COVALL)) MODELS <- c(MODELS, list(
+  list(name = "GPBoost + cov (all)", dat = mc, fn = pred_gpboost_covall, main = "gpboost_covall_heldout_predictions.csv")))
 if (have_el) MODELS <- c(MODELS, list(
   list(name = "GP + elements (linear)",      dat = mel, fn = pred_gplin_el,   main = "elements_gplin_heldout_predictions.csv"),
   list(name = "Boosting + elements (no GP)", dat = mel, fn = pred_boost_el,   main = "elements_boost_heldout_predictions.csv"),
@@ -307,7 +320,7 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {
   }
   LOC_M <- c("GP", "GP (est. shape)", "IDW", "GPBoost", "Linear (coords)", "Boosting (coords, no GP)",
              "RF (coords, no GP)", "RF + GP (coords)")                                           # coordinates only
-  COV_M <- c("GP + cov", "GPBoost + cov", "Linear + cov", "Boosting + cov (no GP)",
+  COV_M <- c("GP + cov", "GPBoost + cov", "GPBoost + cov (all)", "Linear + cov", "Boosting + cov (no GP)",
              "RF + cov (no GP)", "RF + GP + cov")                                                # terrain + Sentinel
   metric_bar("rmse_log10", "Random vs. k-means CV (RMSE) -- location-only models",
              "Pooled RMSE (log10, lower is better)", "fig_kmeans_cv_rmse_loconly.png", LOC_M)
@@ -431,6 +444,8 @@ if (RUN_QUANTILE) {
     gq(as.numeric(p$response_mean), sqrt(pmax(as.numeric(p$response_var), 0)))
   }
   q_gpb     <- function(tr, te) gpb_q(feat(tr), tr$y_log10, feat(tr), feat(te), feat(te), cfg_gpb(tr))
+  q_gpb_covall <- function(tr, te) gpb_q(gpb_feat(tr, list(), "all"), tr$y_log10, feat(tr),
+                                         gpb_feat(te, list(), "all"), feat(te), cfg_gpb_covall(tr))
   q_gpb_cov <- function(tr, te) {
     ctx <- gpb_feat_ctx(tr, CFG_GPB_COV$features, CFG_GPB_COV$n_pc)
     gpb_q(gpb_feat(tr, ctx, CFG_GPB_COV$features), tr$y_log10, feat(tr),
@@ -481,6 +496,8 @@ if (RUN_QUANTILE) {
     list(name = "Boosting + cov (quantile loss)", grp = "cov", dat = mc, fn = q_qbng("cov")),
     list(name = "Boosting + cov (conformal)",     grp = "cov", dat = mc, fn = q_conf(pred_bng("cov"), cfg_bng("cov")))),
     rf_q("cov", "RF + cov", "RF + GP + cov", "cov", mc))
+  if (have_cov && !is.null(CFG_GPB_COVALL)) QMODELS <- c(QMODELS, list(
+    list(name = "GPBoost + cov (all) (Gauss)", grp = "cov", dat = mc, fn = q_gpb_covall)))
 
   ## ---- co-located elements (= the quantile section of 30) ------------------------
   ## conformal: out-of-fold residuals from inner folds of the TRAINING fold, SAME scheme as the
@@ -546,7 +563,7 @@ if (RUN_QUANTILE) {
   }
   if (!is.null(KM_ONLY) && nrow(qres) && file.exists(out_file("kmeans_cv_quantile_metrics.csv"))) {   # keep the other rows
     q0 <- read.csv(out_file("kmeans_cv_quantile_metrics.csv")); qres <- rbind(q0[!q0$model %in% qres$model, names(qres)], qres) }
-  write.csv(qres, out_file("kmeans_cv_quantile_metrics.csv"), row.names = FALSE)
+  if (nrow(qres)) write.csv(qres, out_file("kmeans_cv_quantile_metrics.csv"), row.names = FALSE)
 
   if (requireNamespace("ggplot2", quietly = TRUE) && requireNamespace("patchwork", quietly = TRUE) && nrow(qres)) {
     library(ggplot2); library(patchwork)

@@ -63,14 +63,20 @@ R/
     61_diagnostics.R           # full figure suite (cross-model + per-model + comparison figures)
     63_compare_targets.R       # all elements side by side -> output/_comparison/
     62_geologic_validation.R   # predicted Cu vs the independent interpretation shapefiles
+  7_design/                    # where to sample next: active learning (not run by run_all.R; see below)
+    70_alc_design.R            # ALC sampling design: 3 weightings x 20 points, maps, bootstrap stability
+    71_alc_benchmark.R         # retrospective benchmark of the strategies on hidden localities (one job per combo)
+    72_alc_benchmark_figures.R # learning curves + summary of 71
   tools/
     nested_prefill.R           # optional: fill the nested-CV tuning cache in parallel sessions
+    alc.sh                     # Euler: tune the design model, run 70 / 71 / 72 as Slurm jobs
   archive/                     # not part of the pipeline / report
     cv_sentinel_mean.R         # early GP + Sentinel-indices-in-the-mean check
     gp_kernelcov_ard.R         # GP with covariates in mean + ARD kernel (runs only if RUN_ARD)
     spatial_folds.R            # the former spatially buffered block CV (replaced by k-means CV)
 functions/
   gp_helpers.R                 # metrics(), fit_gp(), make_X(), resolve_matern_shape(), GPBoost configs, SHAP (shap_gpb / write_shap)
+  alc.R                        # stage 7: GP posterior covariance, ALC criterion (3 weights), greedy batch, ALM / maximin / random
   build_grid.R                 # regular prediction grid at GRID_M metres, masked to the quadrangle
   idw.R                        # native inverse-distance-weighting predictor
   covariates.R                 # terrain + Sentinel (+ PCA) covariates: load/merge, standardise, X
@@ -140,6 +146,35 @@ posterior mean b(s) is reported as its own term next to them. Written as
 `<model>_shap_importance.csv` (mean |SHAP| per term) and `<model>_shap_values.csv` (per locality);
 `61_diagnostics.R` draws the importance bars (`fig12_gpboost_importance[_cov].png`) and the
 dependence plots (`fig12_gpboost_shap_dependence[_cov].png`, `fig_elements_shap_dependence.png`).
+
+## Stage 7: where to sample next (active learning)
+
+`R/7_design/` answers the partners' question "where should the next samples go?" objectively. The
+criterion is **ALC** (Cohn 1996; Seo et al. 2000; Gramacy 2020 ch. 6): the expected reduction of the
+integrated latent variance of the GP part b(s) over the whole 100 m grid when one more sample is taken
+at s. Because the posterior covariance of a Gaussian GP depends on the locations only, the gain of a
+future sample is known before its assay exists, and a batch of 20 points is planned greedily (each chosen
+point joins the design as a pseudo-observation). Three weightings of the grid cells give three designs:
+`map` (w = 1, the best map everywhere), `cut` (w = P(wrong side of a cutoff c), delineation) and `rich`
+(w = P(above c), rich ground). Design model: **GPBoost + cov (all)** = `18_gpboost_cov.R` with
+`FEATURES <- "all"` (trees on all 24 covariates, model stem `gpboost_covall`, own config / cache / outputs,
+scored by 40 as "GPBoost + cov (all)"). Cutoff: `ALC_CUTOFF_PPM`, default the 90th percentile of the
+element's localities until the partners name a geological value. Candidates = all grid cells (replicates
+allowed), integration = all cells (exact, blockwise; `functions/alc.R`).
+
+```r
+FIX_NU <- 0.5; TARGET <- "Cu"; FEATURES <- "all"; source("R/1_mean/18_gpboost_cov.R")   # tune the design model (nested CV)
+FIX_NU <- 0.5; TARGET <- "Cu"; source("R/7_design/70_alc_design.R")                      # the 3 designs (+ bootstrap stability)
+FIX_NU <- 0.5; TARGET <- "Cu"; BENCH_ALL <- TRUE; source("R/7_design/71_alc_benchmark.R")   # retrospective benchmark (hours)
+FIX_NU <- 0.5; TARGET <- "Cu"; source("R/7_design/72_alc_benchmark_figures.R")           # learning curves
+```
+
+On Euler: `bash R/tools/alc.sh tune`, then `design` and `bench` (array of 120 jobs: Cu / Fe x 2 scenarios
+x 5 seeds x 6 strategies), then `figs`. One ALC pass over the full grid is a 14,573 x 14,573 posterior
+covariance (blockwise, ~20 s with OpenBLAS, ~3 min with R's reference BLAS on Windows), so the design script
+with its 50 bootstrap draws belongs on the cluster; a laptop run of the proposal alone is fine with
+`ALC_N_BOOT <- 0`. Outputs: `output[_nu12]/<TARGET>/results/7_design/alc_*.csv`,
+`figures/7_design/fig_alc_*.png`.
 
 ## Several elements (TARGET)
 

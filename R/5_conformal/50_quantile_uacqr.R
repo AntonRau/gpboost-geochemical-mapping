@@ -351,10 +351,13 @@ if (N_WORKERS > 1) {
     if (is.null(cl)) stop("could not start any worker")
     ok <- tryCatch({
       root <- getwd()
-      clusterCall(cl, function(root, fix_nu, target) { Sys.setenv(OMP_NUM_THREADS = "1"); setwd(root)
+      clusterCall(cl, function(root, fix_nu, target, out_suffix, gp_approx) { Sys.setenv(OMP_NUM_THREADS = "1"); setwd(root)
         assign("FIX_NU", fix_nu, envir = globalenv())            # same nu, target + output folder as the master
         assign("TARGET", target, envir = globalenv())
-        suppressMessages(suppressWarnings(capture.output(source("R/0_data/02_load_data.R")))); invisible(NULL) }, root, FIX_NU, TARGET)
+        assign("OUT_SUFFIX", out_suffix, envir = globalenv())
+        assign("GP_APPROX", gp_approx, envir = globalenv())
+        suppressMessages(suppressWarnings(capture.output(source("R/0_data/02_load_data.R")))); invisible(NULL) },
+        root, FIX_NU, TARGET, if (exists("OUT_SUFFIX")) OUT_SUFFIX else "", if (exists("GP_APPROX")) GP_APPROX else "none")
       clusterExport(cl, setdiff(ls(globalenv(), all.names = TRUE), c("cl", ".Random.seed")))
       parLapplyLB(cl, jobs, function(i) { run_job_cached(i, plog); NULL }); TRUE
     }, error = function(e) { message("cluster stopped (", conditionMessage(e), ")"); FALSE },
