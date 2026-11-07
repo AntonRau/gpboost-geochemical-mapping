@@ -171,9 +171,10 @@ FIX_NU <- 0.5; TARGET <- "Cu"; source("R/7_design/72_alc_benchmark_figures.R")  
 
 On Euler: `bash R/tools/alc.sh tune`, then `design` and `bench` (array of 120 jobs: Cu / Fe x 2 scenarios
 x 5 seeds x 6 strategies), then `figs`. One ALC pass over the full grid is a 14,573 x 14,573 posterior
-covariance (blockwise, ~20 s with OpenBLAS, ~3 min with R's reference BLAS on Windows), so the design script
-with its 50 bootstrap draws belongs on the cluster; a laptop run of the proposal alone is fine with
-`ALC_N_BOOT <- 0`. Outputs: `output[_nu12]/<TARGET>/results/7_design/alc_*.csv`,
+covariance (blockwise; ~210 s with a single-threaded BLAS such as R's reference BLAS on Euler and Windows).
+On Linux the passes are split over `ALC_CORES` forked R workers (`alc.sh` sets it to the job's cores and
+the BLAS / OpenMP threads to 1), ~30 s with 8 workers. So the design script with its 50 bootstrap draws
+belongs on the cluster; a laptop run of the proposal alone is fine with `ALC_N_BOOT <- 0`. Outputs: `output[_nu12]/<TARGET>/results/7_design/alc_*.csv`,
 `figures/7_design/fig_alc_*.png`.
 
 ## Several elements (TARGET)
