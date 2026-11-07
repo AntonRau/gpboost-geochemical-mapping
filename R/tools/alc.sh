@@ -1,0 +1,72 @@
+#!/bin/bash -l
+## alc.sh -- stage 7 (active learning / sampling design, R/7_design) on Euler as Slurm jobs, nu = 1/2 as in Run C.
+## Usage, from the project root on Euler:
+##   bash R/tools/alc.sh tune     2 jobs (Cu / Fe): nested-CV tuning of the design model GPBoost + cov (all 24)
+##                                = nested_prefill (parallel folds) -> 18 with FEATURES = "all" -> 40 (k-means CV, this model only)
+##   bash R/tools/alc.sh design   2 jobs (Cu / Fe): 70_alc_design.R  (3 designs x 20 points + 50 bootstrap draws)
+##   bash R/tools/alc.sh bench    1 array job of 120 tasks (Cu / Fe x 2 scenarios x 5 seeds x 6 strategies): 71_alc_benchmark.R
+##   bash R/tools/alc.sh figs     2 jobs (Cu / Fe): 72_alc_benchmark_figures.R (after bench)
+## Order: tune -> design / bench -> figs. Logs: logs/alc_<mode>_<...>_<jobid>.log
+## Outputs: output_nu12/<element>/results/7_design/, figures/7_design/
+## Settings of the scripts can be appended as R code in ALC_EXTRA, e.g.
+##   ALC_EXTRA="ALC_CUTOFF_PPM <- 1000" bash R/tools/alc.sh design
+
+MODE="$1"
+ELS=(Cu Fe)
+SCEN=(clusters random50)
+SEEDS=(1 2 3 4 5)
+STRAT=(alc_map alc_cut alc_rich alm random maximin)
+N_BENCH=$(( ${#ELS[@]} * ${#SCEN[@]} * ${#SEEDS[@]} * ${#STRAT[@]} ))
+
+if [ -z "$SLURM_JOB_ID" ]; then                      # ---- submit mode ----
+  cd "$(dirname "$0")/../.." || exit 1
+  mkdir -p logs
+  case "$MODE" in
+    tune)   for el in "${ELS[@]}"; do                 # 20 folds tuned at once (one worker each; 2-13 h per fold), then 18 + 40
+              sbatch --job-name="alc_tune_$el" --output="logs/alc_tune_${el}_%j.log" --time=48:00:00 --cpus-per-task=20 --mem-per-cpu=2G "$0" tune "$el"; done ;;
+    design) for el in "${ELS[@]}"; do
+              sbatch --job-name="alc_design_$el" --output="logs/alc_design_${el}_%j.log" --time=12:00:00 --cpus-per-task=8 --mem-per-cpu=2G "$0" design "$el"; done ;;
+    bench)  sbatch --job-name="alc_bench" --output="logs/alc_bench_%A_%a.log" --time=04:00:00 --cpus-per-task=4 --mem-per-cpu=2G \
+                   --array=0-$(( N_BENCH - 1 )) "$0" bench ;;
+    figs)   for el in "${ELS[@]}"; do
+              sbatch --job-name="alc_figs_$el" --output="logs/alc_figs_${el}_%j.log" --time=00:20:00 --cpus-per-task=1 --mem-per-cpu=4G "$0" figs "$el"; done ;;
+    *) echo "usage: bash R/tools/alc.sh tune|design|bench|figs"; exit 1 ;;
+  esac
+  squeue -u "$USER"
+  exit 0
+fi
+
+## ---- job mode (working directory = project root, where the jobs were submitted) ----
+module load stack/2024-06 gcc/12.2.0 r/4.5.1 gdal/3.6.3 geos/3.9.1 proj sqlite libtiff curl udunits cmake
+export R_LIBS_USER="$HOME/R/lib"
+NCPU="${SLURM_CPUS_PER_TASK:-4}"
+export OMP_NUM_THREADS="$NCPU" OPENBLAS_NUM_THREADS="$NCPU"
+## design / bench: the ALC passes run in NCPU forked R workers (ALC_CORES, functions/alc.R), each with a
+## single-threaded BLAS -- R's BLAS on Euler is single-threaded anyway, and threads x workers must not
+## oversubscribe the node
+case "$MODE" in design|bench)
+  export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 FLEXIBLAS_NUM_THREADS=1 ALC_CORES="$NCPU" ;; esac
+EXTRA="${ALC_EXTRA:-NULL}"                          # extra R settings, NULL = a valid no-op statement
+case "$MODE" in
+  tune)
+    el="$2"; echo "[alc tune] TARGET=$el on $NCPU cores, $(date)"
+    Rscript -e "FIX_NU <- 0.5; TARGET <- '$el'; N_WORKERS <- ${NCPU}L; PREFILL_MODELS <- 'gpboost_covall'; ${EXTRA}; source('R/tools/nested_prefill.R')"
+    Rscript -e "FIX_NU <- 0.5; TARGET <- '$el'; FEATURES <- 'all'; TUNE_THREADS <- ${NCPU}L; ${EXTRA}; source('R/1_mean/18_gpboost_cov.R')"
+    Rscript -e "FIX_NU <- 0.5; TARGET <- '$el'; KM_ONLY <- 'GPBoost \\\\+ cov \\\\(all\\\\)'; TUNE_THREADS <- ${NCPU}L; RF_THREADS <- ${NCPU}L; ${EXTRA}; source('R/4_kmeans_cv/40_kmeans_cv.R')" ;;
+  design)
+    el="$2"; echo "[alc design] TARGET=$el on $NCPU cores (ALC_CORES=$ALC_CORES), $(date)"
+    Rscript -e "FIX_NU <- 0.5; TARGET <- '$el'; ${EXTRA}; source('R/7_design/70_alc_design.R')" ;;
+  bench)
+    i="${SLURM_ARRAY_TASK_ID:-0}"
+    ns=${#STRAT[@]}; nd=${#SEEDS[@]}; nc=${#SCEN[@]}
+    st=${STRAT[$(( i % ns ))]}; i=$(( i / ns ))
+    sd=${SEEDS[$(( i % nd ))]}; i=$(( i / nd ))
+    sc=${SCEN[$(( i % nc ))]};  i=$(( i / nc ))
+    el=${ELS[$i]}
+    echo "[alc bench] TARGET=$el scenario=$sc seed=$sd strategy=$st on $NCPU cores, $(date)"
+    Rscript -e "FIX_NU <- 0.5; TARGET <- '$el'; BENCH_SCENARIO <- '$sc'; BENCH_SEED <- ${sd}L; BENCH_STRATEGY <- '$st'; ${EXTRA}; source('R/7_design/71_alc_benchmark.R')" ;;
+  figs)
+    el="$2"; echo "[alc figs] TARGET=$el, $(date)"
+    Rscript -e "FIX_NU <- 0.5; TARGET <- '$el'; ${EXTRA}; source('R/7_design/72_alc_benchmark_figures.R')" ;;
+esac
+echo "[alc $MODE] done $(date)"
