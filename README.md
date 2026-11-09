@@ -34,6 +34,7 @@ R/
                                #   SPECTRAL_SOURCE = "sentinel" (12 indices + 5 PCA bands) | "aviris" (AVIRIS-5 shape PCs
                                #   + band depths, functions/spectral_aviris.R); covariate/element-vs-Cu correlation tables
     04_inspect_aviris.R        # first look at the AVIRIS-5 mosaic: header, bands, coverage, quicklook (not in run_all)
+    05_check_aviris.R          # checks of the AVIRIS covariates: Sentinel cross-check, PCA, indices vs mapped geology (not in run_all)
   1_mean/                      # mean prediction of log10 Cu (Results 1)
     10_idw.R                   # native IDW baseline (reproduces the demo) + grid
     11_gp_fit.R                # GP (Matérn 3/2) on all localities -> covariance parameters + β
@@ -72,6 +73,7 @@ R/
   tools/
     nested_prefill.R           # optional: fill the nested-CV tuning cache in parallel sessions
     alc.sh                     # Euler: tune the design model, run 70 / 71 / 72 as Slurm jobs
+    seed_aviris_from_sentinel.R # copy cache + results of the non-covariate models into the AVIRIS run folder
   archive/                     # not part of the pipeline / report
     cv_sentinel_mean.R         # early GP + Sentinel-indices-in-the-mean check
     gp_kernelcov_ard.R         # GP with covariates in mean + ARD kernel (runs only if RUN_ARD)
@@ -197,6 +199,19 @@ compared model by model.
 FIX_NU <- 0.5; SPECTRAL_SOURCE <- "aviris"; source("R/0_data/04_inspect_aviris.R")    # optional: look at the mosaic first
 FIX_NU <- 0.5; SPECTRAL_SOURCE <- "aviris"; source("R/0_data/03_extract_covariates.R") # fit + feature raster + tables (minutes)
 FIX_NU <- 0.5; SPECTRAL_SOURCE <- "aviris"; TARGET <- "Cu"; source("run_all.R")        # the whole pipeline with AVIRIS covariates
+```
+
+`R/0_data/05_check_aviris.R` verifies the covariate set before any model run: the AVIRIS NDVI and iron-oxide ratio
+must agree with the independent Sentinel indices at the localities (r ≈ 0.8), the shape PCs are compared with the
+band depths, and every depth is tabulated by geologic map unit and inside / outside the mapped alteration (the
+held-out shapefiles are used only to check that an index behaves like its mineral, never for model choices).
+
+Before the first AVIRIS run, `R/tools/seed_aviris_from_sentinel.R` copies the tuning cache and the results of the
+models that do not see the spectral covariates (location-only and element models, identical in both runs) from
+`output[_nu..]/<TARGET>/` into `output[_nu..]_aviris/<TARGET>/`, so only the `*_cov` models are re-tuned:
+
+```r
+FIX_NU <- 0.5; TARGET <- "Cu"; source("R/tools/seed_aviris_from_sentinel.R")
 ```
 
 On Euler: `export SPECTRAL_SOURCE=aviris` before the Slurm scripts (the parallel workers read it from the environment).

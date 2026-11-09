@@ -64,10 +64,13 @@ need_extract <- COV_REEXTRACT || !file.exists(LOC_F) || !grid_ok() ||
   !all(LOCS$CLUSTER_ID %in% utils::read.csv(LOC_F)$CLUSTER_ID)
 ## AVIRIS: the tables are also stale when the cached PCA fit no longer matches the mosaic's wavelengths, the band
 ## windows or AV_N_PC / AV_NDVI_MAX (-> 03 re-fits and re-extracts by itself), or when they predate the fit / raster
-if (!need_extract && SPECTRAL_SOURCE == "aviris" &&
-    (!aviris_fit_current() || !aviris_tables_current(c(LOC_F, GRD_F)))) {
-  cat("AVIRIS fit / feature raster is outdated for the current wavelengths and band settings -> re-fit and re-extract\n")
-  need_extract <- TRUE
+if (!need_extract && SPECTRAL_SOURCE == "aviris") {
+  .fit_ok <- aviris_fit_current()
+  .fea_ok <- .fit_ok && aviris_features_current(readRDS(file.path(av_cache_dir(), "aviris_fit.rds")))
+  if (!.fit_ok || !.fea_ok || !aviris_tables_current(c(LOC_F, GRD_F))) {
+    cat("AVIRIS fit / feature raster / tables are outdated for the current wavelengths, band windows or index definitions",
+        "-> re-fit / re-make / re-extract as needed\n")
+    need_extract <- TRUE }
 }
 if (!need_extract) {
   loc <- utils::read.csv(LOC_F, check.names = FALSE); grd <- utils::read.csv(GRD_F, check.names = FALSE)

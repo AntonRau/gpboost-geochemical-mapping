@@ -131,6 +131,7 @@ set.seed(SEED)
 RES_ROOT <- file.path(OUT_DIR, "results")
 FIG_ROOT <- file.path(OUT_DIR, "figures")
 RES_GROUPS <- c(
+  "0_data"       = "^aviris_check_",               # stage 0: AVIRIS covariate checks (R/0_data/05_check_aviris.R)
   "7_design"     = "^alc_",                        # stage 7: active learning / sampling design (R/7_design)
   "3_elements"   = "^elements_|_elements_config\\.rds$",
   "5_conformal"  = "_uacqr_",
@@ -140,7 +141,7 @@ RES_GROUPS <- c(
   "1_mean"       = "^(gp_|idw_|gpboost_|linear_|boost_|rf_|rfgp_|model_shape_sources|pooled_)")
 FIG_GROUPS <- c(
   "7_design"     = "^fig_alc",
-  "0_data"       = "^fig0[123]_|^fig_covariate_|^fig_predictor_contrast",
+  "0_data"       = "^fig0[123]_|^fig_covariate_|^fig_predictor_contrast|^fig_aviris_",
   "5_conformal"  = "^fig11_quantile_surfaces_uacqr",
   "1_mean"       = "^fig0[4567]_|^fig_models_|^gp_|^fig10_|^fig12_",
   "2_quantile"   = "^fig11_|^fig_quantile_",

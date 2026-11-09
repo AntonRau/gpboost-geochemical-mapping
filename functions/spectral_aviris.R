@@ -108,11 +108,14 @@ aviris_good_bands <- function(wl, band_sd = NULL, share_na = NULL, band_med = NU
 ## ---- indices ---------------------------------------------------------------------------------------
 ## band-depth definitions: centre, left shoulder, right shoulder (nm); the depth is 1 - R(centre) / continuum,
 ## continuum = straight line between the two shoulder means (classic continuum removal at one feature)
+## Both shoulders must lie OUTSIDE the neighbouring absorption bands, otherwise the depth of one mineral is the
+## depth of its neighbour with the sign flipped (the first version had 2210 and 2215 nm inside the 2.2 um Al-OH
+## trough; 99 % of the "kaolinite depths" came out negative and anti-correlated with alteration).
 AV_DEPTH_DEF <- list(
   av_fe3_900   = c(900,  760,  1050),   # ferric iron crystal-field absorption (hematite, goethite, jarosite)
-  av_kaol_2165 = c(2165, 2120, 2210),   # kaolinite / alunite 2.16-2.17 um
+  av_kaol_2165 = c(2165, 2120, 2260),   # kaolinite / alunite 2.16-2.17 um (same hull as the Al-OH doublet)
   av_aloh_2200 = c(2205, 2140, 2260),   # Al-OH: sericite / muscovite / kaolinite / alunite
-  av_mgoh_2250 = c(2255, 2215, 2295),   # Mg-OH / chlorite / epidote
+  av_mgoh_2250 = c(2255, 2235, 2285),   # Mg-OH / chlorite / epidote 2.25-2.26 um, shoulders clear of 2.2 and 2.33
   av_carb_2335 = c(2335, 2280, 2390))   # carbonate (calcite, dolomite) and Mg-OH (chlorite, talc)
 AV_INDEX_NAMES <- c("av_albedo", "av_ndvi", "av_ferric_ratio", names(AV_DEPTH_DEF))
 
@@ -222,13 +225,21 @@ aviris_feature_fun <- function(fit) {
     out
   }
 }
+.av_feature_def <- function(fit) list(depth_def = AV_DEPTH_DEF, index_names = AV_INDEX_NAMES, half_nm = AV_HALF_NM,
+                                      ndwi_min = AV_NDWI_MIN, n_pc = fit$n_pc, fitted = fit$fitted)
+## is the cached feature raster still valid for this fit and the current index definitions?
+aviris_features_current <- function(fit) {
+  f_tif <- file.path(av_cache_dir(), "aviris_features_10m.tif"); f_def <- paste0(f_tif, ".def.rds")
+  file.exists(f_tif) && file.exists(f_def) && identical(readRDS(f_def), .av_feature_def(fit))
+}
 aviris_features <- function(fit, r = NULL, path = fit$path, refit = AV_REFIT) {
-  f_tif <- file.path(av_cache_dir(), "aviris_features_10m.tif")
+  f_tif <- file.path(av_cache_dir(), "aviris_features_10m.tif"); f_def <- paste0(f_tif, ".def.rds")
   lyr_names <- c(sprintf("av_pc_%02d", seq_len(fit$n_pc)), AV_INDEX_NAMES)
-  if (!refit && file.exists(f_tif) && file.mtime(f_tif) >= fit$fitted) {
+  if (!refit && aviris_features_current(fit)) {
     f <- terra::rast(f_tif)
     if (terra::nlyr(f) == length(lyr_names)) { names(f) <- lyr_names
       cat("AVIRIS feature raster re-used:", f_tif, "\n"); return(f) } }
+  if (file.exists(f_tif)) cat("AVIRIS feature raster in the cache was made with another fit / other index definitions -> re-made\n")
   if (is.null(r)) r <- terra::rast(path)
   cat("Computing the AVIRIS feature raster (one pass over the mosaic) ->", f_tif, "\n")
   tmp  <- tempfile(fileext = ".tif")
@@ -237,6 +248,7 @@ aviris_features <- function(fit, r = NULL, path = fit$path, refit = AV_REFIT) {
   names(feat) <- c(sprintf("av_pc_%02d", seq_len(fit$n_pc)), AV_INDEX_NAMES)   # layer names into the file
   terra::writeRaster(feat, f_tif, overwrite = TRUE, datatype = "FLT4S", gdal = c("COMPRESS=DEFLATE", "TILED=YES"))
   rm(feat); unlink(tmp)
+  saveRDS(.av_feature_def(fit), f_def)
   terra::rast(f_tif)
 }
 
