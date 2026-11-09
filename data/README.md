@@ -18,7 +18,7 @@ Self-contained inputs for the pipeline (everything in the repo).
 - `covariates_at_localities.csv`, `covariates_at_grid.csv` — terrain + Sentinel-2 covariates (`03_extract_covariates.R`,
   `SPECTRAL_SOURCE = "sentinel"`, the default).
 - `covariates_aviris_at_localities.csv`, `covariates_aviris_at_grid.csv` — terrain + AVIRIS-5 covariates
-  (`SPECTRAL_SOURCE = "aviris"`): `av_pc_01..` shape PCs + albedo, NDVI, ferric ratio and 5 band depths; localities =
+  (`SPECTRAL_SOURCE = "aviris"`): `av_pc_01..` shape PCs + albedo, NDVI, ferric ratio, cellulose absorption index and 5 band depths; localities =
   mean over a 25 m buffer, grid = mean over the 100 m cell (`n_av_px` = valid AVIRIS pixels in the buffer, not a covariate).
 - `aviris/` — the AVIRIS fit and its provenance (`functions/spectral_aviris.R`): `aviris_pca_loadings.csv` (loadings per
   wavelength), `aviris_pca_variance.csv`, `aviris_bands.csv` (good / dropped bands), the cached fit (`aviris_fit.rds`) and

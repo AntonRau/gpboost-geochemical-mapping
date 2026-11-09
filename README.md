@@ -189,8 +189,8 @@ models; the 7 terrain covariates, the location-only models and the element model
 `"aviris"` the 424-band AVIRIS-5 mosaic (`2_data/AVIRIS5_Golconda/`, 10.7 m, EPSG:26911, 2025-08-08) is turned into
 covariates by `functions/spectral_aviris.R`: water-vapour and edge bands dropped, vegetation (NDVI) and water (NDWI)
 masked, every spectrum divided by its mean reflectance ("shape"), a PCA fitted on a regular sample of the mosaic
-(`AV_N_PC` = 10 scores kept, loadings archived in `data/processed/aviris/`), plus albedo, NDVI, a ferric ratio and
-continuum-removed band depths at 0.90, 2.165, 2.20, 2.25 and 2.335 um. The features are computed at 10.7 m and then
+(`AV_N_PC` = 10 scores kept, loadings archived in `data/processed/aviris/`), plus albedo, NDVI, a ferric ratio, the
+cellulose absorption index (dry vegetation) and continuum-removed band depths at 0.90, 2.165, 2.20, 2.25 and 2.335 um. The features are computed at 10.7 m and then
 averaged over a 25 m buffer at each locality and over each 100 m cell of the grid (`covariates_aviris_at_*.csv`).
 Everything of such a run goes to `output[_nu..]_aviris/`, so the Sentinel results stay untouched and the two can be
 compared model by model.

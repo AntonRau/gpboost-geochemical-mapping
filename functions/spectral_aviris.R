@@ -14,13 +14,14 @@
 ##                    explained variance and the fit are written to data/processed/aviris/ (reproducible, unlike
 ##                    the provider's Sentinel PCA). Label-free, so no target leakage; the in-fold PCA of the
 ##                    boosters (gpb_feat_ctx, features = "pca") still sits on top of these covariates.
-##   5. indices     : albedo, NDVI, ferric ratio R650/R450 and continuum-removed band depths at the diagnostic
+##   5. indices     : albedo, NDVI, ferric ratio R650/R450, cellulose absorption index (dry vegetation) and
+##                    continuum-removed band depths at the diagnostic
 ##                    wavelengths (ferric Fe 0.90, kaolinite/alunite 2.165, Al-OH 2.20, Mg-OH/chlorite 2.25,
 ##                    carbonate 2.335 um); window means of +-AV_HALF_NM nm, so single noisy bands do not matter
-##   6. raster      : aviris_features_10m.tif (AV_N_PC + 8 layers, cached; re-made if the fit is newer)
+##   6. raster      : aviris_features_10m.tif (AV_N_PC + 9 layers, cached; re-made when fit or index definitions change)
 ##   7. tables      : localities = mean over an AV_BUFFER_M buffer (the 25 m clustering radius of a locality);
 ##                    grid = area-weighted mean over each GRID_M cell (terra::resample "average")
-## Column names: av_pc_01.. (COV_AVIRIS_PC) and the 8 index names (COV_AVIRIS_IDX, functions/covariates.R).
+## Column names: av_pc_01.. (COV_AVIRIS_PC) and the 9 index names (COV_AVIRIS_IDX, functions/covariates.R).
 ## Settings can be set before source(): AVIRIS_PATH, AV_N_PC, AV_N_SAMPLE, AV_NDVI_MAX, AV_NDWI_MIN, AV_BUFFER_M, AV_REFIT.
 
 if (!exists("AV_N_PC"))     AV_N_PC     <- 10L          # shape PCs kept as covariates
@@ -117,7 +118,12 @@ AV_DEPTH_DEF <- list(
   av_aloh_2200 = c(2205, 2140, 2260),   # Al-OH: sericite / muscovite / kaolinite / alunite
   av_mgoh_2250 = c(2255, 2235, 2285),   # Mg-OH / chlorite / epidote 2.25-2.26 um, shoulders clear of 2.2 and 2.33
   av_carb_2335 = c(2335, 2280, 2390))   # carbonate (calcite, dolomite) and Mg-OH (chlorite, talc)
-AV_INDEX_NAMES <- c("av_albedo", "av_ndvi", "av_ferric_ratio", names(AV_DEPTH_DEF))
+## CAI = 0.5 (R2000 + R2200) - R2100 (Nagler et al. 2000; Daughtry 2001; reflectance 0-1 units): the cellulose / lignin
+## absorption at 2.09-2.10 um of DRY plant material (sagebrush, litter), which NDVI cannot see. Positive = dry
+## vegetation, soils and rocks near or below 0. Kept on every pixel with data (like albedo and NDVI): it describes
+## cover, so the trees can discount it, rather than masking on a guessed threshold. Caveat: a deep 2.2 um Al-OH band
+## also lowers CAI (the 2.2 shoulder sits in that band), so CAI and the Al-OH depth are not independent.
+AV_INDEX_NAMES <- c("av_albedo", "av_ndvi", "av_ferric_ratio", "av_cai", names(AV_DEPTH_DEF))
 
 .bw_idx <- function(wl, centre, half = AV_HALF_NM, good = rep(TRUE, length(wl))) {
   i <- which(abs(wl - centre) <= half & good)
@@ -130,9 +136,11 @@ AV_INDEX_NAMES <- c("av_albedo", "av_ndvi", "av_ferric_ratio", names(AV_DEPTH_DE
 aviris_indices <- function(X, wl, good) {
   bm <- function(nm) .band_mean(X, .bw_idx(wl, nm, good = good))
   r450 <- bm(450); r650 <- bm(650); r660 <- bm(660); r850 <- bm(850)
+  r2010 <- bm(2010); r2100 <- bm(2100); r2200 <- bm(2200)      # 2010: the first good band after the 1760-2000 window
   out <- cbind(av_albedo = rowMeans(X[, good, drop = FALSE]),
                av_ndvi   = (r850 - r660) / (r850 + r660),
-               av_ferric_ratio = r650 / r450)
+               av_ferric_ratio = r650 / r450,
+               av_cai    = 0.5 * (r2010 + r2200) - r2100)
   for (nm in names(AV_DEPTH_DEF)) { d <- AV_DEPTH_DEF[[nm]]
     Rc <- bm(d[1]); Rl <- bm(d[2]); Rr <- bm(d[3])
     cont <- Rl + (Rr - Rl) * (d[1] - d[2]) / (d[3] - d[2])
@@ -208,7 +216,7 @@ aviris_fit <- function(r = NULL, path = aviris_path(), refit = AV_REFIT) {
 
 ## ---- feature raster at 10.7 m ----------------------------------------------------------------------------
 ## pixel -> (av_pc_01.., indices); PCs, ferric ratio and depths are NA on vegetation / water / NoData,
-## albedo and NDVI are kept everywhere there is data
+## albedo, NDVI and CAI are kept everywhere there is data
 aviris_feature_fun <- function(fit) {
   pc_names <- sprintf("av_pc_%02d", seq_len(fit$n_pc))
   function(model, newdata, ...) {
@@ -220,7 +228,7 @@ aviris_feature_fun <- function(fit) {
     Z   <- X[ok, fit$good, drop = FALSE]; Z <- Z / rowMeans(Z)
     sc  <- sweep(Z, 2, fit$center, "-") %*% fit$rotation
     mask <- (idx[, "av_ndvi"] > fit$ndvi_max) %in% TRUE | .aviris_water(X[ok, , drop = FALSE], fit$wl, fit$good) %in% TRUE
-    sc[mask, ] <- NA; idx[mask, setdiff(AV_INDEX_NAMES, c("av_albedo", "av_ndvi"))] <- NA
+    sc[mask, ] <- NA; idx[mask, setdiff(AV_INDEX_NAMES, c("av_albedo", "av_ndvi", "av_cai"))] <- NA
     out[ok, ] <- cbind(sc, idx)
     out
   }

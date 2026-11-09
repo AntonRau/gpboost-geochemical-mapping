@@ -14,7 +14,7 @@
 ## SPECTRAL_SOURCE (00_setup.R; "sentinel" default, or "aviris") picks the spectral covariate set and the
 ## covariate tables; the terrain set is the same for both:
 ##   "sentinel": data/processed/covariates_at_*.csv          s2_01..s2_12 (+ pca_01..05 if COV_USE_PCA)
-##   "aviris"  : data/processed/covariates_aviris_at_*.csv   av_pc_01.. (shape PCs) + 8 AVIRIS indices
+##   "aviris"  : data/processed/covariates_aviris_at_*.csv   av_pc_01.. (shape PCs) + 9 AVIRIS indices
 ##               (functions/spectral_aviris.R); results of such a run go to output[_nu..]_aviris/
 ## The AVIRIS columns are read from the header of the table (so AV_N_PC of the extraction decides), with the
 ## nominal list as fallback before the table exists.
@@ -24,7 +24,7 @@ if (!exists("SPECTRAL_SOURCE")) SPECTRAL_SOURCE <- "sentinel"     # normally set
 COV_TERRAIN  <- c("elevation", "slope", "northness", "eastness", "tpi", "tri", "roughness")
 COV_SENTINEL <- sprintf("s2_%02d", 1:12)        # the 12 Sentinel-2 index bands
 COV_PCA      <- sprintf("pca_%02d", 1:5)         # the 5 provided Sentinel-2 PCA bands
-COV_AVIRIS_IDX <- c("av_albedo", "av_ndvi", "av_ferric_ratio",               # AVIRIS indices (spectral_aviris.R)
+COV_AVIRIS_IDX <- c("av_albedo", "av_ndvi", "av_ferric_ratio", "av_cai",     # AVIRIS indices (spectral_aviris.R)
                     "av_fe3_900", "av_kaol_2165", "av_aloh_2200", "av_mgoh_2250", "av_carb_2335")
 COV_AVIRIS_PC_NOMINAL <- sprintf("av_pc_%02d", seq_len(if (exists("AV_N_PC")) AV_N_PC else 10L))
 
@@ -75,7 +75,8 @@ COV_DESC <- c(
   pca_05 = "PCA-5 (mafic vs clay)",
   ## AVIRIS-5 (functions/spectral_aviris.R); the shape PCs are labelled av_pc_k -> "AVIRIS shape PC k"
   av_albedo = "AVIRIS albedo (mean reflectance)", av_ndvi = "AVIRIS NDVI",
-  av_ferric_ratio = "Ferric iron ratio R650/R450", av_fe3_900 = "Ferric Fe band depth 0.90 um",
+  av_ferric_ratio = "Ferric iron ratio R650/R450", av_cai = "Cellulose absorption index (dry vegetation)",
+  av_fe3_900 = "Ferric Fe band depth 0.90 um",
   av_kaol_2165 = "Kaolinite/alunite depth 2.165 um", av_aloh_2200 = "Al-OH depth 2.20 um (sericite/kaolinite)",
   av_mgoh_2250 = "Mg-OH/chlorite/epidote depth 2.25 um", av_carb_2335 = "Carbonate/Mg-OH depth 2.335 um")
 cov_desc <- function(cols) {

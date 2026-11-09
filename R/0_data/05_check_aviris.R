@@ -59,6 +59,16 @@ if (!is.null(sen)) {
   write.csv(cs, out_file("aviris_check_cross_sensor.csv"), row.names = FALSE)
 }
 
+## ---- 1b. dry vegetation: CAI distribution and its relation to the other indices --------------------
+if ("av_cai" %in% names(av)) {
+  ok <- stats::complete.cases(av[, c("av_cai", "av_ndvi", "av_aloh_2200", "av_albedo")])
+  cat(sprintf("\n== CAI (dry vegetation) at the localities: quantiles 5/25/50/75/95 %% = %s | share > 0: %.2f\n",
+              paste(sprintf("%.4f", quantile(av$av_cai, c(.05, .25, .5, .75, .95), na.rm = TRUE)), collapse = " "), mean(av$av_cai > 0, na.rm = TRUE)))
+  cat(sprintf("   cor(CAI, NDVI) = %.2f | cor(CAI, Al-OH depth) = %.2f | cor(CAI, albedo) = %.2f | CAI at locality 947 (dry-vegetation example) = %s\n",
+              cor(av$av_cai[ok], av$av_ndvi[ok]), cor(av$av_cai[ok], av$av_aloh_2200[ok]), cor(av$av_cai[ok], av$av_albedo[ok]),
+              if (947 %in% av$CLUSTER_ID) sprintf("%.4f", av$av_cai[av$CLUSTER_ID == 947]) else "n/a"))
+}
+
 ## ---- 2. PCA summary -----------------------------------------------------------------------------
 wl_good <- fit$wl[fit$good]
 pca_df <- data.frame(pc = seq_len(fit$n_pc), prop_var = round(fit$ev[seq_len(fit$n_pc)], 4),
@@ -149,8 +159,8 @@ for (k in 1:3) terra::plot(feat[[sprintf("av_pc_%02d", k)]], main = sprintf("sha
 dev.off()
 
 ## 4d index maps
-png(fig_file("fig_aviris_index_maps.png"), width = 2400, height = 1300, res = 130)
-par(mfrow = c(2, 4), mar = c(2.5, 2.5, 2.5, 4))
+png(fig_file("fig_aviris_index_maps.png"), width = 2400, height = 1900, res = 130)
+par(mfrow = c(3, 3), mar = c(2.5, 2.5, 2.5, 4))
 for (c in IDX) terra::plot(feat[[c]], main = cov_desc(c), col = hcl.colors(64, "viridis"),
                            range = unlist(terra::global(feat[[c]], fun = quantile, probs = c(.02, .98), na.rm = TRUE)))
 dev.off()
