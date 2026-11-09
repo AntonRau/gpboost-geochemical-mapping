@@ -124,7 +124,7 @@ png(fig_file("fig_aviris_loadings.png"), width = 1600, height = 1100, res = 140)
 par(mfrow = c(3, 2), mar = c(3.5, 3.5, 2, 1), mgp = c(2.2, .7, 0))
 for (k in 1:min(6, fit$n_pc)) {
   plot(wl_good, fit$rotation[, k], type = "l", lwd = 1.3, xlab = "wavelength (nm)", ylab = "loading",
-       main = sprintf("shape PC %d  (%.1f %% of variance)", k, 100 * fit$ev[k]))
+       main = sprintf("spectral-shape PC %d  (%.1f %% of variance)", k, 100 * fit$ev[k]))
   abline(h = 0, col = "grey60"); abline(v = c(900, 2165, 2205, 2255, 2335), lty = 3, col = "firebrick")
   for (w in seq_len(nrow(AV_WV_WINDOWS))) rect(AV_WV_WINDOWS[w, 1], par("usr")[3], AV_WV_WINDOWS[w, 2], par("usr")[4], col = adjustcolor("grey50", .2), border = NA)
 }
@@ -153,8 +153,8 @@ dev.off()
 st <- function(x) { q <- terra::global(x, fun = quantile, probs = c(.02, .98), na.rm = TRUE); terra::clamp((x - q[[1]]) / (q[[2]] - q[[1]]), 0, 1) }
 png(fig_file("fig_aviris_pc_maps.png"), width = 2400, height = 900, res = 130)
 par(mfrow = c(1, 4), mar = c(2.5, 2.5, 2.5, 4))
-terra::plotRGB(c(st(feat[["av_pc_01"]]), st(feat[["av_pc_02"]]), st(feat[["av_pc_03"]])) * 255, main = "shape PCs 1 / 2 / 3 (RGB, 2-98 % stretch)", axes = TRUE)
-for (k in 1:3) terra::plot(feat[[sprintf("av_pc_%02d", k)]], main = sprintf("shape PC %d", k), col = hcl.colors(64, "RdBu", rev = TRUE),
+terra::plotRGB(c(st(feat[["av_pc_01"]]), st(feat[["av_pc_02"]]), st(feat[["av_pc_03"]])) * 255, main = "spectral-shape PCs 1 / 2 / 3 (RGB, 2-98 % stretch)", axes = TRUE)
+for (k in 1:3) terra::plot(feat[[sprintf("av_pc_%02d", k)]], main = sprintf("spectral-shape PC %d", k), col = hcl.colors(64, "RdBu", rev = TRUE),
                            range = unlist(terra::global(feat[[sprintf("av_pc_%02d", k)]], fun = quantile, probs = c(.02, .98), na.rm = TRUE)))
 dev.off()
 

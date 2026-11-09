@@ -31,7 +31,7 @@ R/
     01_prepare.R               # reproduce target from data/raw/ -> data/processed/ (verified = demo)
     02_load_data.R             # read processed inputs; scale to km
     03_extract_covariates.R    # terrain (DEM) + spectral covariates at localities + grid (needs terra):
-                               #   SPECTRAL_SOURCE = "sentinel" (12 indices + 5 PCA bands) | "aviris" (AVIRIS-5 shape PCs
+                               #   SPECTRAL_SOURCE = "sentinel" (12 indices + 5 PCA bands) | "aviris" (AVIRIS-5 spectral-shape PCs
                                #   + band depths, functions/spectral_aviris.R); covariate/element-vs-Cu correlation tables
     04_inspect_aviris.R        # first look at the AVIRIS-5 mosaic: header, bands, coverage, quicklook (not in run_all)
     05_check_aviris.R          # checks of the AVIRIS covariates: Sentinel cross-check, PCA, indices vs mapped geology (not in run_all)
@@ -202,7 +202,7 @@ FIX_NU <- 0.5; SPECTRAL_SOURCE <- "aviris"; TARGET <- "Cu"; source("run_all.R") 
 ```
 
 `R/0_data/05_check_aviris.R` verifies the covariate set before any model run: the AVIRIS NDVI and iron-oxide ratio
-must agree with the independent Sentinel indices at the localities (r ≈ 0.8), the shape PCs are compared with the
+must agree with the independent Sentinel indices at the localities (r ≈ 0.8), the spectral-shape PCs are compared with the
 band depths, and every depth is tabulated by geologic map unit and inside / outside the mapped alteration (the
 held-out shapefiles are used only to check that an index behaves like its mineral, never for model choices).
 

@@ -73,7 +73,8 @@ COV_DESC <- c(
   pca_01 = "PCA-1 (iron-oxide/ferric)", pca_02 = "PCA-2 (iron-oxide/chlorite)",
   pca_03 = "PCA-3 (gossan/alteration)", pca_04 = "PCA-4 (residual/mixed)",
   pca_05 = "PCA-5 (mafic vs clay)",
-  ## AVIRIS-5 (functions/spectral_aviris.R); the shape PCs are labelled av_pc_k -> "AVIRIS shape PC k"
+  ## AVIRIS-5 (functions/spectral_aviris.R); av_pc_k -> "AVIRIS spectral-shape PC k" (brightness-normalised spectrum;
+  ## "shape" here is the form of the reflectance curve, NOT the Matern shape parameter nu of the GP kernel)
   av_albedo = "AVIRIS albedo (mean reflectance)", av_ndvi = "AVIRIS NDVI",
   av_ferric_ratio = "Ferric iron ratio R650/R450", av_cai = "Cellulose absorption index (dry vegetation)",
   av_fe3_900 = "Ferric Fe band depth 0.90 um",
@@ -82,7 +83,7 @@ COV_DESC <- c(
 cov_desc <- function(cols) {
   out <- unname(COV_DESC[cols])
   pcs <- grepl("^av_pc_[0-9]+$", cols)
-  out[pcs] <- sprintf("AVIRIS shape PC %d", as.integer(sub("av_pc_", "", cols[pcs])))
+  out[pcs] <- sprintf("AVIRIS spectral-shape PC %d", as.integer(sub("av_pc_", "", cols[pcs])))
   ifelse(is.na(out), cols, out)
 }
 cov_group <- function(cols) ifelse(cols %in% COV_TERRAIN, "Terrain",

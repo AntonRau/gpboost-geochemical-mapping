@@ -9,7 +9,8 @@
 ##   1. good bands  : AV_WL_RANGE minus the water-vapour / O2-A windows minus constant, fill (-0.01) or mostly-NoData bands
 ##   2. masks       : NoData; vegetation (NDVI > AV_NDVI_MAX) and water (NDWI > AV_NDWI_MIN) -> spectral features NA
 ##   3. shape       : every spectrum divided by its mean reflectance over the good bands (= albedo), which removes
-##                    brightness / illumination and leaves the absorption features (the partners' "shape PCs")
+##                    brightness / illumination and leaves the absorption features (the partners' "shape PCs"; this is
+##                    the SPECTRAL shape of the reflectance curve -- not the Matern shape parameter nu of the GP kernel)
 ##   4. PCA         : prcomp on a regular sample of AV_N_SAMPLE unmasked pixels; AV_N_PC scores kept; loadings,
 ##                    explained variance and the fit are written to data/processed/aviris/ (reproducible, unlike
 ##                    the provider's Sentinel PCA). Label-free, so no target leakage; the in-fold PCA of the
