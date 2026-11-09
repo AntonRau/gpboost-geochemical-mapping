@@ -30,8 +30,10 @@ R/
                                #   output layout: out_file() / fig_file()
     01_prepare.R               # reproduce target from data/raw/ -> data/processed/ (verified = demo)
     02_load_data.R             # read processed inputs; scale to km
-    03_extract_covariates.R    # terrain (DEM) + 12 Sentinel indices + 5 Sentinel PCA bands at localities
-                               #   + grid (needs terra); covariate/element-vs-Cu correlation tables
+    03_extract_covariates.R    # terrain (DEM) + spectral covariates at localities + grid (needs terra):
+                               #   SPECTRAL_SOURCE = "sentinel" (12 indices + 5 PCA bands) | "aviris" (AVIRIS-5 shape PCs
+                               #   + band depths, functions/spectral_aviris.R); covariate/element-vs-Cu correlation tables
+    04_inspect_aviris.R        # first look at the AVIRIS-5 mosaic: header, bands, coverage, quicklook (not in run_all)
   1_mean/                      # mean prediction of log10 Cu (Results 1)
     10_idw.R                   # native IDW baseline (reproduces the demo) + grid
     11_gp_fit.R                # GP (Matérn 3/2) on all localities -> covariance parameters + β
@@ -79,7 +81,8 @@ functions/
   alc.R                        # stage 7: GP posterior covariance, ALC criterion (3 weights), greedy batch, ALM / maximin / random
   build_grid.R                 # regular prediction grid at GRID_M metres, masked to the quadrangle
   idw.R                        # native inverse-distance-weighting predictor
-  covariates.R                 # terrain + Sentinel (+ PCA) covariates: load/merge, standardise, X
+  covariates.R                 # terrain + spectral covariates (Sentinel or AVIRIS, SPECTRAL_SOURCE): load/merge, standardise, X, labels
+  spectral_aviris.R            # AVIRIS-5 mosaic -> good bands, shape-normalised PCA, band-depth indices, feature raster, buffer / cell means
   elements.R                   # co-located E-spec elements as features
   cv_folds.R                   # outer folds (random / k-means 10-fold), inner folds + calibration split of the same scheme
   tuning.R                     # nested CV: booster tuned inside every outer fold; cache in output/<TARGET>/nested_tuning/
@@ -176,6 +179,27 @@ On Linux the passes are split over `ALC_CORES` forked R workers (`alc.sh` sets i
 the BLAS / OpenMP threads to 1), ~30 s with 8 workers. So the design script with its 50 bootstrap draws
 belongs on the cluster; a laptop run of the proposal alone is fine with `ALC_N_BOOT <- 0`. Outputs: `output[_nu12]/<TARGET>/results/7_design/alc_*.csv`,
 `figures/7_design/fig_alc_*.png`.
+
+## Spectral covariates: Sentinel-2 or AVIRIS-5 (SPECTRAL_SOURCE)
+
+`SPECTRAL_SOURCE` (00_setup.R; `"sentinel"` default, `"aviris"`) picks the remote-sensing product behind the `+ cov`
+models; the 7 terrain covariates, the location-only models and the element models are the same in both. With
+`"aviris"` the 424-band AVIRIS-5 mosaic (`2_data/AVIRIS5_Golconda/`, 10.7 m, EPSG:26911, 2025-08-08) is turned into
+covariates by `functions/spectral_aviris.R`: water-vapour and edge bands dropped, vegetation (NDVI) and water (NDWI)
+masked, every spectrum divided by its mean reflectance ("shape"), a PCA fitted on a regular sample of the mosaic
+(`AV_N_PC` = 10 scores kept, loadings archived in `data/processed/aviris/`), plus albedo, NDVI, a ferric ratio and
+continuum-removed band depths at 0.90, 2.165, 2.20, 2.25 and 2.335 um. The features are computed at 10.7 m and then
+averaged over a 25 m buffer at each locality and over each 100 m cell of the grid (`covariates_aviris_at_*.csv`).
+Everything of such a run goes to `output[_nu..]_aviris/`, so the Sentinel results stay untouched and the two can be
+compared model by model.
+
+```r
+FIX_NU <- 0.5; SPECTRAL_SOURCE <- "aviris"; source("R/0_data/04_inspect_aviris.R")    # optional: look at the mosaic first
+FIX_NU <- 0.5; SPECTRAL_SOURCE <- "aviris"; source("R/0_data/03_extract_covariates.R") # fit + feature raster + tables (minutes)
+FIX_NU <- 0.5; SPECTRAL_SOURCE <- "aviris"; TARGET <- "Cu"; source("run_all.R")        # the whole pipeline with AVIRIS covariates
+```
+
+On Euler: `export SPECTRAL_SOURCE=aviris` before the Slurm scripts (the parallel workers read it from the environment).
 
 ## Several elements (TARGET)
 

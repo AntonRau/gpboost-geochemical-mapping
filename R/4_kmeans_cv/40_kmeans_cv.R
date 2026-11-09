@@ -60,7 +60,7 @@ for (nm in c("CFG_GPB", "CFG_GPB_COV", if (!is.null(CFG_GPB_COVALL)) "CFG_GPB_CO
       paste(sprintf("%s=%s", names(cf$params), unlist(cf$params)), collapse = ", "))) }
 
 ## ---- model registry: each returns predicted ppm at the held-out rows -------
-have_cov <- file.exists(file.path(PROC_DIR, "covariates_at_localities.csv"))
+have_cov <- file.exists(.cov_loc_path())
 mc <- if (have_cov) add_cov_localities(model) else NULL
 ## co-located elements (30): only once 30 has run -- its tuned configs are re-used here
 have_el <- file.exists(RAW_CSV) &&

@@ -34,6 +34,7 @@ TG <- TARGETS[[TARGET]]
 tlab <- function(s) {
   s <- gsub("\\bCu\\b", TARGET, s)
   s <- gsub("\\bcopper\\b", TG$name, s)
+  s <- gsub("\\bSentinel\\b", SPEC_LABEL, s)                 # "terrain + Sentinel" -> "terrain + AVIRIS" (see below)
   gsub("\\bCopper\\b", paste0(toupper(substr(TG$name, 1, 1)), substring(TG$name, 2)), s)
 }
 TPROC_DIR <- file.path(PROC_DIR, TARGET)                  # processed inputs of THIS target
@@ -49,15 +50,32 @@ if (!exists("FIX_NU")) FIX_NU <- NULL
 MATERN_SHAPE <- if (is.null(FIX_NU)) 1.5 else as.numeric(FIX_NU)   # Matern 3/2; alternatives: 0.5 (exponential), 2.5
 NU_LAB <- unname(c("0.5" = "1/2", "1.5" = "3/2", "2.5" = "5/2")[as.character(MATERN_SHAPE)])
 if (is.na(NU_LAB)) NU_LAB <- format(MATERN_SHAPE)
+## --- Spectral covariate source ----------------------------------------------------------------------
+## SPECTRAL_SOURCE (set BEFORE source(), e.g.  SPECTRAL_SOURCE <- "aviris"; source("run_all.R"), or as environment
+## variable; default "sentinel"): which remote-sensing product provides the spectral covariates of the *_cov models.
+##   "sentinel": 12 Sentinel-2 index bands + 5 provided PCA bands     -> data/processed/covariates_at_*.csv
+##   "aviris"  : AVIRIS-5 hyperspectral mosaic (2_data/AVIRIS5_Golconda) -> shape PCs + band-depth indices
+##               (functions/spectral_aviris.R)                            -> data/processed/covariates_aviris_at_*.csv
+## The 7 terrain covariates are the same in both. An "aviris" run writes ALL its results to output[_nu..]_aviris/
+## (OUT_SUFFIX below), so the Sentinel results are never overwritten; the location-only and element models are
+## identical in both runs. Exported to the environment so the parallel workers of 50 / nested_prefill inherit it.
+if (!exists("SPECTRAL_SOURCE")) SPECTRAL_SOURCE <- Sys.getenv("SPECTRAL_SOURCE", "sentinel")
+SPECTRAL_SOURCE <- match.arg(tolower(SPECTRAL_SOURCE), c("sentinel", "aviris"))
+Sys.setenv(SPECTRAL_SOURCE = SPECTRAL_SOURCE)
+SPEC_LABEL <- c(sentinel = "Sentinel", aviris = "AVIRIS")[[SPECTRAL_SOURCE]]   # figure / console label
 ## OUT_SUFFIX (set before source(), or as environment variable, e.g. OUT_SUFFIX <- "bench_vecchia"): a test run
 ## writes everything (results, figures, tuning cache) to output[_nu..]_<suffix>/ and never touches the main
 ## run. The environment variable also reaches the parallel workers of 50 / nested_prefill (they inherit it).
 if (!exists("OUT_SUFFIX")) OUT_SUFFIX <- Sys.getenv("OUT_SUFFIX", "")
+if (SPECTRAL_SOURCE == "aviris" && !grepl("aviris", OUT_SUFFIX))   # aviris -> output[_nu..]_aviris[_<suffix>]
+  OUT_SUFFIX <- if (nzchar(OUT_SUFFIX)) paste0("aviris_", OUT_SUFFIX) else "aviris"
+Sys.setenv(OUT_SUFFIX = OUT_SUFFIX)
 OUT_BASE <- file.path(PROJECT_ROOT,                       # generated results (all targets)
                       paste0(if (is.null(FIX_NU)) "output" else paste0("output_nu", gsub("[^0-9]", "", NU_LAB)),
                              if (nzchar(OUT_SUFFIX)) paste0("_", OUT_SUFFIX) else ""))
 OUT_DIR  <- file.path(OUT_BASE, TARGET)                   # results of THIS target
 if (!is.null(FIX_NU)) cat(sprintf("[FIX_NU] Matern nu = %s fixed everywhere -> %s\n", NU_LAB, basename(OUT_BASE)))
+if (SPECTRAL_SOURCE != "sentinel") cat(sprintf("[SPECTRAL] %s covariates -> %s\n", SPEC_LABEL, basename(OUT_BASE)))
 cat(sprintf("[TARGET] %s (%s, raw column %s) -> %s\n", TARGET, TG$name, TG$col,
             file.path(basename(OUT_BASE), TARGET)))
 

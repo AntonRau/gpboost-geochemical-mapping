@@ -25,7 +25,7 @@ FIG <- file.path(OUT_DIR, "figures"); dir.create(FIG, showWarnings = FALSE, recu
 if (!exists("GEO_SURFACE")) GEO_SURFACE <- "gpboost_cov"
 surf_spec <- list(
   gpboost_cov = list(f = "gpboost_cov_prediction_grid.csv", col = "gpboost_cov_ppm",
-                     lab = "GPBoost + terrain + Sentinel"),
+                     lab = paste0("GPBoost + terrain + ", SPEC_LABEL)),
   gp          = list(f = "gp_prediction_grid.csv",      col = "gp_ppm",      lab = sprintf("GP (Matern %s)", NU_LAB)),
   gpboost     = list(f = "gpboost_prediction_grid.csv", col = "gpboost_ppm", lab = "GPBoost"),
   idw         = list(f = "idw_prediction_grid.csv",     col = "idw_ppm",     lab = "IDW"))

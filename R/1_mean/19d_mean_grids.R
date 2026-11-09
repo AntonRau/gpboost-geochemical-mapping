@@ -29,7 +29,7 @@ g0 <- build_grid(GRID_M)
 
 SETS <- list(list(key = "coords", suf = "", dat = model, grid = g0,
                   Xlin = function(tr, df) make_Xtrend(df, coord_stats(tr))))
-if (file.exists(file.path(PROC_DIR, "covariates_at_localities.csv")))
+if (file.exists(.cov_loc_path()))
   SETS <- c(SETS, list(list(key = "cov", suf = "_cov", dat = add_cov_localities(model), grid = add_cov_grid(g0),
                             Xlin = function(tr, df) { st <- cov_stats(tr); make_Xcov(df, st$center, st$scale) })))
 ## optional: GRID_SETS <- "coords" (or "cov") before source() runs only that feature set, so the sets can

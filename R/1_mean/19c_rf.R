@@ -32,7 +32,7 @@ pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q
 CFG_COV <- load_gpb_config("gpboost_cov", list(features = "pca", n_pc = 3L))     # same features as 18 / 19b
 
 SETS <- list(list(key = "coords", lab = "RF (coords)", labgp = "RF + GP (coords)", dat = model, fx = rf_features("coords"), pre = "", suf = ""))
-if (file.exists(file.path(PROC_DIR, "covariates_at_localities.csv")))
+if (file.exists(.cov_loc_path()))
   SETS <- c(SETS, list(list(key = "cov", lab = "RF + cov", labgp = "RF + GP + cov", dat = add_cov_localities(model),
                             fx = rf_features("cov", CFG_COV$features, CFG_COV$n_pc), pre = "", suf = "_cov")))
 if (file.exists(RAW_CSV)) { EL <- elements_data(model)

@@ -12,7 +12,7 @@
 ##   0_data        00_setup                 packages, paths, constants, output layout (sourced by all)
 ##                 01_prepare               raw CSV -> data/processed/<TARGET>/model.csv (Cu verified = IDW demo)
 ##                 02_load_data             read the processed inputs, scale to km (sourced by all)
-##                 03_extract_covariates    terrain + Sentinel covariates at localities + grid (terra)
+##                 03_extract_covariates    terrain + spectral (Sentinel | AVIRIS, SPECTRAL_SOURCE) covariates at localities + grid (terra)
 ##   1_mean        10_idw                   IDW baseline + grid
 ##                 11_gp_fit / 12_gp_cv / 13_gp_grid    GP (Matern 3/2): full fit, CV, prediction grid
 ##                 14_gp_maternshape        GP with estimated Matern smoothness
@@ -90,7 +90,7 @@ t_all <- Sys.time()
 ## 0  data
 run_step("R/0_data/01_prepare.R",               "01  Prepare & verify target from raw data")
 if (RUN_COV_MODELS)
-  run_step("R/0_data/03_extract_covariates.R",  "03  Extract terrain + Sentinel covariates (terra)")
+  run_step("R/0_data/03_extract_covariates.R",  paste0("03  Extract terrain + ", SPEC_LABEL, " covariates (terra)"))
 ## 1  mean prediction
 run_step("R/1_mean/10_idw.R",                   "10  IDW (native baseline)")
 run_step("R/1_mean/11_gp_fit.R",                "11  GP fit on all localities")
@@ -135,4 +135,4 @@ cat("\n", strrep("=", 70), "\n",
     sprintf("  PIPELINE COMPLETE in %.1f s. Outputs in %s\n",
             as.numeric(difftime(Sys.time(), t_all, units = "secs")), OUT_DIR),
     strrep("=", 70), "\n", sep = "")
-rm(list = intersect(c(.TOGGLES, ".TOGGLES", "FIX_NU", "GP_APPROX", "GP_NUM_NEIGHBORS", "TARGET", "OUT_SUFFIX"), ls(all.names = TRUE)))   # toggles, FIX_NU and TARGET apply to this run only
+rm(list = intersect(c(.TOGGLES, ".TOGGLES", "FIX_NU", "GP_APPROX", "GP_NUM_NEIGHBORS", "TARGET", "OUT_SUFFIX", "SPECTRAL_SOURCE"), ls(all.names = TRUE)))   # toggles, FIX_NU and TARGET apply to this run only

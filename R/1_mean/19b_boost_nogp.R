@@ -27,7 +27,7 @@ CFG_COV <- load_gpb_config("gpboost_cov", list(features = "pca", n_pc = 3L))    
 SETS <- list(list(key = "coords", lab = "Boosting (coords)", dat = model, fx = nogp_features("coords"),
                   f_mean = "boost_heldout_predictions.csv",
                   f_ql = "quantile_boost_qloss_heldout_predictions.csv", f_cf = "quantile_boost_conf_heldout_predictions.csv"))
-if (file.exists(file.path(PROC_DIR, "covariates_at_localities.csv")))
+if (file.exists(.cov_loc_path()))
   SETS <- c(SETS, list(list(key = "cov", lab = "Boosting + cov", dat = add_cov_localities(model),
                   fx = nogp_features("cov", CFG_COV$features, CFG_COV$n_pc),
                   f_mean = "boost_cov_heldout_predictions.csv",

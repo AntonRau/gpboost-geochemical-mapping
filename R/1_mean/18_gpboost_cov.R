@@ -119,7 +119,7 @@ for (r in reps) {
 write.csv(pred_all, out_file(paste0(STEM, "_heldout_predictions.csv")), row.names = FALSE)
 
 m <- metrics(pred_all$observed_ppm, pred_all$predicted_ppm)
-cat(sprintf("\n== GPBoost + terrain + Sentinel [%s] (nested CV): POOLED ==\n", FEATURES))
+cat(sprintf(paste0("\n== GPBoost + terrain + ", SPEC_LABEL, " [%s] (nested CV): POOLED ==\n"), FEATURES))
 print(round(m[, c("n", "rmse_log10", "rmse_ppm", "mae_ppm", "r2")], 3))
 cat("Reference (pooled RMSE log10): GPBoost location-only 0.624 | GP 3/2 0.627 | IDW 0.662\n")
 

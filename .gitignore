@@ -5,3 +5,4 @@
 output/
 *.rds
 output_*/
+data/processed/aviris/*.tif

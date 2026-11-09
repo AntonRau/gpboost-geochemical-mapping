@@ -118,7 +118,7 @@ REG_ALL <- list(
        title = sprintf("GP (Matern %s, intercept)", NU_LAB)),
   list(key = "GP+cov",      grid = "gp_cov_prediction_grid.csv",      ppm = "gp_cov_ppm",
        sd = "gp_cov_sd_log10",      heldout = "gp_cov_heldout_predictions.csv",
-       title = "GP + terrain + Sentinel"),
+       title = paste0("GP + terrain + ", SPEC_LABEL)),
   list(key = "IDW",         grid = "idw_prediction_grid.csv",         ppm = "idw_ppm",
        sd = NA,                     heldout = "idw_random_heldout_predictions.csv",
        title = "IDW (log10, 12 NN)"),
@@ -127,7 +127,7 @@ REG_ALL <- list(
        title = "GPBoost (coords + Matern GP)"),
   list(key = "GPBoost+cov", grid = "gpboost_cov_prediction_grid.csv", ppm = "gpboost_cov_ppm",
        sd = "gpboost_cov_sd_log10", heldout = "gpboost_cov_heldout_predictions.csv",
-       title = "GPBoost + terrain + Sentinel"),
+       title = paste0("GPBoost + terrain + ", SPEC_LABEL)),
   list(key = "GP cov m+k", grid = "gp_kernelcov_prediction_grid.csv", ppm = "gp_kernelcov_ppm",
        sd = "gp_kernelcov_sd_log10", heldout = "gp_kernelcov_heldout_predictions.csv",
        title = "GP + cov (mean + ARD kernel)"))
@@ -495,7 +495,7 @@ gpboost_block <- function(suffix, title, col) {
   }
 }
 gpboost_block("",     "GPBoost (coords + Matern GP)", "#009E73")
-gpboost_block("_cov", "GPBoost + terrain + Sentinel", "#CC79A7")
+gpboost_block("_cov", paste0("GPBoost + terrain + ", SPEC_LABEL), "#CC79A7")
 
 ## ---- quantile GP surfaces + SE + calibration, location-only and +cov (fig11)
 quantile_block <- function(gridf, heldf, cvf, tag, title) {
@@ -565,7 +565,7 @@ quantile_block <- function(gridf, heldf, cvf, tag, title) {
 quantile_block("quantile_gp_prediction_grid.csv", "quantile_gp_heldout_predictions.csv",
                "quantile_gp_cv_summary.csv", "", "Quantile GP (location-only)")
 quantile_block("quantile_gp_cov_prediction_grid.csv", "quantile_gp_cov_heldout_predictions.csv",
-               "quantile_gp_cov_cv_summary.csv", "_cov", "Quantile GP + terrain + Sentinel")
+               "quantile_gp_cov_cv_summary.csv", "_cov", paste0("Quantile GP + terrain + ", SPEC_LABEL))
 
 ## ---- ALD vs Gauss quantile maps side by side (location-only), shared colour scales ----
 ## Top row: quantile GP (ALD), each quantile its own GP -> width varies in space.

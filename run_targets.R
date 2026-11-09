@@ -13,7 +13,7 @@
 ##
 ## Settings (set BEFORE source(), all optional):
 ##   TARGETS_RUN <- c("Fe", "Ni")    elements to run (default all four, Cu first)
-##   FIX_NU, NUM_TRY_NESTED, NUM_TRY_QGPB, INNER_K, GP_APPROX, GP_NUM_NEIGHBORS and the RUN_* toggles
+##   FIX_NU, NUM_TRY_NESTED, NUM_TRY_QGPB, INNER_K, GP_APPROX, GP_NUM_NEIGHBORS, SPECTRAL_SOURCE, OUT_SUFFIX and the RUN_* toggles
 ##                                   of run_all.R are passed on to every element run
 ## The elements run one after another: the nested tuning already uses all cores, so parallel runs
 ## would only compete for them.
@@ -21,7 +21,7 @@
 if (!file.exists("R/0_data/00_setup.R"))
   stop("Working directory is not the project root. Open the .Rproj first.")
 if (!exists("TARGETS_RUN")) TARGETS_RUN <- c("Cu", "Fe", "Ca", "Ni")
-PASS_ON <- c("FIX_NU", "NUM_TRY_NESTED", "NUM_TRY_QGPB", "INNER_K", "GP_APPROX", "GP_NUM_NEIGHBORS",
+PASS_ON <- c("FIX_NU", "NUM_TRY_NESTED", "NUM_TRY_QGPB", "INNER_K", "GP_APPROX", "GP_NUM_NEIGHBORS", "SPECTRAL_SOURCE", "OUT_SUFFIX",
              "RUN_COV_MODELS", "RUN_ELEMENTS", "RUN_KMEANS_CV", "RUN_CONFORMAL", "RUN_FIGURES", "RUN_GEOVALID")
 settings <- unlist(lapply(intersect(PASS_ON, ls(globalenv())), function(v)
   sprintf("%s <- %s", v, paste(deparse(get(v, envir = globalenv())), collapse = " "))))
@@ -31,6 +31,11 @@ if (exists("FIX_NU") && !is.null(FIX_NU)) {
   if (is.na(nu_lab)) nu_lab <- format(FIX_NU)
   out_base <- paste0("output_nu", gsub("[^0-9]", "", nu_lab))
 }
+## same suffix logic as 00_setup.R: an AVIRIS run lives in output[_nu..]_aviris[_<OUT_SUFFIX>]
+sfx <- if (exists("OUT_SUFFIX")) OUT_SUFFIX else Sys.getenv("OUT_SUFFIX", "")
+if (identical(tolower(if (exists("SPECTRAL_SOURCE")) SPECTRAL_SOURCE else Sys.getenv("SPECTRAL_SOURCE", "sentinel")), "aviris") &&
+    !grepl("aviris", sfx)) sfx <- if (nzchar(sfx)) paste0("aviris_", sfx) else "aviris"
+if (nzchar(sfx)) out_base <- paste0(out_base, "_", sfx)
 rscript <- file.path(R.home("bin"), if (.Platform$OS.type == "windows") "Rscript.exe" else "Rscript")
 
 status <- data.frame()

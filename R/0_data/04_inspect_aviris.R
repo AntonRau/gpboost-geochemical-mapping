@@ -12,7 +12,8 @@
 ##   quicklook_rgb.png      true-colour quicklook (~640 / 550 / 460 nm) + localities, and the NoData mask
 ##   spectra_examples.png   reflectance spectra at 12 random localities (bad bands shaded)
 ## Paths: AVIRIS_PATH (default <project>/../../2_data/AVIRIS5_Golconda/AVIRIS5_GeoFrame_mosaic.tif).
-## Needs terra (>= 1.7) and, for the figures, ggplot2 is NOT needed (base graphics).
+## Needs terra (>= 1.7); figures in base graphics. Shares aviris_path() / aviris_wavelengths() / the band
+## windows with functions/spectral_aviris.R, so the inspection and the extraction cannot disagree.
 ## Run from the project root:  source("R/0_data/04_inspect_aviris.R")
 
 source("R/0_data/00_setup.R")
@@ -20,11 +21,8 @@ source("functions/build_grid.R")
 if (!requireNamespace("terra", quietly = TRUE)) stop("Package 'terra' is required. install.packages('terra')")
 suppressPackageStartupMessages(library(terra))
 
-if (!exists("AVIRIS_PATH"))
-  AVIRIS_PATH <- normalizePath(file.path(PROJECT_ROOT, "..", "..", "2_data", "AVIRIS5_Golconda",
-                                         "AVIRIS5_GeoFrame_mosaic.tif"), mustWork = FALSE)
-if (!file.exists(AVIRIS_PATH)) stop("AVIRIS mosaic not found: ", AVIRIS_PATH,
-                                     "\n(OneDrive: make the folder available offline first)")
+source("functions/spectral_aviris.R")            # aviris_path(), aviris_wavelengths(), aviris_good_bands()
+AVIRIS_PATH <- aviris_path()
 if (!exists("AVIRIS_N_SAMPLE")) AVIRIS_N_SAMPLE <- 20000L     # pixels for the per-band statistics
 OUTD <- file.path(PROC_DIR, "aviris"); dir.create(OUTD, showWarnings = FALSE, recursive = TRUE)
 cat("AVIRIS :", AVIRIS_PATH, sprintf("(%.2f GB)\n", file.size(AVIRIS_PATH) / 1e9))
@@ -44,27 +42,13 @@ hdr <- c(
   sprintf("datatype    : %s", paste(unique(terra::datatype(r, bylyr = TRUE)), collapse = ", ")),
   sprintf("NoData      : %s", paste(unique(terra::NAflag(r)), collapse = ", ")),
   sprintf("band names  : %s ... %s", paste(head(names(r), 3), collapse = " | "), paste(tail(names(r), 2), collapse = " | ")))
-writeLines(c(hdr, "", "---- gdalinfo ----", desc, "", "---- metadata ----", meta), file.path(OUTD, "summary.txt"))
 cat(paste(hdr, collapse = "\n"), "\n")
 
-## wavelengths: from the band names ("B123 (1234.5 nm)", "wavelength_1234", ...) or the metadata
-## a number followed by "nm" wins; else a decimal number; else the last 3-4 digit number in 350..2600
-wl_from <- function(x) vapply(x, function(s) {
-  m <- regmatches(s, gregexpr("[0-9]{3,4}(\\.[0-9]+)?(?=\\s*nm)", s, perl = TRUE))[[1]]
-  if (!length(m)) m <- regmatches(s, gregexpr("[0-9]{3,4}\\.[0-9]+", s))[[1]]
-  if (!length(m)) { m <- regmatches(s, gregexpr("[0-9]{3,4}", s))[[1]]
-                    m <- m[as.numeric(m) >= 350 & as.numeric(m) <= 2600] }
-  if (length(m)) as.numeric(tail(m, 1)) else NA_real_ }, numeric(1), USE.NAMES = FALSE)
-wl <- suppressWarnings(wl_from(names(r)))
-if (all(is.na(wl)) && length(meta)) {
-  mw <- grep("wavelength", meta, ignore.case = TRUE, value = TRUE)
-  if (length(mw) == terra::nlyr(r)) wl <- wl_from(sub(".*=", "", mw))
-}
-if (all(is.na(wl))) {
-  ## AVIRIS-5 nominal grid: 380-2500 nm at 5 nm (only a fallback -- check summary.txt / the processing notes)
-  wl <- seq(380, by = 5, length.out = terra::nlyr(r))
-  cat("!! no wavelengths found in band names / metadata -> nominal 380 + 5 nm * (band - 1) assumed\n")
-} else if (max(wl, na.rm = TRUE) < 10) wl <- wl * 1000              # micrometres -> nm
+wlx <- aviris_wavelengths(r, AVIRIS_PATH); wl <- wlx$wl; fwhm <- wlx$fwhm; wl_src <- wlx$source
+cat("wavelength source:", wl_src, "\n")
+writeLines(c(hdr, sprintf("wavelengths : %s", wl_src), "", "---- gdalinfo ----", desc, "", "---- metadata ----", meta,
+             "", "---- ENVI domain ----", tryCatch(terra::describe(AVIRIS_PATH, options = c("-mdd", "ENVI")), error = function(e) "n/a")),
+           file.path(OUTD, "summary.txt"))
 cat(sprintf("wavelengths : %.0f .. %.0f nm, median step %.1f nm\n", min(wl, na.rm = TRUE), max(wl, na.rm = TRUE),
             median(diff(wl), na.rm = TRUE)))
 
@@ -77,15 +61,15 @@ cat(sprintf("pixel sample: %d drawn, %.1f %% have data (rest = NoData / outside 
             nrow(smp), 100 * mean(valid_px)))
 smp <- smp[valid_px, , drop = FALSE]
 q <- function(x, p) unname(stats::quantile(x, p, na.rm = TRUE))
-bs <- data.frame(band = seq_len(ncol(smp)), name = names(r), wavelength_nm = wl,
+bs <- data.frame(band = seq_len(ncol(smp)), name = names(r), wavelength_nm = wl, fwhm_nm = fwhm,
                  share_na = colMeans(is.na(smp)), share_zero = colMeans(smp == 0, na.rm = TRUE),
                  share_neg = colMeans(smp < 0, na.rm = TRUE),
                  min = apply(smp, 2, min, na.rm = TRUE), q05 = apply(smp, 2, q, .05), median = apply(smp, 2, q, .5),
                  q95 = apply(smp, 2, q, .95), max = apply(smp, 2, max, na.rm = TRUE),
                  sd = apply(smp, 2, sd, na.rm = TRUE), stringsAsFactors = FALSE)
 ## candidate bad bands: atmospheric water-vapour windows, detector edges, constant or mostly-NA bands
-in_wv  <- (bs$wavelength_nm > 1340 & bs$wavelength_nm < 1460) | (bs$wavelength_nm > 1790 & bs$wavelength_nm < 1960)
-edge   <- bs$wavelength_nm < 400 | bs$wavelength_nm > 2450
+in_wv  <- !aviris_good_bands(bs$wavelength_nm) & bs$wavelength_nm >= AV_WL_RANGE[1] & bs$wavelength_nm <= AV_WL_RANGE[2]
+edge   <- bs$wavelength_nm < AV_WL_RANGE[1] | bs$wavelength_nm > AV_WL_RANGE[2]
 flat   <- is.na(bs$sd) | bs$sd == 0 | bs$share_na > 0.5
 noisy  <- bs$sd > 3 * median(bs$sd[!in_wv & !edge], na.rm = TRUE)      # water-vapour residuals are very noisy
 noisy[is.na(noisy)] <- FALSE

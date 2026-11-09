@@ -97,7 +97,7 @@ pl <- lapply(rows, function(r) qmap(r$lo, paste0(r$lab, ": lower (Q25)")) |
 mw <- vapply(rows, function(r) median(r$hi - r$lo, na.rm = TRUE), 0)
 p <- (pl[[1]] / pl[[2]] / pl[[3]]) + plot_layout(guides = "collect") +
   plot_annotation(
-    title = "50 % intervals, GPBoost + terrain + Sentinel: ALD + UA-CQR vs Gauss vs Gauss + UA-CQR",
+    title = paste0("50 % intervals, GPBoost + terrain + ", SPEC_LABEL, ": ALD + UA-CQR vs Gauss vs Gauss + UA-CQR"),
     subtitle = sprintf("Gauss + UA-CQR: [Q25 - t*s, Q75 + t*s], s = posterior SD of the GP part, t = %.2f from k-means calibration clusters | median width %.2f / %.2f / %.2f (log10)",
                        t_ua, mw[1], mw[2], mw[3]),
     theme = theme(plot.title = element_text(face = "bold", size = 12), plot.subtitle = element_text(size = 9, colour = "grey40")))

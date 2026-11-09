@@ -30,7 +30,7 @@ DESIGNS <- list(list(key = "coords", lab = "Linear (coords)", dat = model,
   X = function(tr, df) make_Xtrend(df, coord_stats(tr)),
   f_mean = "linear_heldout_predictions.csv", f_ald = "quantile_linear_heldout_predictions.csv",
   f_gauss = "quantile_linear_gauss_heldout_predictions.csv"))
-if (file.exists(file.path(PROC_DIR, "covariates_at_localities.csv")))
+if (file.exists(.cov_loc_path()))
   DESIGNS <- c(DESIGNS, list(list(key = "cov", lab = "Linear + cov", dat = add_cov_localities(model),
     X = function(tr, df) { st <- cov_stats(tr); make_Xcov(df, st$center, st$scale) },
     f_mean = "linear_cov_heldout_predictions.csv", f_ald = "quantile_linear_cov_heldout_predictions.csv",

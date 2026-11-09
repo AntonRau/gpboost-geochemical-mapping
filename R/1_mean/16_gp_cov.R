@@ -40,7 +40,7 @@ write.csv(res,      out_file("gp_cov_random_split_metrics.csv"), row.names = FAL
 write.csv(pred_all, out_file("gp_cov_heldout_predictions.csv"),  row.names = FALSE)
 
 pooled <- metrics(pred_all$observed_ppm, pred_all$predicted_ppm)
-cat("\n== GP + terrain + Sentinel (linear mean): POOLED ==\n")
+cat(paste0("\n== GP + terrain + ", SPEC_LABEL, " (linear mean): POOLED ==\n"))
 print(round(pooled[, c("n", "rmse_log10", "rmse_ppm", "mae_ppm", "r2")], 3))
 cat("Reference (pooled RMSE log10): GP 3/2 location-only 0.627 | IDW 0.662\n")
 

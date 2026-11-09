@@ -42,7 +42,7 @@ CF  <- list(gpboost          = load_gpb_config("gpboost",          FB),
             gpboost_cov      = load_gpb_config("gpboost_cov",      FB),
             gpboost_covall   = load_gpb_config("gpboost_covall",   c(FB, list(features = "all"))),
             gpboost_elements = load_gpb_config("gpboost_elements", FB))
-mc  <- if (file.exists(file.path(PROC_DIR, "covariates_at_localities.csv"))) add_cov_localities(model) else NULL
+mc  <- if (file.exists(.cov_loc_path())) add_cov_localities(model) else NULL
 EL  <- if (file.exists(RAW_CSV)) elements_data(model) else NULL
 DAT <- list(gpboost = model, gpboost_cov = mc, gpboost_covall = mc, gpboost_elements = EL$me, boost_elements = EL$me,
             boost_coords = model, boost_cov = mc, rf_coords = model, rf_cov = mc, rf_elements = EL$me)

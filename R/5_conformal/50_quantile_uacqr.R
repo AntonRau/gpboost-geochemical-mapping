@@ -450,7 +450,7 @@ if (MAKE_MAP) {
     gpboost_cov = list(ald = "Quantile GPBoost + cov (ALD)", gauss = "quantile_gpboost_cov_prediction_grid.csv",
                    gauss_lab = "Gauss GPBoost + cov", ua = "quantile_gpboost_cov_uacqr_prediction_grid.csv",
                    fig = "fig11_quantile_surfaces_uacqr_gpboost_cov.png", src = "23_quantile_gpboost_cov.R",
-                   scope = "terrain + Sentinel covariates", family = "gpboost"))
+                   scope = paste0("terrain + ", SPEC_LABEL, " covariates"), family = "gpboost"))
   MAPS <- MAPS[intersect(MAP_FAMILIES, names(MAPS))]
   if (!INCLUDE_COV) MAPS$gpboost_cov <- NULL
   fg <- out_file("quantile_gp_prediction_grid.csv")                 # the 100 m grid of 20 (= 22)
