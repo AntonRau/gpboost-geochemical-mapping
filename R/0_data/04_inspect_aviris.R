@@ -47,7 +47,8 @@ cat(paste(hdr, collapse = "\n"), "\n")
 wlx <- aviris_wavelengths(r, AVIRIS_PATH); wl <- wlx$wl; fwhm <- wlx$fwhm; wl_src <- wlx$source
 cat("wavelength source:", wl_src, "\n")
 writeLines(c(hdr, sprintf("wavelengths : %s", wl_src), "", "---- gdalinfo ----", desc, "", "---- metadata ----", meta,
-             "", "---- ENVI domain ----", tryCatch(terra::describe(AVIRIS_PATH, options = c("-mdd", "ENVI")), error = function(e) "n/a")),
+             "", "---- all metadata domains (gdalinfo -mdd all) ----",
+             if (requireNamespace("sf", quietly = TRUE)) tryCatch(strsplit(sf::gdal_utils("info", AVIRIS_PATH, options = c("-mdd", "all"), quiet = TRUE), "\n")[[1]], error = function(e) "n/a") else "sf not installed"),
            file.path(OUTD, "summary.txt"))
 cat(sprintf("wavelengths : %.0f .. %.0f nm, median step %.1f nm\n", min(wl, na.rm = TRUE), max(wl, na.rm = TRUE),
             median(diff(wl), na.rm = TRUE)))
@@ -70,11 +71,11 @@ bs <- data.frame(band = seq_len(ncol(smp)), name = names(r), wavelength_nm = wl,
 ## candidate bad bands: atmospheric water-vapour windows, detector edges, constant or mostly-NA bands
 in_wv  <- !aviris_good_bands(bs$wavelength_nm) & bs$wavelength_nm >= AV_WL_RANGE[1] & bs$wavelength_nm <= AV_WL_RANGE[2]
 edge   <- bs$wavelength_nm < AV_WL_RANGE[1] | bs$wavelength_nm > AV_WL_RANGE[2]
-flat   <- is.na(bs$sd) | bs$sd == 0 | bs$share_na > 0.5
+flat   <- is.na(bs$sd) | bs$sd < AV_SD_MIN | bs$median <= 0 | bs$share_na > 0.5     # constant / fill (-0.01) / NoData
 noisy  <- bs$sd > 3 * median(bs$sd[!in_wv & !edge], na.rm = TRUE)      # water-vapour residuals are very noisy
 noisy[is.na(noisy)] <- FALSE
 bs$bad <- in_wv | edge | flat | noisy
-bs$why <- ifelse(in_wv, "water vapour", ifelse(edge, "edge", ifelse(flat, "constant/NA", ifelse(noisy, "noisy", ""))))
+bs$why <- ifelse(in_wv, "dropped window", ifelse(edge, "edge", ifelse(flat, "constant/fill/NA", ifelse(noisy, "noisy", ""))))
 write.csv(bs, file.path(OUTD, "band_summary.csv"), row.names = FALSE)
 cat(sprintf("bands flagged bad: %d of %d (%s)\n", sum(bs$bad), nrow(bs),
             paste(sprintf("%s: %d", names(table(bs$why[bs$bad])), table(bs$why[bs$bad])), collapse = ", ")))
@@ -112,7 +113,8 @@ cat(sprintf("grid (%d m): %d cells, %d with data (%.1f %%)\n", GRID_M, nrow(g), 
 ## ---- 4. quicklook: true colour + NoData mask, localities overlaid -------------------------------
 pick <- function(nm) which.min(abs(bs$wavelength_nm - nm))
 fact <- max(1L, floor(ncol(r) / 700))
-rgb  <- terra::aggregate(r[[c(pick(640), pick(550), pick(460))]], fact = fact, fun = "mean", na.rm = TRUE)
+rgb  <- r[[c(pick(640), pick(550), pick(460))]]
+if (fact > 1) rgb <- terra::aggregate(rgb, fact = fact, fun = "mean", na.rm = TRUE)
 png(file.path(OUTD, "quicklook_rgb.png"), width = 1600, height = 1000, res = 130)
 par(mfrow = c(1, 2), mar = c(2, 2, 3, 1))
 terra::plotRGB(rgb, r = 1, g = 2, b = 3, stretch = "lin", main = sprintf("AVIRIS-5 mosaic, ~%.0f/%.0f/%.0f nm (aggregated x%d)",

@@ -6,7 +6,7 @@
 ## wavelength centres + FWHM in the ENVI metadata domain (AVIRIS5_GeoFrame_mosaic_processing.txt).
 ##
 ## Pipeline (all at the native 10.7 m; the covariate TABLES are sampled from the result at the very end):
-##   1. good bands  : AV_WL_RANGE minus the water-vapour windows minus constant / mostly-NoData bands
+##   1. good bands  : AV_WL_RANGE minus the water-vapour / O2-A windows minus constant, fill (-0.01) or mostly-NoData bands
 ##   2. masks       : NoData; vegetation (NDVI > AV_NDVI_MAX) and water (NDWI > AV_NDWI_MIN) -> spectral features NA
 ##   3. shape       : every spectrum divided by its mean reflectance over the good bands (= albedo), which removes
 ##                    brightness / illumination and leaves the absorption features (the partners' "shape PCs")
@@ -31,7 +31,12 @@ if (!exists("AV_BUFFER_M")) AV_BUFFER_M <- 25           # locality support: mean
 if (!exists("AV_WL_RANGE")) AV_WL_RANGE <- c(420, 2450) # usable spectral range (nm)
 if (!exists("AV_HALF_NM"))  AV_HALF_NM  <- 10           # half-width of the band windows for the indices (nm)
 if (!exists("AV_REFIT"))    AV_REFIT    <- FALSE        # TRUE: re-fit the PCA and re-make the feature raster
-AV_WV_WINDOWS <- rbind(c(1340, 1460), c(1790, 1960))    # atmospheric water-vapour windows (nm), dropped
+## bands dropped a priori (nm): the two water-vapour windows -- in the delivered L2A mosaic the retrieval fills
+## 1328-1460 and 1769-1960 nm with the constant -0.01 and the first bands after each window are noisy -- and the
+## O2-A absorption at 760 nm, whose atmospheric residual otherwise shows up in the shape PCs. Bands that are
+## constant / fill in the pixel sample (sd < AV_SD_MIN or median <= 0) are dropped as well (aviris_good_bands).
+AV_WV_WINDOWS <- rbind(c(1320, 1470), c(1760, 2000), c(755, 775))
+AV_SD_MIN     <- 1e-4                                   # reflectance units; a fill band has sd ~ 1e-8
 AV_CRS <- "EPSG:26911"
 
 av_cache_dir <- function() { d <- file.path(PROC_DIR, "aviris"); dir.create(d, showWarnings = FALSE, recursive = TRUE); d }
@@ -57,17 +62,27 @@ aviris_wavelengths <- function(r, path = aviris_path()) {
     s <- paste(txt[i[1]:j], collapse = " "); s <- sub(".*\\{", "", s); s <- sub("\\}.*", "", s)
     suppressWarnings(as.numeric(trimws(strsplit(s, ",")[[1]])))
   }
+  per_band <- function(txt, key) {                        # one "key=number" line per band
+    m <- regmatches(txt, regexec(paste0("^\\s*", key, "\\s*=\\s*(-?[0-9.]+)\\s*$"), txt, ignore.case = TRUE))
+    suppressWarnings(as.numeric(vapply(m, function(z) if (length(z) == 2) z[2] else NA_character_, "")[!vapply(m, function(z) length(z) < 2, TRUE)]))
+  }
   from_names <- function(x) vapply(x, function(s) {
     m <- regmatches(s, gregexpr("[0-9]{3,4}(\\.[0-9]+)?(?=\\s*nm)", s, perl = TRUE))[[1]]
     if (!length(m)) m <- regmatches(s, gregexpr("[0-9]{3,4}\\.[0-9]+", s))[[1]]
     if (!length(m)) { m <- regmatches(s, gregexpr("[0-9]{3,4}", s))[[1]]
                       m <- m[as.numeric(m) >= 350 & as.numeric(m) <= 2600] }
     if (length(m)) as.numeric(tail(m, 1)) else NA_real_ }, numeric(1), USE.NAMES = FALSE)
-  envi <- tryCatch(terra::metags(r, domain = "ENVI"), error = function(e) NULL)
-  envi_txt <- if (!is.null(envi) && NROW(envi)) paste(envi$name, "=", envi$value) else
-    tryCatch(terra::describe(path, options = c("-mdd", "ENVI")), error = function(e)
-      tryCatch(terra::describe(path, options = "-mdd ENVI"), error = function(e) character(0)))
-  wl <- envi_list(envi_txt, "wavelength"); fwhm <- envi_list(envi_txt, "fwhm"); src <- "file metadata (gdalinfo, ENVI domain)"
+  ## terra::describe() prefixes every option with "-", so "-mdd ENVI" cannot be passed through it; sf::gdal_utils()
+  ## hands the options to gdalinfo unchanged and prints every metadata domain with "-mdd all"
+  envi_txt <- if (requireNamespace("sf", quietly = TRUE))
+    tryCatch(strsplit(sf::gdal_utils("info", path, options = c("-mdd", "all"), quiet = TRUE), "\n")[[1]],
+             error = function(e) character(0)) else character(0)
+  if (!length(envi_txt)) {
+    envi <- tryCatch(terra::metags(r, domain = "ENVI"), error = function(e) NULL)
+    if (!is.null(envi) && NROW(envi)) envi_txt <- paste(envi$name, "=", envi$value) }
+  wl <- envi_list(envi_txt, "wavelength"); fwhm <- envi_list(envi_txt, "fwhm"); src <- "file metadata (gdalinfo -mdd all)"
+  if (length(wl) != nl) {                                  # per-band form:  wavelength=381.12  under every band
+    wl <- per_band(envi_txt, "wavelength"); fwhm <- per_band(envi_txt, "fwhm"); src <- "file metadata (per band)" }
   if (length(wl) != nl) {
     meta <- tryCatch(terra::describe(path, meta = TRUE), error = function(e) character(0))
     wl <- envi_list(meta, "wavelength"); fwhm <- envi_list(meta, "fwhm"); src <- "default metadata" }
@@ -80,11 +95,12 @@ aviris_wavelengths <- function(r, path = aviris_path()) {
   list(wl = wl, fwhm = fwhm, source = src)
 }
 
-## usable bands: inside AV_WL_RANGE, outside the water-vapour windows, not constant / mostly NoData
-aviris_good_bands <- function(wl, band_sd = NULL, share_na = NULL) {
+## usable bands: inside AV_WL_RANGE, outside the dropped windows, not constant / fill / mostly NoData
+aviris_good_bands <- function(wl, band_sd = NULL, share_na = NULL, band_med = NULL) {
   good <- wl >= AV_WL_RANGE[1] & wl <= AV_WL_RANGE[2]
   for (k in seq_len(nrow(AV_WV_WINDOWS))) good <- good & !(wl > AV_WV_WINDOWS[k, 1] & wl < AV_WV_WINDOWS[k, 2])
-  if (!is.null(band_sd))  good <- good & is.finite(band_sd) & band_sd > 0
+  if (!is.null(band_sd))  good <- good & is.finite(band_sd) & band_sd >= AV_SD_MIN
+  if (!is.null(band_med)) good <- good & is.finite(band_med) & band_med > 0
   if (!is.null(share_na)) good <- good & share_na < 0.5
   good
 }
@@ -129,19 +145,22 @@ aviris_indices <- function(X, wl, good) {
 ## Returns the fit (and caches it as aviris_fit.rds + the loadings / variance CSVs in data/processed/aviris/).
 aviris_fit <- function(r = NULL, path = aviris_path(), refit = AV_REFIT) {
   f_rds <- file.path(av_cache_dir(), "aviris_fit.rds")
-  if (!refit && file.exists(f_rds)) { fit <- readRDS(f_rds)
-    if (identical(fit$n_pc, as.integer(AV_N_PC)) && identical(fit$ndvi_max, AV_NDVI_MAX) &&
-        identical(basename(fit$path), basename(path))) {
-      fit$path <- path; cat("AVIRIS PCA fit re-used:", f_rds, "\n"); return(fit) } }
   if (is.null(r)) r <- terra::rast(path)
   wlx <- aviris_wavelengths(r, path); wl <- wlx$wl
+  if (!refit && file.exists(f_rds)) { fit <- readRDS(f_rds)
+    same <- identical(fit$n_pc, as.integer(AV_N_PC)) && identical(fit$ndvi_max, AV_NDVI_MAX) &&
+            identical(basename(fit$path), basename(path)) && isTRUE(all.equal(fit$wl, wl)) &&
+            identical(fit$windows, AV_WV_WINDOWS) && identical(fit$wl_range, AV_WL_RANGE)
+    if (same) { fit$path <- path; cat("AVIRIS PCA fit re-used:", f_rds, "\n"); return(fit) }
+    cat("AVIRIS PCA fit in the cache was made with other wavelengths / band windows / settings -> re-fitted\n") }
   cat(sprintf("AVIRIS : %s\n         %d bands, %.1f m, %d x %d px; wavelengths %.0f-%.0f nm from %s\n", path,
               terra::nlyr(r), mean(terra::res(r)), ncol(r), nrow(r), min(wl), max(wl), wlx$source))
   set.seed(if (exists("SEED")) SEED else 42L)
   S <- terra::spatSample(r, size = AV_N_SAMPLE, method = "regular", as.df = TRUE, warn = FALSE)
   X <- as.matrix(S); X[X < -1] <- NA                       # -9999 NoData that is not flagged in the file
   band_sd <- apply(X, 2, stats::sd, na.rm = TRUE); share_na <- colMeans(is.na(X))
-  good <- aviris_good_bands(wl, band_sd, share_na)
+  band_med <- apply(X, 2, stats::median, na.rm = TRUE)
+  good <- aviris_good_bands(wl, band_sd, share_na, band_med)
   ok   <- stats::complete.cases(X[, good, drop = FALSE])
   idx  <- aviris_indices(X, wl, good)
   veg  <- idx[, "av_ndvi"] > AV_NDVI_MAX; wat <- .aviris_water(X, wl, good)
@@ -154,14 +173,15 @@ aviris_fit <- function(r = NULL, path = aviris_path(), refit = AV_REFIT) {
   fit <- list(path = path, wl = wl, fwhm = wlx$fwhm, good = good, center = pc$center,
               rotation = pc$rotation[, seq_len(AV_N_PC), drop = FALSE], sdev = pc$sdev, ev = ev,
               n_pc = as.integer(AV_N_PC), n_sample = nrow(X), n_fit = sum(keep), ndvi_max = AV_NDVI_MAX,
-              band_sd = band_sd, share_na = share_na, fitted = Sys.time())
+              windows = AV_WV_WINDOWS, wl_range = AV_WL_RANGE, wl_source = wlx$source,
+              band_sd = band_sd, band_med = band_med, share_na = share_na, fitted = Sys.time())
   saveRDS(fit, f_rds)
   write.csv(data.frame(band = which(good), wavelength_nm = wl[good], fwhm_nm = wlx$fwhm[good], center = pc$center,
                        round(fit$rotation, 6)), file.path(av_cache_dir(), "aviris_pca_loadings.csv"), row.names = FALSE)
   write.csv(data.frame(pc = seq_along(ev), sdev = pc$sdev, prop_var = ev, cum_var = cumsum(ev)),
             file.path(av_cache_dir(), "aviris_pca_variance.csv"), row.names = FALSE)
   write.csv(data.frame(band = seq_along(wl), wavelength_nm = wl, fwhm_nm = wlx$fwhm, good = good,
-                       sd = band_sd, share_na = share_na), file.path(av_cache_dir(), "aviris_bands.csv"), row.names = FALSE)
+                       sd = band_sd, median = band_med, share_na = share_na), file.path(av_cache_dir(), "aviris_bands.csv"), row.names = FALSE)
   cat(sprintf("         %d shape PCs explain %.1f %% of the shape variance (PC1 %.1f %%); loadings -> aviris_pca_loadings.csv\n",
               AV_N_PC, 100 * sum(ev[seq_len(AV_N_PC)]), 100 * ev[1]))
   fit
