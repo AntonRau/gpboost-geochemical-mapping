@@ -26,6 +26,26 @@
 
 if (!exists("ALC_BLOCK")) ALC_BLOCK <- 1000L     # candidate columns per block (memory ~ grid x block x 16 B)
 
+## ---- parallel blocks (fork; Linux / Euler) --------------------------------------------------------
+## ALC_CORES worker processes share the big matrix products (parallel::mclapply forks the session, so the
+## grid matrices are shared, not copied). This is what makes a full pass fast when R's BLAS is single-
+## threaded (Euler's r/4.5.1: ~210 s per pass on 1 core, ~30 s with 8 workers). Set the BLAS / OpenMP
+## threads to 1 before R starts when forking (OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1, as R/tools/alc.sh
+## does), otherwise threads x workers oversubscribe the node. Default 1 (= serial); also read from the
+## environment variable ALC_CORES. Windows: always serial (no fork).
+if (!exists("ALC_CORES")) ALC_CORES <- as.integer(Sys.getenv("ALC_CORES", "1"))
+.alc_cores  <- function() if (.Platform$OS.type == "windows" || !is.finite(ALC_CORES)) 1L else max(1L, as.integer(ALC_CORES))
+.alc_chunks <- function(n, k) { k <- max(1L, min(as.integer(k), n)); unname(split(seq_len(n), cut(seq_len(n), k, labels = FALSE))) }
+.alc_map <- function(chunks, f) {                    # lapply, forked over ALC_CORES workers; order kept
+  nc <- .alc_cores()
+  if (nc <= 1L || length(chunks) <= 1L) return(lapply(chunks, f))
+  r <- parallel::mclapply(chunks, f, mc.cores = nc, mc.preschedule = TRUE)
+  bad <- vapply(r, function(z) is.null(z) || inherits(z, "try-error"), logical(1))
+  if (any(bad)) stop("alc: a parallel worker failed (", if (inherits(r[[which(bad)[1]]], "try-error"))
+    conditionMessage(attr(r[[which(bad)[1]]], "condition")) else "no result -- out of memory? lower ALC_BLOCK or ALC_CORES", ")")
+  r
+}
+
 ## ---- covariance parameters of a fitted model -------------------------------------------------
 ## fit: the GPModel of a fit -- from fitGPModel(), or the GPModel object that was passed to gpboost()
 ## (an R6 object: gpboost() estimates its covariance parameters in place, so keep the handle; the
@@ -82,8 +102,13 @@ alc_state <- function(S, pars) {
   Sigma <- alc_k(S, S, pars); diag(Sigma) <- diag(Sigma) + pars$tau2
   list(S = S, pars = pars, L = chol(Sigma), n = nrow(S))
 }
-## W_A = L^-T k(S, A)  (n x |A|), so that k(A, S) Sigma^-1 k(S, C) = t(W_A) W_C
-alc_W <- function(st, A) backsolve(st$L, alc_k(st$S, A, st$pars), transpose = TRUE)
+## W_A = L^-T k(S, A)  (n x |A|), so that k(A, S) Sigma^-1 k(S, C) = t(W_A) W_C (column chunks in parallel)
+.alc_W1 <- function(st, A) backsolve(st$L, alc_k(st$S, A, st$pars), transpose = TRUE)
+alc_W <- function(st, A) {
+  A <- as.matrix(A)
+  if (.alc_cores() <= 1L || nrow(A) < 2000L) return(.alc_W1(st, A))
+  do.call(cbind, .alc_map(.alc_chunks(nrow(A), .alc_cores()), function(i) .alc_W1(st, A[i, , drop = FALSE])))
+}
 ## posterior latent variance at A (vector)
 alc_var <- function(st, A, W = NULL) {
   if (is.null(W)) W <- alc_W(st, A)
@@ -98,23 +123,28 @@ alc_cov <- function(st, A, C, W_A = NULL, W_C = NULL) {
 
 ## ---- the ALC criterion ------------------------------------------------------------------------------
 ## ALC_w(c) for every candidate row of C, integrated over the grid rows of G with weights w (length
-## nrow(G)); W_G = alc_W(st, G) can be passed when it is reused. Blockwise over the candidates.
+## nrow(G)); W_G = alc_W(st, G) can be passed when it is reused. Candidates split over ALC_CORES workers,
+## each works through its share in blocks of `block` columns.
 alc_scores <- function(st, G, w, C, W_G = NULL, block = ALC_BLOCK) {
   G <- as.matrix(G); C <- as.matrix(C)
   if (length(w) != nrow(G)) stop("alc_scores: w must have one weight per grid row")
   if (is.null(W_G)) W_G <- alc_W(st, G)
   tau2 <- st$pars$tau2; sigma2 <- st$pars$sigma2
-  out <- numeric(nrow(C))
-  starts <- seq(1L, nrow(C), by = block)
-  for (s0 in starts) {
-    idx <- s0:min(s0 + block - 1L, nrow(C))
-    Cb  <- C[idx, , drop = FALSE]
-    W_C <- alc_W(st, Cb)
-    Kn  <- alc_k(G, Cb, st$pars) - crossprod(W_G, W_C)         # k_n(g, c): grid x block
-    den <- pmax(sigma2 - colSums(W_C^2), 0) + tau2              # k_n(c, c) + tau2
-    out[idx] <- colSums(w * Kn^2) / den
+  one <- function(idx) {                                         # scores of the candidates C[idx, ]
+    out <- numeric(length(idx))
+    for (s0 in seq(1L, length(idx), by = block)) {
+      j   <- s0:min(s0 + block - 1L, length(idx))
+      Cb  <- C[idx[j], , drop = FALSE]
+      W_C <- .alc_W1(st, Cb)
+      Kn  <- alc_k(G, Cb, st$pars) - crossprod(W_G, W_C)       # k_n(g, c): grid x block
+      den <- pmax(sigma2 - colSums(W_C^2), 0) + tau2            # k_n(c, c) + tau2
+      out[j] <- colSums(w * Kn^2) / den
+    }
+    out
   }
-  out
+  nc <- .alc_cores()
+  if (nc <= 1L || nrow(C) < 50L) return(one(seq_len(nrow(C))))
+  unlist(.alc_map(.alc_chunks(nrow(C), nc), one), use.names = FALSE)
 }
 
 ## ---- weights ---------------------------------------------------------------------------------------
