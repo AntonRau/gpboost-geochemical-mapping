@@ -141,6 +141,22 @@ aviris_indices <- function(X, wl, good) {
   (r560 - r860) / (r560 + r860) > AV_NDWI_MIN
 }
 
+## is the cached fit still valid for the current file, wavelengths, band windows and settings? (no fitting)
+aviris_fit_current <- function(path = aviris_path()) {
+  f_rds <- file.path(av_cache_dir(), "aviris_fit.rds")
+  if (!file.exists(f_rds)) return(FALSE)
+  fit <- readRDS(f_rds); wl <- aviris_wavelengths(terra::rast(path), path)$wl
+  identical(fit$n_pc, as.integer(AV_N_PC)) && identical(fit$ndvi_max, AV_NDVI_MAX) &&
+    identical(basename(fit$path), basename(path)) && isTRUE(all.equal(fit$wl, wl)) &&
+    identical(fit$windows, AV_WV_WINDOWS) && identical(fit$wl_range, AV_WL_RANGE)
+}
+## are the covariate tables older than the cached fit / feature raster?
+aviris_tables_current <- function(files) {
+  f_rds <- file.path(av_cache_dir(), "aviris_fit.rds"); f_tif <- file.path(av_cache_dir(), "aviris_features_10m.tif")
+  all(file.exists(files)) && all(file.exists(c(f_rds, f_tif))) &&
+    min(file.mtime(files)) >= max(file.mtime(f_rds), file.mtime(f_tif))
+}
+
 ## ---- PCA fit on a pixel sample -------------------------------------------------------------------------
 ## Returns the fit (and caches it as aviris_fit.rds + the loadings / variance CSVs in data/processed/aviris/).
 aviris_fit <- function(r = NULL, path = aviris_path(), refit = AV_REFIT) {
