@@ -21,6 +21,10 @@
 ## reduced sd (mu unchanged). The exact criterion over the FULL grid is computed blockwise
 ## (ALC_BLOCK candidate columns at a time), so memory stays at a few hundred MB for ~15k cells.
 ##
+## For long campaigns and simulations (73, 74) there is a second, "dense" engine (alc_dense_*, below):
+## it keeps the whole posterior covariance of the grid in memory and updates it point by point, which
+## makes a greedy step 100-1000 times cheaper than a pass of alc_scores(); same results.
+##
 ## Coordinates in km (X_km, Y_km), as the GP is fitted. Needs MATERN_SHAPE (00_setup.R) for the
 ## default nu; matern_cor() of gp_helpers.R is used for non-half-integer nu only.
 
@@ -79,11 +83,14 @@ alc_fit <- function(X, y, coords, cfg, nu = MATERN_SHAPE) {
 alc_finalize <- function(fit) invisible(try(fit$bst$finalize(), silent = TRUE))
 
 ## ---- kernel ------------------------------------------------------------------------------------
-## cross-distance matrix (|A| x |B|) in the units of the coordinates
+## cross-distance matrix (|A| x |B|) in the units of the coordinates. From coordinate differences, not from
+## |a|^2 + |b|^2 - 2 a.b: with UTM northings of ~4,500 km that shortcut loses 9 digits and returns up to 9 cm
+## for the distance of a point to itself (2e-4 relative error of the covariance at re-sampled locations).
 alc_dist <- function(A, B) {
   A <- as.matrix(A); B <- as.matrix(B)
-  d2 <- outer(rowSums(A^2), rowSums(B^2), "+") - 2 * tcrossprod(A, B)
-  sqrt(pmax(d2, 0))
+  d2 <- outer(A[, 1L], B[, 1L], "-")^2
+  for (j in seq_len(ncol(A))[-1L]) d2 <- d2 + outer(A[, j], B[, j], "-")^2
+  sqrt(d2)
 }
 ## Matern correlation of a distance matrix (Rasmussen-Williams parametrisation, as GPBoost / matern_cor)
 alc_matern <- function(D, rho, nu) {
@@ -235,6 +242,198 @@ alc_greedy <- function(S, pars, C, k, strategy = "alc", kind = "map", G = NULL, 
     hist <- rbind(hist, data.frame(step = k + 1L, cand = NA_integer_, score = NA_real_, ivar_map = mean(sdG^2),
                                    ivar_w0 = sum(w0 * sdG^2) / sum(w0), dist_S = NA_real_, secs = NA_real_)) }
   list(pick = pick, hist = hist, scores0 = scores0, w0 = w0, sd0 = sd0, state = st)
+}
+
+## posterior mean of the latent field at A given the residuals r = y - F(x) observed at st$S
+alc_mean <- function(st, A, r, W = NULL) {
+  if (is.null(W)) W <- alc_W(st, A)
+  as.numeric(crossprod(W, backsolve(st$L, r, transpose = TRUE)))
+}
+
+## ---- dense engine: candidates = integration cells = the rows of G -----------------------------------
+## For long campaigns (73_alc_campaign.R) and the simulation study (74_alc_simulation.R): hundreds to
+## thousands of greedy steps instead of 20. The engine holds the posterior covariance of the latent field
+## on the grid given the sampled locations as
+##   K_now = K - U U^T,        K = k_n(G, G)  (|G| x |G|, built once from the localities S),
+## with one column u = k_now(., s) / sqrt(k_now(s, s) + tau2) per point s (a grid cell) added since.
+## Adding a point costs O(|G| j) (j = pending columns) instead of a pass of alc_scores() (O(n |G|^2)).
+## The numerators N_w(c) = sum_g w(g) K_now[g, c]^2 of the criterion are updated exactly with one
+## matrix-vector product while the weights stay fixed (map), and recomputed -- after U is folded into K
+## in place -- when the weights change (cut / rich). Memory: 8 |G|^2 bytes (the 14,573 cells of the
+## 100 m grid: 1.7 GB; a 200 m grid: 0.1 GB).
+## A measured residual z = y - F(x) at an added cell updates the posterior mean m of b on the grid by
+##   m <- m + v (z - m[s]) / d,      v = k_now(., s) = u sqrt(d),   d = k_now(s, s) + tau2
+## (sequential kriging, exact when applied in the order the points were added: alc_dense_update_mean()).
+## The state is an environment (modified in place); alc_dense_clone() gives an independent copy (K is
+## duplicated only when the copy first folds points into it), alc_dense_reset() takes all added points out
+## again without a second copy of K.
+
+## the state: posterior of b on the grid G given the locations S (optionally a precomputed st / W_G).
+## build_K = FALSE skips the |G| x |G| matrix: columns are then computed when a point is added (enough for
+## alm / maximin / random, which need no criterion numerators; O(n |G|) per added point).
+alc_dense_new <- function(S, pars, G, block = ALC_BLOCK, st = NULL, W_G = NULL, build_K = TRUE) {
+  S <- as.matrix(S); G <- as.matrix(G); storage.mode(G) <- "double"; nG <- nrow(G)
+  if (is.null(st))  st  <- alc_state(S, pars)
+  if (is.null(W_G)) W_G <- alc_W(st, G)
+  e <- new.env(parent = emptyenv())
+  K <- NULL
+  if (build_K) {
+    K <- matrix(0, nG, nG)
+    blocks <- unname(split(seq_len(nG), ceiling(seq_len(nG) / block)))
+    nc <- .alc_cores()
+    for (r in seq(1L, length(blocks), by = nc)) {            # nc column blocks at a time (forked), filled in place
+      bl  <- blocks[r:min(r + nc - 1L, length(blocks))]
+      res <- .alc_map(bl, function(idx) alc_k(G, G[idx, , drop = FALSE], pars) - crossprod(W_G, W_G[, idx, drop = FALSE]))
+      for (b in seq_along(bl)) K[, bl[[b]]] <- res[[b]]
+      rm(res)
+    }
+  } else e$W_G <- W_G                                        # for the columns on demand
+  e$G <- G; e$pars <- pars; e$tau2 <- pars$tau2
+  e$dg     <- alc_var(st, G, W_G)                            # current posterior latent variance per cell
+  e$dmin   <- apply(alc_dist(G, st$S), 1, min)               # distance to the nearest sampled location (maximin)
+  e$picked <- logical(nG)                                    # cells added so far
+  e$U <- matrix(0, nG, 64L); e$nu <- 0L                      # pending columns (zero padded), their number
+  e$Uf <- list()                                             # columns already folded into K (for alc_dense_reset)
+  e$dg0 <- e$dg; e$dmin0 <- e$dmin                           # the state before any point was added
+  e$n_added <- 0L
+  e$K <- K; rm(K)                                            # one reference only, so alc_dense_flush() works in place
+  e
+}
+alc_dense_clone <- function(e) { e2 <- new.env(parent = emptyenv()); for (nm in ls(e)) assign(nm, get(nm, e), e2); e2 }
+
+## current posterior covariance of every cell with cell i
+alc_dense_col <- function(e, i) {
+  v <- if (!is.null(e$K)) e$K[, i] else
+    as.numeric(alc_k(e$G, e$G[i, , drop = FALSE], e$pars)) - as.numeric(crossprod(e$W_G, e$W_G[, i]))
+  if (e$nu) v <- v - as.numeric(e$U %*% e$U[i, ])
+  v
+}
+## add a sample at cell i. N, w: numerators and their (fixed) weights -> N is updated and returned.
+## Returns list(i, v = k_now(., i) before the point, d = v[i] + tau2, u = v / sqrt(d), N).
+alc_dense_add <- function(e, i, N = NULL, w = NULL) {
+  v <- alc_dense_col(e, i)
+  d <- max(v[i], 0) + e$tau2
+  u <- v / sqrt(d)
+  if (!is.null(N)) {                                         # N'(c) = N(c) - 2 u_c (K_now (w u))_c + u_c^2 sum(w u^2)
+    if (is.null(e$K)) stop("alc_dense_add: the criterion numerators need the dense state (build_K = TRUE)")
+    x <- w * u
+    z <- as.numeric(e$K %*% x)
+    if (e$nu) z <- z - as.numeric(e$U %*% crossprod(e$U, x))
+    N <- N - 2 * u * z + u^2 * sum(x * u)
+  }
+  U <- e$U; e$U <- NULL                                      # move out, so the column is written in place
+  if (e$nu == ncol(U)) { U2 <- matrix(0, nrow(U), 2L * ncol(U)); U2[, seq_len(ncol(U))] <- U; U <- U2 }
+  U[, e$nu + 1L] <- u
+  e$U <- U; e$nu <- e$nu + 1L
+  e$dg <- pmax(e$dg - u^2, 0)
+  e$dmin <- pmin(e$dmin, as.numeric(alc_dist(e$G, e$G[i, , drop = FALSE])))
+  e$picked[i] <- TRUE; e$n_added <- e$n_added + 1L
+  list(i = i, v = v, d = d, u = u, N = N)
+}
+## fold the pending columns into K (in place, blockwise): K <- K - U U^T
+alc_dense_flush <- function(e, block = ALC_BLOCK) {
+  if (is.null(e$K)) stop("alc_dense_flush / alc_dense_num: this state has no dense K (build_K = FALSE)")
+  if (!e$nu) return(invisible(e))
+  U <- e$U[, seq_len(e$nu), drop = FALSE]
+  K <- e$K; e$K <- NULL                                      # move out: a single reference -> modified in place
+  for (s0 in seq(1L, ncol(K), by = block)) {
+    idx <- s0:min(s0 + block - 1L, ncol(K))
+    K[, idx] <- K[, idx] - tcrossprod(U, U[idx, , drop = FALSE])
+  }
+  e$K <- K
+  e$Uf[[length(e$Uf) + 1L]] <- U
+  e$U <- matrix(0, nrow(U), 64L); e$nu <- 0L
+  invisible(e)
+}
+## take all added points out again: the folded columns are added back to K in place (exact up to rounding),
+## so one state serves several designs without a second |G| x |G| copy (alc_dense_clone() + folding has one)
+alc_dense_reset <- function(e, block = ALC_BLOCK) {
+  if (length(e$Uf)) {
+    U <- do.call(cbind, e$Uf)
+    K <- e$K; e$K <- NULL
+    for (s0 in seq(1L, ncol(K), by = block)) {
+      idx <- s0:min(s0 + block - 1L, ncol(K))
+      K[, idx] <- K[, idx] + tcrossprod(U, U[idx, , drop = FALSE])
+    }
+    e$K <- K; e$Uf <- list()
+  }
+  e$U <- matrix(0, nrow(e$G), 64L); e$nu <- 0L
+  e$dg <- e$dg0; e$dmin <- e$dmin0; e$picked <- logical(nrow(e$G)); e$n_added <- 0L
+  invisible(e)
+}
+## numerators N_w(c) = sum_g w(g) K_now[g, c]^2 for every cell c (full pass; folds pending points first)
+alc_dense_num <- function(e, w, block = ALC_BLOCK) {
+  alc_dense_flush(e, block)
+  nG <- nrow(e$G)
+  if (length(w) != nG) stop("alc_dense_num: w must have one weight per grid cell")
+  one <- function(idx) {
+    out <- numeric(length(idx))
+    for (s0 in seq(1L, length(idx), by = block)) {
+      j <- s0:min(s0 + block - 1L, length(idx))
+      out[j] <- colSums(w * e$K[, idx[j], drop = FALSE]^2)
+    }
+    out
+  }
+  nc <- .alc_cores()
+  if (nc <= 1L || nG < 2000L) return(one(seq_len(nG)))
+  unlist(.alc_map(.alc_chunks(nG, nc), one), use.names = FALSE)
+}
+## Greedy selection of k cells with the dense engine; the state e is advanced (the picks are added).
+##   strategy  "alc" (kind map / cut / rich), "alm", "maximin", "random"  -- as alc_greedy()
+##   map (or weights w passed in): fixed weights, numerators N updated incrementally (pass the returned N
+##     and w again to continue the same design); cut / rich: weights from the current sd and the latent
+##     mean mu, recomputed before every pick (as 70_alc_design.R)
+##   snapshots  numbers of added points (1..k) after which the variance per cell is kept ($dg_snap)
+##   keep_u     keep the columns u (|G| x k; needed for alc_dense_update_mean())
+##   stat       optional function(dg) -> named numeric vector, evaluated on the variance per cell before
+##              every pick and at the end (extra columns of hist, e.g. other weighted variances)
+## Returns list(pick, hist, U, d, N, w, w0, dg_snap). hist: step, cell, score, dist (km from the pick to
+## the nearest sample at that moment), ivar_map and ivar_w0 = (w0-weighted) mean latent variance BEFORE the
+## pick, with a last row (step k + 1) for the final state.
+alc_dense_greedy <- function(e, k, strategy = "alc", kind = "map", mu = NULL, cut = NULL, N = NULL, w = NULL,
+                             w0 = NULL, allow_repeat = FALSE, snapshots = integer(0), keep_u = TRUE, stat = NULL,
+                             verbose = FALSE, block = ALC_BLOCK) {
+  nG <- nrow(e$G)
+  k  <- min(k, if (allow_repeat) Inf else sum(!e$picked))
+  fixed <- strategy == "alc" && (kind == "map" || !is.null(w))
+  if (strategy == "alc" && !fixed && (is.null(mu) || is.null(cut)))
+    stop("alc_dense_greedy: weight '", kind, "' needs mu (latent mean on the grid) and cut")
+  if (fixed) { if (is.null(w)) w <- rep(1, nG); if (is.null(N)) N <- alc_dense_num(e, w, block) }
+  pick <- integer(k); score <- ivar <- ivw <- dist <- rep(NA_real_, k + 1L); d <- numeric(k)
+  U <- if (keep_u) matrix(0, nG, k) else NULL
+  extra <- if (is.null(stat)) NULL else matrix(NA_real_, k + 1L, length(stat(e$dg)), dimnames = list(NULL, names(stat(e$dg))))
+  dg_snap <- list(); t0 <- Sys.time()
+  for (j in seq_len(k)) {
+    if (strategy == "alc" && !fixed) { w <- alc_weight(kind, sqrt(e$dg), mu, cut); N <- alc_dense_num(e, w, block) }
+    if (is.null(w0)) w0 <- if (strategy == "alc") w else rep(1, nG)
+    sc <- switch(strategy, alc = N / (e$dg + e$tau2), alm = e$dg, maximin = e$dmin, random = stats::runif(nG),
+                 stop("alc_dense_greedy: unknown strategy ", strategy))
+    if (!allow_repeat) sc[e$picked] <- -Inf
+    i <- which.max(sc)
+    ivar[j] <- mean(e$dg); ivw[j] <- sum(w0 * e$dg) / sum(w0); dist[j] <- e$dmin[i]
+    if (!is.null(stat)) extra[j, ] <- stat(e$dg)
+    a <- alc_dense_add(e, i, N = if (fixed) N else NULL, w = w)
+    if (fixed) N <- a$N
+    pick[j] <- i; score[j] <- sc[i]; d[j] <- a$d
+    if (keep_u) U[, j] <- a$u
+    if (j %in% snapshots) dg_snap[[as.character(j)]] <- e$dg
+    if (verbose && (j %% 100L == 0L || j == k))
+      cat(sprintf("  [%s%s] %4d points: mean latent variance %.5f (%.1f %% of the start)  (%.0f s)\n", strategy,
+                  if (strategy == "alc") paste0("-", kind) else "", j, mean(e$dg), 100 * mean(e$dg) / ivar[1],
+                  as.numeric(difftime(Sys.time(), t0, units = "secs"))))
+  }
+  if (is.null(w0)) w0 <- rep(1, nG)
+  ivar[k + 1L] <- mean(e$dg); ivw[k + 1L] <- sum(w0 * e$dg) / sum(w0)
+  hist <- data.frame(step = seq_len(k + 1L), cell = c(pick, NA_integer_), score = score, dist = dist,
+                     ivar_map = ivar, ivar_w0 = ivw)
+  if (!is.null(stat)) { extra[k + 1L, ] <- stat(e$dg); hist <- cbind(hist, extra) }
+  list(pick = pick, hist = hist, U = U, d = d, N = N, w = w, w0 = w0, dg_snap = dg_snap)
+}
+## posterior mean of b on the grid after the residuals z = y - F(x) were measured at the cells `pick`
+## (in the order they were added; U, d from alc_dense_greedy() / alc_dense_add())
+alc_dense_update_mean <- function(m, pick, U, d, z) {
+  for (j in seq_along(pick)) m <- m + U[, j] * ((z[j] - m[pick[j]]) / sqrt(d[j]))
+  m
 }
 
 ## ---- misc ---------------------------------------------------------------------------------------------

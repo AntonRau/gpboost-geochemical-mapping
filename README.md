@@ -70,9 +70,12 @@ R/
     70_alc_design.R            # ALC sampling design: 3 weightings x 20 points, maps, bootstrap stability
     71_alc_benchmark.R         # retrospective benchmark of the strategies on hidden localities (one job per combo)
     72_alc_benchmark_figures.R # learning curves + summary of 71
+    73_alc_campaign.R          # campaign-size curves: samples needed for a given reduction of the map variance
+    74_alc_simulation.R        # simulation study: strategies scored against simulated truths (candidates anywhere)
+    75_alc_simulation_figures.R # summaries + figures of 74 (called by 74)
   tools/
     nested_prefill.R           # optional: fill the nested-CV tuning cache in parallel sessions
-    alc.sh                     # Euler: tune the design model, run 70 / 71 / 72 as Slurm jobs
+    alc.sh                     # Euler: tune the design model, run 70 - 75 as Slurm jobs
     seed_aviris_from_sentinel.R # copy cache + results of the non-covariate models into the AVIRIS run folder
   archive/                     # not part of the pipeline / report
     cv_sentinel_mean.R         # early GP + Sentinel-indices-in-the-mean check
@@ -80,7 +83,8 @@ R/
     spatial_folds.R            # the former spatially buffered block CV (replaced by k-means CV)
 functions/
   gp_helpers.R                 # metrics(), fit_gp(), make_X(), resolve_matern_shape(), GPBoost configs, SHAP (shap_gpb / write_shap)
-  alc.R                        # stage 7: GP posterior covariance, ALC criterion (3 weights), greedy batch, ALM / maximin / random
+  alc.R                        # stage 7: GP posterior covariance, ALC criterion (3 weights), greedy batch, ALM / maximin / random;
+                               #   dense engine (alc_dense_*) for long campaigns and simulations
   build_grid.R                 # regular prediction grid at GRID_M metres, masked to the quadrangle
   idw.R                        # native inverse-distance-weighting predictor
   covariates.R                 # terrain + spectral covariates (Sentinel or AVIRIS, SPECTRAL_SOURCE): load/merge, standardise, X, labels
@@ -181,6 +185,31 @@ On Linux the passes are split over `ALC_CORES` forked R workers (`alc.sh` sets i
 the BLAS / OpenMP threads to 1), ~30 s with 8 workers. So the design script with its 50 bootstrap draws
 belongs on the cluster; a laptop run of the proposal alone is fine with `ALC_N_BOOT <- 0`. Outputs: `output[_nu12]/<TARGET>/results/7_design/alc_*.csv`,
 `figures/7_design/fig_alc_*.png`.
+
+Two follow-ups use only the outputs of 70 (`alc_design_pars.csv`, `alc_design_grid.csv`) and a second, "dense"
+engine of `functions/alc.R` that keeps the posterior covariance of the whole grid in memory (1.7 GB for the 100 m
+grid) and updates it point by point: a greedy step costs 0.3 s instead of a 30 - 200 s pass, with identical designs.
+
+- **`73_alc_campaign.R`: how many samples does it take?** The designs of 70 continued to 1,500 points (ALC-map,
+  ALM, maximin, random) and 200 points (cut, rich): mean latent variance of the map after n samples, the samples
+  needed for a 5 / 10 / 25 / 50 % reduction, and the same on the predictive scale (latent + tau2), where the nugget
+  is a floor. Exact expectations under the fitted model, no simulation and no model fit (under an hour on a laptop).
+  `ALC_CUTOFF_PPM <- <ppm>` evaluates another cutoff without rerunning 70; the first 20 rows per design in
+  `alc_campaign_points.csv` are then the cut / rich designs for it. `CAMP_REPLOT <- TRUE` redraws the figures
+  from the CSVs of an earlier run in a minute.
+- **`74_alc_simulation.R`: do the designs deliver on a known truth?** Strategies may sample any grid cell and are
+  scored against a simulated latent field, in batches of 20 up to 200 samples. World "conditional": the truth is a
+  draw from the posterior given the real assays (parameters known). World "refit": a synthetic field, the GP is
+  refitted by maximum likelihood before every batch (`SIM_TRUE_NU <- 1.5` makes the truth smoother than the model
+  assumes). All strategies see the same field and assay noise, so the comparison with random is paired
+  (`75_alc_simulation_figures.R`, called at the end). Runs on the 200 m grid by default.
+
+```r
+FIX_NU <- 0.5; TARGET <- "Cu"; source("R/7_design/73_alc_campaign.R")      # campaign-size curves
+FIX_NU <- 0.5; TARGET <- "Cu"; source("R/7_design/74_alc_simulation.R")    # simulation study + figures
+```
+
+On Euler: `bash R/tools/alc.sh campaign` and `bash R/tools/alc.sh sim` (about an hour each, 8 cores).
 
 ## Spectral covariates: Sentinel-2 or AVIRIS-5 (SPECTRAL_SOURCE)
 

@@ -6,10 +6,14 @@
 ##   bash R/tools/alc.sh design   2 jobs (Cu / Fe): 70_alc_design.R  (3 designs x 20 points + 50 bootstrap draws)
 ##   bash R/tools/alc.sh bench    1 array job of 120 tasks (Cu / Fe x 2 scenarios x 5 seeds x 6 strategies): 71_alc_benchmark.R
 ##   bash R/tools/alc.sh figs     2 jobs (Cu / Fe): 72_alc_benchmark_figures.R (after bench)
-## Order: tune -> design / bench -> figs. Logs: logs/alc_<mode>_<...>_<jobid>.log
+##   bash R/tools/alc.sh campaign 2 jobs (Cu / Fe): 73_alc_campaign.R  (campaign-size curves; needs the outputs of design; ~1 h)
+##   bash R/tools/alc.sh sim      2 jobs (Cu / Fe): 74_alc_simulation.R (simulation study, both worlds, + figures of 75; ~1 h)
+## Order: tune -> design / bench -> figs; campaign and sim any time after design. Logs: logs/alc_<mode>_<...>_<jobid>.log
 ## Outputs: output_nu12/<element>/results/7_design/, figures/7_design/
 ## Settings of the scripts can be appended as R code in ALC_EXTRA, e.g.
 ##   ALC_EXTRA="ALC_CUTOFF_PPM <- 1000" bash R/tools/alc.sh design
+##   ALC_EXTRA="ALC_CUTOFF_PPM <- 1000" bash R/tools/alc.sh campaign    (a new cutoff without rerunning design)
+##   ALC_EXTRA="SIM_MODES <- 'refit'; SIM_TRUE_NU <- 1.5" bash R/tools/alc.sh sim
 
 MODE="$1"
 ELS=(Cu Fe)
@@ -30,7 +34,11 @@ if [ -z "$SLURM_JOB_ID" ]; then                      # ---- submit mode ----
                    --array=0-$(( N_BENCH - 1 )) "$0" bench ;;
     figs)   for el in "${ELS[@]}"; do
               sbatch --job-name="alc_figs_$el" --output="logs/alc_figs_${el}_%j.log" --time=00:20:00 --cpus-per-task=1 --mem-per-cpu=4G "$0" figs "$el"; done ;;
-    *) echo "usage: bash R/tools/alc.sh tune|design|bench|figs"; exit 1 ;;
+    campaign) for el in "${ELS[@]}"; do
+              sbatch --job-name="alc_campaign_$el" --output="logs/alc_campaign_${el}_%j.log" --time=04:00:00 --cpus-per-task=8 --mem-per-cpu=2G "$0" campaign "$el"; done ;;
+    sim)    for el in "${ELS[@]}"; do
+              sbatch --job-name="alc_sim_$el" --output="logs/alc_sim_${el}_%j.log" --time=06:00:00 --cpus-per-task=8 --mem-per-cpu=2G "$0" sim "$el"; done ;;
+    *) echo "usage: bash R/tools/alc.sh tune|design|bench|figs|campaign|sim"; exit 1 ;;
   esac
   squeue -u "$USER"
   exit 0
@@ -41,10 +49,10 @@ module load stack/2024-06 gcc/12.2.0 r/4.5.1 gdal/3.6.3 geos/3.9.1 proj sqlite l
 export R_LIBS_USER="$HOME/R/lib"
 NCPU="${SLURM_CPUS_PER_TASK:-4}"
 export OMP_NUM_THREADS="$NCPU" OPENBLAS_NUM_THREADS="$NCPU"
-## design / bench: the ALC passes run in NCPU forked R workers (ALC_CORES, functions/alc.R), each with a
-## single-threaded BLAS -- R's BLAS on Euler is single-threaded anyway, and threads x workers must not
-## oversubscribe the node
-case "$MODE" in design|bench)
+## design / bench / campaign / sim: the ALC passes (sim: the realisations) run in NCPU forked R workers
+## (ALC_CORES, functions/alc.R), each with a single-threaded BLAS -- R's BLAS on Euler is single-threaded
+## anyway, and threads x workers must not oversubscribe the node
+case "$MODE" in design|bench|campaign|sim)
   export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 FLEXIBLAS_NUM_THREADS=1 ALC_CORES="$NCPU" ;; esac
 EXTRA="${ALC_EXTRA:-NULL}"                          # extra R settings, NULL = a valid no-op statement
 case "$MODE" in
@@ -68,5 +76,11 @@ case "$MODE" in
   figs)
     el="$2"; echo "[alc figs] TARGET=$el, $(date)"
     Rscript -e "FIX_NU <- 0.5; TARGET <- '$el'; ${EXTRA}; source('R/7_design/72_alc_benchmark_figures.R')" ;;
+  campaign)
+    el="$2"; echo "[alc campaign] TARGET=$el on $NCPU cores (ALC_CORES=$ALC_CORES), $(date)"
+    Rscript -e "FIX_NU <- 0.5; TARGET <- '$el'; ${EXTRA}; source('R/7_design/73_alc_campaign.R')" ;;
+  sim)
+    el="$2"; echo "[alc sim] TARGET=$el on $NCPU cores (ALC_CORES=$ALC_CORES), $(date)"
+    Rscript -e "FIX_NU <- 0.5; TARGET <- '$el'; ${EXTRA}; source('R/7_design/74_alc_simulation.R')" ;;
 esac
 echo "[alc $MODE] done $(date)"
