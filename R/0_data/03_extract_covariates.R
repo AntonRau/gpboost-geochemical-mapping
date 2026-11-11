@@ -158,9 +158,16 @@ SPECTRAL_COLS <- c(COV_SENTINEL, if (!is.null(pca)) COV_PCA)
 } else {
 ## ==== AVIRIS: shape PCs + indices of the hyperspectral mosaic (functions/spectral_aviris.R) ===============
 ## fit (cached) -> feature raster at 10.7 m (cached) -> 25 m buffer means at the localities, cell means on the grid
-av_r    <- terra::rast(aviris_path())
-av_fit  <- aviris_fit(av_r)
-av_feat <- aviris_features(av_fit, av_r)
+## without the mosaic (Euler gets only data/processed/aviris/): extract from the cached feature raster -- needed
+## there because build_grid() keeps one boundary cell more under Euler's PROJ (14 573 vs 14 572 cells)
+.mosaic <- tryCatch(aviris_path(), error = function(e) NA_character_)
+if (is.na(.mosaic)) {
+  av_feat <- aviris_cached_features()
+} else {
+  av_r    <- terra::rast(.mosaic)
+  av_fit  <- aviris_fit(av_r)
+  av_feat <- aviris_features(av_fit, av_r)
+}
 SPECTRAL_COLS <- names(av_feat)
 stopifnot("spectral_aviris.R and covariates.R disagree on the AVIRIS index names" =
             setequal(setdiff(SPECTRAL_COLS, grep("^av_pc_", SPECTRAL_COLS, value = TRUE)), COV_AVIRIS_IDX))

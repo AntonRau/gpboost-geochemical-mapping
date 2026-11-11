@@ -77,6 +77,7 @@ R/
     nested_prefill.R           # optional: fill the nested-CV tuning cache in parallel sessions
     alc.sh                     # Euler: tune the design model, run 70 - 75 as Slurm jobs
     seed_aviris_from_sentinel.R # copy cache + results of the non-covariate models into the AVIRIS run folder
+    aviris_run.sh              # Euler: the AVIRIS run for Cu + Fe (seed + 03, then one Slurm job per element, Run C settings)
   archive/                     # not part of the pipeline / report
     cv_sentinel_mean.R         # early GP + Sentinel-indices-in-the-mean check
     gp_kernelcov_ard.R         # GP with covariates in mean + ARD kernel (runs only if RUN_ARD)
@@ -244,6 +245,11 @@ FIX_NU <- 0.5; TARGET <- "Cu"; source("R/tools/seed_aviris_from_sentinel.R")
 ```
 
 On Euler: `export SPECTRAL_SOURCE=aviris` before the Slurm scripts (the parallel workers read it from the environment).
+The full AVIRIS run for Cu and Fe with the Run C settings (nu = 1/2, 100 tuning draws, 64 cores per element) is
+`bash R/tools/aviris_run.sh` from the project root: a prep job seeds both targets and extracts the covariate tables
+for Euler's grid (the mosaic is not needed there: 03 falls back to the cached feature raster in
+`data/processed/aviris/`, copied from the PC), then one job per element runs step 50 in the background next to
+`nested_prefill.R` + `run_all.R`, and the step-50 maps and the figures at the end. Logs in `logs/aviris_*`.
 
 ## Several elements (TARGET)
 

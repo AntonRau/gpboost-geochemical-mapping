@@ -261,6 +261,23 @@ aviris_features <- function(fit, r = NULL, path = fit$path, refit = AV_REFIT) {
   terra::rast(f_tif)
 }
 
+## the cached feature raster WITHOUT the mosaic (a machine that got only data/processed/aviris/, e.g. Euler):
+## checked against the cached fit and the current index definitions, else an error that says what to copy
+aviris_cached_features <- function() {
+  f_rds <- file.path(av_cache_dir(), "aviris_fit.rds"); f_tif <- file.path(av_cache_dir(), "aviris_features_10m.tif")
+  if (!file.exists(f_rds) || !file.exists(f_tif))
+    stop("AVIRIS mosaic not found and no cached fit / feature raster in ", av_cache_dir(),
+         " -- copy data/processed/aviris/ (aviris_fit.rds, aviris_features_10m.tif + .def.rds) from the PC")
+  fit <- readRDS(f_rds)
+  if (!aviris_features_current(fit))
+    stop("AVIRIS mosaic not found and the cached feature raster was made with other index definitions than ",
+         "this code -- re-run 03 on the PC and copy data/processed/aviris/ again")
+  f <- terra::rast(f_tif); names(f) <- c(sprintf("av_pc_%02d", seq_len(fit$n_pc)), AV_INDEX_NAMES)
+  cat(sprintf("AVIRIS mosaic not on this machine -> cached feature raster (%d layers, fitted %s)\n",
+              terra::nlyr(f), format(fit$fitted, "%Y-%m-%d %H:%M")))
+  f
+}
+
 ## ---- sampling into the covariate tables -------------------------------------------------------------------
 ## localities: mean of the 10.7 m features within AV_BUFFER_M (X, Y in EPSG:26911); plus n_av_px = valid pixels
 aviris_at_points <- function(feat, X, Y, buffer_m = AV_BUFFER_M) {
