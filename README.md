@@ -156,6 +156,10 @@ posterior mean b(s) is reported as its own term next to them. Written as
 `<model>_shap_importance.csv` (mean |SHAP| per term) and `<model>_shap_values.csv` (per locality);
 `61_diagnostics.R` draws the importance bars (`fig12_gpboost_importance[_cov].png`) and the
 dependence plots (`fig12_gpboost_shap_dependence[_cov].png`, `fig_elements_shap_dependence.png`).
+The default `+ cov` model only sees 3 covariate PCs, so its SHAP figures do not show single covariates. If
+GPBoost + cov (all) was run (18 with `FEATURES <- "all"`, trees on every covariate), 61 also writes
+`fig12_gpboost_{perf,surface,importance,shap_dependence}_covall.png`, with the covariates labelled by what
+they measure and one dependence panel per covariate the trees use (up to 9).
 
 ## Stage 7: where to sample next (active learning)
 

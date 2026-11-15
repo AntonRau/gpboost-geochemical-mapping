@@ -18,6 +18,9 @@
 ##   fig12_gpboost_perf[_cov].png        fig12_gpboost_surface[_cov].png
 ##   fig12_gpboost_importance[_cov].png  (mean |SHAP|, GP b(s) as its own bar)
 ##   fig12_gpboost_shap_dependence[_cov].png (SHAP dependence of the top features)
+##   fig12_gpboost_{perf,surface,importance,shap_dependence}_covall.png  the same four for GPBoost + cov (all)
+##       (trees on every covariate, 18 with FEATURES = "all"), only if that model was run: its SHAP figures show
+##       the single covariates by name; the default + cov model only sees 3 covariate PCs
 ##   fig_models_{loconly,cov}_rmse.png   fig_models_{loconly,cov}_mae.png
 ##   fig_quantile_scorecard_{loconly,cov}.png  (pinball per tau + calibration + width + crossing)
 ##   PART C (results of 30 + the quantile part of 40; skipped if those have not run):
@@ -28,6 +31,7 @@
 
 source("R/0_data/02_load_data.R")
 source("functions/gp_helpers.R")
+source("functions/covariates.R")     # cov_desc(): covariate labels of the SHAP figures
 for (pkg in c("ggplot2", "patchwork", "sf", "FNN"))
   if (!requireNamespace(pkg, quietly = TRUE))
     stop(pkg, " missing -> install.packages('", pkg, "')")
@@ -379,12 +383,15 @@ if (have("gp_maternshape_heldout_predictions.csv")) {
 ##             black = smooth (loess, or per-level means for few distinct values) = the learned
 ##             marginal effect; colour = percentile of the feature that best explains the vertical
 ##             spread around the smooth (|Spearman| with the residual) = the strongest interaction.
+## Covariates are labelled by what they measure (cov_desc(), functions/covariates.R: "av_fe3_900" ->
+## "Ferric Fe band depth 0.90 um"); coordinates, covariate PCs and elements keep their names.
 SHAP_GP <- "GP b(s)"
+shap_lab <- function(f) cov_desc(f)
 shap_imp_plot <- function(stem, title, col, top = 15) {
   imp <- read.csv(out_file(paste0(stem, "_shap_importance.csv")), stringsAsFactors = FALSE)
   imp <- head(imp[order(-imp$mean_abs_shap), ], top)
-  imp$lab <- factor(ifelse(imp$term == "GP", "GP b(s)  (spatial random effect)", imp$Feature),
-                    levels = rev(ifelse(imp$term == "GP", "GP b(s)  (spatial random effect)", imp$Feature)))
+  .l  <- ifelse(imp$term == "GP", "GP b(s)  (spatial random effect)", shap_lab(imp$Feature))
+  imp$lab <- factor(.l, levels = rev(.l))
   ggplot(imp, aes(lab, mean_abs_shap, fill = term)) + geom_col(width = .7) +
     geom_text(aes(label = sprintf("%.3f  (%.0f%%)", mean_abs_shap, share_pct)), hjust = -0.08,
               size = 2.9, colour = INK) +
@@ -401,11 +408,15 @@ shap_imp_plot <- function(stem, title, col, top = 15) {
   g <- seq(min(x), max(x), length.out = 120)
   data.frame(x = g, y = as.numeric(predict(f, data.frame(x = g))))
 }
-shap_dep_plot <- function(stem, title, top = 6, logx = character(0), ncol = 3) {
+## used_only = TRUE: only features the trees split on (mean |SHAP| > 0); NULL if there is none
+shap_dep_plot <- function(stem, title, top = 6, logx = character(0), ncol = 3, used_only = FALSE) {
   v   <- read.csv(out_file(paste0(stem, "_shap_values.csv")), stringsAsFactors = FALSE)
   imp <- read.csv(out_file(paste0(stem, "_shap_importance.csv")), stringsAsFactors = FALSE)
   it  <- imp[imp$term == "trees", ]
+  if (used_only) it <- it[it$mean_abs_shap > 0, ]
+  if (!nrow(it)) return(NULL)
   feats <- head(it$Feature[order(-it$mean_abs_shap)], top)
+  long_lab <- any(nchar(shap_lab(feats)) > 30)               # long covariate names: mean|SHAP| on its own line
   v  <- v[v$Feature != SHAP_GP, ]
   Vx <- tapply(v$value, list(v$CLUSTER_ID, v$Feature), function(z) z[1])
   Vs <- tapply(v$shap,  list(v$CLUSTER_ID, v$Feature), function(z) z[1])
@@ -423,8 +434,8 @@ shap_dep_plot <- function(stem, title, top = 6, logx = character(0), ncol = 3) {
     k  <- if (length(oth) && max(r) > 0) oth[which.max(r)] else NA
     pc <- if (is.na(k)) rep(NA_real_, length(x)) else
       100 * rank(Vx[, k], na.last = "keep", ties.method = "average") / sum(is.finite(Vx[, k]))
-    lab <- sprintf("%s%s   mean|SHAP| %.3f\ncolour: %s", f, if (f %in% logx) " (log10)" else "",
-                   mean(abs(s[ok])), if (is.na(k)) "none" else k)
+    lab <- sprintf("%s%s%smean|SHAP| %.3f\ncolour: %s", shap_lab(f), if (f %in% logx) " (log10)" else "",
+                   if (long_lab) "\n" else "   ", mean(abs(s[ok])), if (is.na(k)) "none" else shap_lab(k))
     list(pts  = data.frame(panel = lab, x = xt[ok], shap = s[ok], pc = pc[ok],
                            dl = ifelse(f %in% logx & x[ok] == 0, "below detection", "measured")),
          line = data.frame(panel = lab, x = sm$x, y = sm$y))
@@ -447,13 +458,15 @@ shap_dep_plot <- function(stem, title, top = 6, logx = character(0), ncol = 3) {
     base_theme + theme(strip.text = element_text(size = 8.5, colour = INK, hjust = 0))
 }
 
-## ---- GPBoost perf + surface + SHAP, location-only and +cov (fig12) -------
-gpboost_block <- function(suffix, title, col) {
+## ---- GPBoost perf + surface + SHAP, location-only, +cov and +cov (all) (fig12) -------
+## suffix = file tag: "" | "_cov" | "_covall"; top = panels of the SHAP dependence figure;
+## used_only: SHAP dependence only of the features the trees use
+gpboost_block <- function(suffix, title, col, top = 6, used_only = FALSE) {
   predf <- sprintf("gpboost%s_heldout_predictions.csv", suffix)
   gridf <- sprintf("gpboost%s_prediction_grid.csv", suffix)
   stem  <- sprintf("gpboost%s", suffix)
   ppmc  <- sprintf("gpboost%s_ppm", suffix); sdc <- sprintf("gpboost%s_sd_log10", suffix)
-  tag   <- if (suffix == "_cov") "_cov" else ""
+  tag   <- suffix
   if (have(predf)) {
     ggsave(fig_file(sprintf("fig12_gpboost_perf%s.png", tag)),
            perf_panel(predf, title, col), width = 15, height = 5, dpi = 150)
@@ -483,19 +496,26 @@ gpboost_block <- function(suffix, title, col) {
   if (have(paste0(stem, "_shap_importance.csv"))) {
     p <- shap_imp_plot(stem, paste(title, "- SHAP importance"), col)
     ggsave(fig_file(sprintf("fig12_gpboost_importance%s.png", tag)), p,
-           width = 7.5, height = max(3, 0.36 * nrow(p$data) + 1.4), dpi = 150)
+           width = if (max(nchar(levels(p$data$lab))) > 34) 9.5 else 7.5,   # room for the covariate names
+           height = max(3, 0.36 * nrow(p$data) + 1.4), dpi = 150, bg = "white")
     cat(sprintf("fig12_gpboost_importance%s.png written\n", tag))
   }
   if (have(paste0(stem, "_shap_values.csv"))) {
-    p <- shap_dep_plot(stem, paste(title, "- SHAP dependence"), top = 6)
-    nf <- length(unique(p$data$panel))
-    ggsave(fig_file(sprintf("fig12_gpboost_shap_dependence%s.png", tag)), p,
-           width = if (nf < 3) 4.6 * nf + 1.4 else 13, height = 4.2 * ceiling(nf / 3) + 1.2, dpi = 150)
-    cat(sprintf("fig12_gpboost_shap_dependence%s.png written\n", tag))
+    p <- shap_dep_plot(stem, paste(title, "- SHAP dependence"), top = top, used_only = used_only)
+    if (is.null(p)) cat(sprintf("fig12_gpboost_shap_dependence%s.png skipped: the trees use no feature\n", tag)) else {
+      nf <- length(unique(p$data$panel))
+      ggsave(fig_file(sprintf("fig12_gpboost_shap_dependence%s.png", tag)), p,
+             width = if (nf < 3) 4.6 * nf + 1.4 else 13, height = 4.2 * ceiling(nf / 3) + 1.2, dpi = 150, bg = "white")
+      cat(sprintf("fig12_gpboost_shap_dependence%s.png written\n", tag))
+    }
   }
 }
 gpboost_block("",     "GPBoost (coords + Matern GP)", "#009E73")
 gpboost_block("_cov", paste0("GPBoost + terrain + ", SPEC_LABEL), "#CC79A7")
+## GPBoost + cov (all): trees on every covariate (18 with FEATURES = "all"; on Euler R/tools/alc.sh tune). A no-op
+## unless that model was run. Its SHAP figures are the ones that show the single covariates.
+gpboost_block("_covall", paste0("GPBoost + all covariates (terrain + ", SPEC_LABEL, ")"), "#AA4499",
+              top = 9, used_only = TRUE)
 
 ## ---- quantile GP surfaces + SE + calibration, location-only and +cov (fig11)
 quantile_block <- function(gridf, heldf, cvf, tag, title) {
