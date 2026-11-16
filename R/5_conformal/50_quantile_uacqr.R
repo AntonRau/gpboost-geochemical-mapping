@@ -123,8 +123,8 @@ if (INCLUDE_GPBOOST) {          # booster features: ctx() fitted on the proper t
   MODELS <- c(MODELS, list(list(name = "Quantile GPBoost (ALD)", grp = "loc", fam = "gpboost",
     dat = dat_loc, ctx = function(tr) list(), Ff = function(d, ctx) feat(d))))
   if (INCLUDE_COV) MODELS <- c(MODELS, list(list(name = "Quantile GPBoost + cov (ALD)", grp = "cov",
-    fam = "gpboost", dat = dat_cov, ctx = function(tr) gpb_feat_ctx(tr, "pca", 3L),
-    Ff = function(d, ctx) gpb_feat(d, ctx, "pca"))))
+    fam = "gpboost", dat = dat_cov, ctx = function(tr) gpb_feat_ctx(tr, COV_FEATURES, COV_N_PC),   # the run's tree features
+    Ff = function(d, ctx) gpb_feat(d, ctx, COV_FEATURES))))
 }
 if (INCLUDE_ELEMENTS && file.exists(RAW_CSV)) {   # elements as in 30 (functions/elements.R)
   EL <- elements_data(model)
@@ -460,7 +460,7 @@ if (MAKE_MAP) {
   fam_data <- function(fam) if (fam == "gpboost_cov") dat_cov else dat_loc
   fam_grid <- function(fam) if (fam == "gpboost_cov") gc_cov else g
   gpb_spec <- function(fam) if (fam == "gpboost_cov")
-    list(grp = "cov", ctx = function(tr) gpb_feat_ctx(tr, "pca", 3L), Ff = function(d, ctx) gpb_feat(d, ctx, "pca")) else
+    list(grp = "cov", ctx = function(tr) gpb_feat_ctx(tr, COV_FEATURES, COV_N_PC), Ff = function(d, ctx) gpb_feat(d, ctx, COV_FEATURES)) else
     list(grp = "loc", ctx = function(tr) list(), Ff = function(d, ctx) feat(d))
   ## boosting settings of an earlier map fit (cache of nested_cfg, any training ids), or NULL
   cached_map_cfg <- function(fam) {
@@ -493,7 +493,7 @@ if (MAKE_MAP) {
     tag <- function(model) list(model = model, scheme = "map", rep = if (r == 1L) NA else r)   # rep NA -> cache rep99 (split 1)
     if (fam == "gpboost_cov") {                                      # covariates at localities + grid
       dc <- dat_cov; icc <- cal_split(dc, "kmeans", seed = inner_seed(dc) + r)
-      m <- list(grp = "cov", ctx = function(tr) gpb_feat_ctx(tr, "pca", 3L), Ff = function(d, ctx) gpb_feat(d, ctx, "pca"))
+      m <- list(grp = "cov", ctx = function(tr) gpb_feat_ctx(tr, COV_FEATURES, COV_N_PC), Ff = function(d, ctx) gpb_feat(d, ctx, COV_FEATURES))
       pq <- gpb_quartiles(m, dc[!icc, ], dc[icc, ], gc_cov, tag("Quantile GPBoost + cov (ALD)"), cfg_override)
       return(list(lo = list(ca = pq$lo$ca, g = pq$lo$te), hi = list(ca = pq$hi$ca, g = pq$hi$te),
                   y_ca = dc$y_log10[icc], cfg = list(lo = pq$lo$cfg, hi = pq$hi$cfg)))

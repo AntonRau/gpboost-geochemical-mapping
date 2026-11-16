@@ -20,6 +20,8 @@
 ## nominal list as fallback before the table exists.
 
 if (!exists("SPECTRAL_SOURCE")) SPECTRAL_SOURCE <- "sentinel"     # normally set by 00_setup.R
+if (!exists("COV_FEATURES"))    COV_FEATURES    <- "pca"          # tree features of the + cov tree models (00_setup.R)
+if (!exists("COV_N_PC"))        COV_N_PC        <- 3L
 
 COV_TERRAIN  <- c("elevation", "slope", "northness", "eastness", "tpi", "tri", "roughness")
 COV_SENTINEL <- sprintf("s2_%02d", 1:12)        # the 12 Sentinel-2 index bands
@@ -149,6 +151,14 @@ feat_cov <- function(df, cols = COV_ALL) {
 }
 
 ## ---- booster feature sets for GPBoost + covariates (shared by 18 and 40) ------------
+## The run's design is COV_FEATURES / COV_N_PC (00_setup.R): 18 saves it in gpboost_cov_config.rds and 19b / 19c /
+## 19d / 23 / 40 / 51 read it from there, 50 and the fallbacks use COV_FEATURES directly. Both must agree, else a
+## run would mix models with different tree features in one folder.
+if (exists("out_file") && file.exists(out_file("gpboost_cov_config.rds")) &&
+    !identical(readRDS(out_file("gpboost_cov_config.rds"))$features, COV_FEATURES))
+  stop("gpboost_cov_config.rds in ", dirname(out_file("gpboost_cov_config.rds")), " was written with features = \"",
+       readRDS(out_file("gpboost_cov_config.rds"))$features, "\", but this run has COV_FEATURES = \"", COV_FEATURES,
+       "\". Set COV_FEATURES to match the folder (output..._allcov <-> \"all\").")
 ## features: "all" (coords + COV_ALL) | "pca" (coords + first n_pc PCs of the standardised
 ## covariates, PCA fitted on the TRAINING fold) | "elevation" | "coords".
 .cov_Z <- function(df, st) {

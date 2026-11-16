@@ -29,7 +29,7 @@ coords <- function(df) as.matrix(df[, c("X_km", "Y_km")])
 
 CFG <- load_gpb_config("gpboost_cov", list(
   params = list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L, min_data_in_leaf = 20L, verbose = -1L),
-  nrounds = 50L, gp_cov = "matern", features = "pca", n_pc = 3L))
+  nrounds = 50L, gp_cov = "matern", features = COV_FEATURES, n_pc = COV_N_PC))
 
 ## ---- data: localities with covariates, k-means calibration clusters, grid ----------------------
 dc  <- add_cov_localities(model)

@@ -78,6 +78,8 @@ R/
     alc.sh                     # Euler: tune the design model, run 70 - 75 as Slurm jobs
     seed_aviris_from_sentinel.R # copy cache + results of the non-covariate models into the AVIRIS run folder
     aviris_run.sh              # Euler: the AVIRIS run for Cu + Fe (seed + 03, then one Slurm job per element, Run C settings)
+    seed_allcov.R              # copy cache + results of the models that do not depend on the tree features into an all-covariates run folder
+    allcov_run.sh              # Euler: the all-covariates design (COV_FEATURES = "all") for both sensors, Cu + Fe
   archive/                     # not part of the pipeline / report
     cv_sentinel_mean.R         # early GP + Sentinel-indices-in-the-mean check
     gp_kernelcov_ard.R         # GP with covariates in mean + ARD kernel (runs only if RUN_ARD)
@@ -254,6 +256,33 @@ The full AVIRIS run for Cu and Fe with the Run C settings (nu = 1/2, 100 tuning 
 for Euler's grid (the mosaic is not needed there: 03 falls back to the cached feature raster in
 `data/processed/aviris/`, copied from the PC), then one job per element runs step 50 in the background next to
 `nested_prefill.R` + `run_all.R`, and the step-50 maps and the figures at the end. Logs in `logs/aviris_*`.
+
+## Tree features of the covariate models (COV_FEATURES)
+
+`COV_FEATURES` (00_setup.R, set before `source()` or as environment variable) decides what the trees of every
+`+ cov` tree model see next to the coordinates: GPBoost + cov (18), Boosting + cov (19b), RF and RF + GP + cov (19c),
+their grids (19d) and quantile versions (23, 40, 50, 51).
+
+| `COV_FEATURES` | Tree features | Results in |
+|---|---|---|
+| `"pca"` (default) | the first 3 principal components of the standardised covariates (PCA on the training rows) | `output[_nu..]/`, `output[_nu..]_aviris/` |
+| `"all"` | every covariate itself (24 with Sentinel, 26 with AVIRIS) | `output[_nu..]_allcov/`, `output[_nu..]_aviris_allcov/` |
+
+The linear `+ cov` models (16, 19, 21) always use all covariates and do not depend on it. The two designs never share
+a folder: `functions/covariates.R` stops if the saved `gpboost_cov_config.rds` of a folder was written with the other
+design. Why it matters: the 3 PCs keep the directions of largest variance of the covariates, which carry no signal for
+Cu or Fe, while single AVIRIS covariates do (GPBoost with all covariates: Cu k-means RMSE 0.677 vs 0.697 with 3 PCs).
+
+```r
+FIX_NU <- 0.5; SPECTRAL_SOURCE <- "aviris"; COV_FEATURES <- "all"; TARGET <- "Cu"
+source("R/tools/seed_allcov.R")    # location-only / element models and GPBoost + cov (all) from the "pca" run
+source("run_all.R")                # -> output_nu12_aviris_allcov/Cu/
+```
+
+On Euler `bash R/tools/allcov_run.sh` runs the design for both sensors and Cu + Fe (one job per sensor and element,
+Run C settings; logs in `logs/allcov_*`) and re-runs 40 in the "pca" folders, so that every folder has the held-out
+k-means predictions (`kmeans_cv_heldout_predictions.csv`, `kmeans_cv_quantile_heldout_predictions.csv`) for paired
+tests between sensors and designs.
 
 ## Several elements (TARGET)
 

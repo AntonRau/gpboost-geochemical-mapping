@@ -53,7 +53,7 @@ if (QUANTILE_METHOD == "gaussian") {
   CFG <- load_gpb_config("gpboost_cov", list(
     params = list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L,
                   min_data_in_leaf = 20L, verbose = -1L), nrounds = 50L, gp_cov = "matern",
-    features = "pca", n_pc = 3L))
+    features = COV_FEATURES, n_pc = COV_N_PC))
   record_shape("qgpboostcov", if (CFG$gp_cov == "matern") "fixed" else "estimated",
                if (CFG$gp_cov == "matern") MATERN_SHAPE else NA_real_)
   cat(sprintf("QUANTILE_METHOD = gaussian: GPBoost+cov config of 18 (nrounds=%d, gp_cov=%s, features=%s)\n",
@@ -86,8 +86,8 @@ if (QUANTILE_METHOD == "ald") write.csv(data.frame(tau = unname(TAUS), shape = S
 
 qpred <- function(tr, df, nm, r = 99L) {                 # r = 99: the full-data grid fit
   tau <- TAUS[[nm]]
-  ctx <- gpb_feat_ctx(tr, "pca", 3L)                 # in-fold PCA of the covariates (as in 18 / 50)
-  Xtr <- gpb_feat(tr, ctx, "pca"); Xte <- gpb_feat(df, ctx, "pca")
+  ctx <- gpb_feat_ctx(tr, COV_FEATURES, COV_N_PC)    # the run's tree features (in-fold PCA or all covariates, as in 18 / 50)
+  Xtr <- gpb_feat(tr, ctx, COV_FEATURES); Xte <- gpb_feat(df, ctx, COV_FEATURES)
   g0  <- fitGPModel(gp_coords = coords(tr), cov_function = "matern", cov_fct_shape = SHAPE,
                     X = matrix(1, nrow(tr), 1), y = tr$y_log10, likelihood = QR_LIK,
                     likelihood_additional_param = tau)

@@ -13,7 +13,9 @@
 ##   "elevation" : coords + elevation only (the one covariate that mildly correlates)
 ##   "coords"    : coords only (= location-only GPBoost, model 15)
 ## Set it BEFORE source(), e.g.  FEATURES <- "all"; source("R/1_mean/18_gpboost_cov.R").
-## Every FEATURES value other than "pca" is its own model: STEM = "gpboost_cov<FEATURES>" names its
+## The default is the run's design COV_FEATURES (00_setup.R; "pca" unless the run is an all-covariates run,
+## COV_FEATURES <- "all" -> output..._allcov/, where "all" is the default and IS the model "gpboost_cov").
+## Every FEATURES value other than the run's design is its own model: STEM = "gpboost_cov<FEATURES>" names its
 ## config (<STEM>_config.rds), its nested-tuning cache (nested_tuning/<STEM>_*), its held-out
 ## predictions, grid and SHAP files, so the variants never overwrite each other and never share a
 ## fold config. "gpboost_covall" is the design model of stage 7 (R/7_design/, active learning) and is
@@ -31,9 +33,9 @@ source("functions/covariates.R")
 source("functions/build_grid.R")
 source("functions/tuning.R")
 
-if (!exists("FEATURES")) FEATURES <- "pca"      # "all" | "pca" | "elevation" | "coords"
-N_PC     <- 3L         # covariate PCs when FEATURES = "pca"
-STEM     <- if (identical(FEATURES, "pca")) "gpboost_cov" else paste0("gpboost_cov", FEATURES)
+if (!exists("FEATURES")) FEATURES <- COV_FEATURES   # "all" | "pca" | "elevation" | "coords"; default = the run's design
+N_PC     <- COV_N_PC   # covariate PCs when FEATURES = "pca"
+STEM     <- if (identical(FEATURES, COV_FEATURES)) "gpboost_cov" else paste0("gpboost_cov", FEATURES)
 KEY      <- gsub("_", "", STEM)                 # model_shape_sources.csv key (gpboostcov, gpboostcovall, ...)
 
 mc <- add_cov_localities(model)

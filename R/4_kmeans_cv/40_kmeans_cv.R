@@ -27,6 +27,9 @@
 ## (sampled) points, so k-means CV there means "far from other samples", not "unsampled ground".
 ##
 ## Outputs: kmeans_cv_metrics.csv (model x scheme), kmeans_cv_quantile_metrics.csv,
+##   kmeans_cv_heldout_predictions.csv (model, scheme, rep_id, CLUSTER_ID, observed_ppm, predicted_ppm) and
+##   kmeans_cv_quantile_heldout_predictions.csv (model, grp, scheme, rep_id, CLUSTER_ID, y, lo, hi; log10):
+##   every held-out prediction behind the two tables, for paired tests between models and runs,
 ##   figures/ fig_kmeans_cv_{rmse,mae}_{loconly,cov,elements}.png (random vs k-means per model),
 ##            fig_kmeans_cv_folds.png (the 10 k-means folds),
 ##            fig_kmeans_cv_distance.png (held-out -> nearest-train distance, random vs k-means),
@@ -47,7 +50,7 @@ if (!exists("KM_ONLY")) KM_ONLY <- NULL      # regex: refit only these models, m
 ## ---- GPBoost configs of 15 / 18: GP covariance type + FEATURES (hyperparameters: nested) ----
 FALLBACK <- list(params = list(learning_rate = 0.05, max_depth = 3L, num_leaves = 7L,
                                min_data_in_leaf = 20L, verbose = -1L),
-                 nrounds = 50L, gp_cov = "matern", features = "pca", n_pc = 3L)
+                 nrounds = 50L, gp_cov = "matern", features = COV_FEATURES, n_pc = COV_N_PC)
 CFG_GPB     <- load_gpb_config("gpboost",     FALLBACK)
 CFG_GPB_COV <- load_gpb_config("gpboost_cov", FALLBACK)
 ## GPBoost + cov (all): trees on all 24 covariates (18 with FEATURES = "all"; design model of stage 7).
@@ -247,16 +250,24 @@ run_cv <- function(folds, dat, fn) {
     tr <- dat[dat$CLUSTER_ID %in% fr$CLUSTER_ID[fr$role == "train"], ]
     te <- dat[dat$CLUSTER_ID %in% fr$CLUSTER_ID[fr$role == "test"],  ]
     if (nrow(te) == 0 || nrow(tr) < 20) next
-    pa <- rbind(pa, data.frame(observed_ppm = te$y_ppm, predicted_ppm = fn(tr, te)))
+    pa <- rbind(pa, data.frame(rep_id = r, CLUSTER_ID = te$CLUSTER_ID, observed_ppm = te$y_ppm, predicted_ppm = fn(tr, te)))
   }
   pa
 }
+## write a per-locality table of this run's models; with KM_ONLY the other models' rows of an existing file are kept
+write_heldout <- function(d, file) {
+  if (!nrow(d)) return(invisible())
+  if (!is.null(KM_ONLY) && file.exists(out_file(file))) {
+    d0 <- read.csv(out_file(file), stringsAsFactors = FALSE); d <- rbind(d0[!d0$model %in% d$model, names(d)], d) }
+  write.csv(d, out_file(file), row.names = FALSE)
+}
 
 ## ---- score every model under both schemes ----------------------------------
-res <- data.frame()
+res <- data.frame(); held <- data.frame()
 for (m in MODELS) for (sc in SCHEMES) {
   folds <- scheme_folds(splits, sc)
   pa <- run_cv(folds, m$dat, m$fn)
+  if (nrow(pa)) held <- rbind(held, cbind(model = m$name, scheme = sc, pa, stringsAsFactors = FALSE))
   mm <- metrics(pa$observed_ppm, pa$predicted_ppm)
   mae_log10 <- mean(abs(log10(pa$predicted_ppm) - log10(pa$observed_ppm)))
   res <- rbind(res, data.frame(model = m$name, scheme = sc, n = nrow(pa),
@@ -267,6 +278,7 @@ for (m in MODELS) for (sc in SCHEMES) {
 if (!is.null(KM_ONLY) && nrow(res) && file.exists(out_file("kmeans_cv_metrics.csv"))) {   # keep the other models' rows
   r0 <- read.csv(out_file("kmeans_cv_metrics.csv")); res <- rbind(r0[!r0$model %in% res$model, names(res)], res) }
 write.csv(res, out_file("kmeans_cv_metrics.csv"), row.names = FALSE)
+write_heldout(held, "kmeans_cv_heldout_predictions.csv")
 if (anyNA(res$rmse_log10))
   warning("NA metric for: ", paste(unique(res$model[is.na(res$rmse_log10)]), collapse = ", "),
           " -- non-finite predictions remained")
@@ -538,17 +550,18 @@ if (RUN_QUANTILE) {
       if (nrow(te) == 0 || nrow(tr) < 20) next
       q <- tryCatch(fn(tr, te), error = function(e) { message("  fold ", r, ": ", conditionMessage(e)); NULL })
       if (is.null(q)) next
-      out <- rbind(out, data.frame(rep_id = r, y = te$y_log10, lo = q$lo, hi = q$hi))
+      out <- rbind(out, data.frame(rep_id = r, CLUSTER_ID = te$CLUSTER_ID, y = te$y_log10, lo = q$lo, hi = q$hi))
     }
     out
   }
   fr_random_q <- folds_random[folds_random$rep_id %in% head(sort(unique(folds_random$rep_id)), Q_RANDOM_REPS), ]
-  qres <- data.frame()
+  qres <- data.frame(); qheld <- data.frame()
   cat("\n== quantile models: random vs k-means CV ==\n")
   for (m in QMODELS) for (sc in SCHEMES) {
     t0 <- Sys.time()
     d  <- run_cv_q(if (sc == "random") fr_random_q else folds_kmeans, m$dat, m$fn)
     if (!nrow(d)) next
+    qheld <- rbind(qheld, cbind(model = m$name, grp = m$grp, scheme = sc, d, stringsAsFactors = FALSE))
     qres <- rbind(qres, data.frame(model = m$name, grp = m$grp, scheme = sc, n = nrow(d),
       folds = length(unique(d$rep_id)),
       pinball_q25 = pinb(d$y, d$lo, TAU_Q[["lo"]]), pinball_q75 = pinb(d$y, d$hi, TAU_Q[["hi"]]),
@@ -564,6 +577,7 @@ if (RUN_QUANTILE) {
   if (!is.null(KM_ONLY) && nrow(qres) && file.exists(out_file("kmeans_cv_quantile_metrics.csv"))) {   # keep the other rows
     q0 <- read.csv(out_file("kmeans_cv_quantile_metrics.csv")); qres <- rbind(q0[!q0$model %in% qres$model, names(qres)], qres) }
   if (nrow(qres)) write.csv(qres, out_file("kmeans_cv_quantile_metrics.csv"), row.names = FALSE)
+  write_heldout(qheld, "kmeans_cv_quantile_heldout_predictions.csv")
 
   if (requireNamespace("ggplot2", quietly = TRUE) && requireNamespace("patchwork", quietly = TRUE) && nrow(qres)) {
     library(ggplot2); library(patchwork)

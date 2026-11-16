@@ -511,7 +511,10 @@ gpboost_block <- function(suffix, title, col, top = 6, used_only = FALSE) {
   }
 }
 gpboost_block("",     "GPBoost (coords + Matern GP)", "#009E73")
-gpboost_block("_cov", paste0("GPBoost + terrain + ", SPEC_LABEL), "#CC79A7")
+## in an all-covariates run (COV_FEATURES = "all") the + cov model has one tree feature per covariate
+.allcov <- identical(COV_FEATURES, "all")
+gpboost_block("_cov", paste0("GPBoost + terrain + ", SPEC_LABEL, if (.allcov) " (all covariates)"), "#CC79A7",
+              top = if (.allcov) 9 else 6, used_only = .allcov)
 ## GPBoost + cov (all): trees on every covariate (18 with FEATURES = "all"; on Euler R/tools/alc.sh tune). A no-op
 ## unless that model was run. Its SHAP figures are the ones that show the single covariates.
 gpboost_block("_covall", paste0("GPBoost + all covariates (terrain + ", SPEC_LABEL, ")"), "#AA4499",

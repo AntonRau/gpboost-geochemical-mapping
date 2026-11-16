@@ -22,7 +22,7 @@ source("functions/tuning.R")
 
 TAU <- c(lo = 0.25, hi = 0.75)
 pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
-CFG_COV <- load_gpb_config("gpboost_cov", list(features = "pca", n_pc = 3L))     # same features as 18
+CFG_COV <- load_gpb_config("gpboost_cov", list(features = COV_FEATURES, n_pc = COV_N_PC))     # same features as 18
 
 SETS <- list(list(key = "coords", lab = "Boosting (coords)", dat = model, fx = nogp_features("coords"),
                   f_mean = "boost_heldout_predictions.csv",

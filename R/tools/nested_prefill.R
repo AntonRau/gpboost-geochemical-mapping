@@ -37,7 +37,7 @@ source("functions/tuning.R")
 source("functions/rf.R")
 
 ## ---- the GP covariance type / FEATURES each model's scripts use (from the saved configs) ----
-FB  <- list(gp_cov = "matern", features = "pca", n_pc = 3L)
+FB  <- list(gp_cov = "matern", features = COV_FEATURES, n_pc = COV_N_PC)   # the run's tree features (00_setup.R)
 CF  <- list(gpboost          = load_gpb_config("gpboost",          FB),
             gpboost_cov      = load_gpb_config("gpboost_cov",      FB),
             gpboost_covall   = load_gpb_config("gpboost_covall",   c(FB, list(features = "all"))),

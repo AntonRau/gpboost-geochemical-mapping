@@ -24,7 +24,7 @@ source("functions/build_grid.R")
 source("functions/tuning.R")
 source("functions/rf.R")
 
-CFG_COV <- load_gpb_config("gpboost_cov", list(features = "pca", n_pc = 3L))     # same features as 18 / 19b / 19c
+CFG_COV <- load_gpb_config("gpboost_cov", list(features = COV_FEATURES, n_pc = COV_N_PC))     # same features as 18 / 19b / 19c
 g0 <- build_grid(GRID_M)
 
 SETS <- list(list(key = "coords", suf = "", dat = model, grid = g0,

@@ -29,7 +29,7 @@ source("functions/rf.R")
 
 TAU <- RF_TAU
 pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
-CFG_COV <- load_gpb_config("gpboost_cov", list(features = "pca", n_pc = 3L))     # same features as 18 / 19b
+CFG_COV <- load_gpb_config("gpboost_cov", list(features = COV_FEATURES, n_pc = COV_N_PC))     # same features as 18 / 19b
 
 SETS <- list(list(key = "coords", lab = "RF (coords)", labgp = "RF + GP (coords)", dat = model, fx = rf_features("coords"), pre = "", suf = ""))
 if (file.exists(.cov_loc_path()))
