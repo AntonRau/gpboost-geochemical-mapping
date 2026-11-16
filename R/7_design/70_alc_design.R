@@ -60,6 +60,7 @@ if (!exists("ALC_MODEL"))       ALC_MODEL       <- "gpboost_covall"
 ALC_FEATURES <- "all"
 coords <- function(df) as.matrix(df[, c("X_km", "Y_km")])
 feat   <- function(df) gpb_feat(df, list(), ALC_FEATURES)
+DESIGN_LAB <- sprintf("GPBoost + cov (all %d, terrain + %s)", length(COV_ALL), SPEC_LABEL)   # figure titles: 24 Sentinel / 26 AVIRIS
 t_all  <- Sys.time()
 
 ## ---- design model: GPBoost + cov (all 24) on all localities ---------------------------------------------
@@ -233,7 +234,7 @@ if (requireNamespace("ggplot2", quietly = TRUE) && requireNamespace("patchwork",
     p1 <- rmap(grid_out[[paste0("alc_", kind)]], "ALC", sprintf("ALC-%s: expected reduction of the integrated latent variance", kind),
                sprintf("%s | numbers = order of the %d greedy picks", ALC_WEIGHTS[[kind]], ALC_K), pts = pts)
     p2 <- if (kind == "map")
-      rmap(10^mu_g, tlab("Cu (ppm)"), "Latent mean (trees + GP)", "GPBoost + cov (all 24), log10 scale", trans = "log10", pts = pts) else
+      rmap(10^mu_g, tlab("Cu (ppm)"), "Latent mean (trees + GP)", sprintf("%s, log10 scale", DESIGN_LAB), trans = "log10", pts = pts) else
       rmap(grid_out[[paste0("w_", kind)]], "w", sprintf("weight w(g) of ALC-%s", kind),
            sprintf("cutoff %.0f ppm (%s)", cut_ppm, cut_src), option = "cividis", limits = c(0, 1), pts = pts)
     p3 <- rmap(sd_g, "SD (log10)", "Latent SD before", "posterior SD of the GP part b(s), existing localities", option = "magma", limits = sd_lim)
@@ -241,7 +242,7 @@ if (requireNamespace("ggplot2", quietly = TRUE) && requireNamespace("patchwork",
                sprintf("integrated variance -%.1f %% (w-weighted -%.1f %%)", 100 - tail(cv$pct_ivar_map, 1), 100 - tail(cv$pct_ivar_w, 1)),
                option = "magma", limits = sd_lim, pts = pts)
     p <- (p1 | p2) / (p3 | p4) + plot_annotation(
-      title = sprintf("%s: ALC sampling design (%s), GPBoost + cov (all 24), Matern %s", TARGET, kind, NU_LAB),
+      title = sprintf("%s: ALC sampling design (%s), %s, Matern %s", TARGET, kind, DESIGN_LAB, NU_LAB),
       subtitle = sprintf("sigma2 = %.3f, rho = %.2f km (eff. range %.2f km), tau2 = %.3f (nugget %.0f %%) | candidates = all %d grid cells, integration over all cells",
                          pars$sigma2, pars$rho, eff, pars$tau2, 100 * pars$tau2 / (pars$tau2 + pars$sigma2), nrow(gc)),
       theme = theme(plot.title = element_text(face = "bold", size = 12), plot.subtitle = element_text(size = 9, colour = "grey35")))
