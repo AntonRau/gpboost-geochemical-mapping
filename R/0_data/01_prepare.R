@@ -56,7 +56,15 @@ audit <- data.frame(
   eligible = eligible, exclusion_reason = exclusion_reason,
   y_ppm = y_ppm, y_log10 = y_log10,
   stringsAsFactors = FALSE)
-write.csv(audit, file.path(TPROC_DIR, "audit.csv"), row.names = FALSE)
+## Atomic writes: to a temporary file in the same folder, then renamed over the target. Jobs that start together all
+## rewrite these files (localities.csv is shared by every target and sensor) while the others read them; with a plain
+## write.csv a reader can hit the moment the file is empty ("no lines available in input", Euler 16 Nov).
+write_atomic <- function(x, path) {
+  tmp <- sprintf("%s.tmp%d", path, Sys.getpid())
+  write.csv(x, tmp, row.names = FALSE)
+  if (!file.rename(tmp, path)) { file.copy(tmp, path, overwrite = TRUE); unlink(tmp) }   # rename refused (file lock)
+}
+write_atomic(audit, file.path(TPROC_DIR, "audit.csv"))
 
 ## console funnel
 cat(sprintf("Eligibility funnel for %s (%s) over %d localities:\n", TARGET, TG$col, nrow(raw)))
@@ -69,7 +77,7 @@ mdl <- mdl[order(mdl$CLUSTER_ID), ]
 
 ## --- shared: every locality inside the quadrangle (CV folds + covariates for all targets) ----
 loc_all <- data.frame(CLUSTER_ID = raw$CLUSTER_ID, X = raw$X, Y = raw$Y)[inside & is.finite(raw$X) & is.finite(raw$Y), ]
-write.csv(loc_all[order(loc_all$CLUSTER_ID), ], file.path(PROC_DIR, "localities.csv"), row.names = FALSE)
+write_atomic(loc_all[order(loc_all$CLUSTER_ID), ], file.path(PROC_DIR, "localities.csv"))
 
 ## --- verification against the demo (copper only) -----------------------------
 if (TARGET == "Cu") {
@@ -85,6 +93,6 @@ if (TARGET == "Cu") {
   cat("VERIFIED: reproduction from raw data == demo copper_model.csv\n")
 }
 
-write.csv(mdl, file.path(TPROC_DIR, "model.csv"), row.names = FALSE)
+write_atomic(mdl, file.path(TPROC_DIR, "model.csv"))
 cat(sprintf("Saved -> data/processed/%s/model.csv (%d) and audit.csv (%d); data/processed/localities.csv (%d)\n",
             TARGET, nrow(mdl), nrow(audit), nrow(loc_all)))

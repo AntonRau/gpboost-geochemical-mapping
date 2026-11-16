@@ -11,6 +11,10 @@
 ##   SOURCES="aviris" ELEMENTS="Fe" bash R/tools/allcov_run.sh    a subset
 ##   CPUS=128 bash R/tools/allcov_run.sh               more cores per element job (default 64)
 ##   SKIP_K40=1 bash R/tools/allcov_run.sh             without the kmeans40 jobs
+##   MAIN_ONLY=1 SOURCES="aviris" ELEMENTS="Fe" bash R/tools/allcov_run.sh
+##                                                     only steps 2-4 of the element job (32 cores), no prep job, no step-50
+##                                                     CV: for an element job whose run_all stopped while its step-50 CV
+##                                                     is still running (or done). Log: logs/allcov_<sensor>_<el>_main_<job>.log
 ## Logs: logs/allcov_prep_<job>.log, logs/allcov_<sensor>_<el>_<job>.log (main), logs/allcov_<sensor>_<el>_50_<job>.log
 ##       (step 50 CV), logs/allcov_k40_<sensor>_<el>_<job>.log
 ##
@@ -34,7 +38,7 @@
 
 SRCS=(${SOURCES:-sentinel aviris})
 ELS=(${ELEMENTS:-Cu Fe})
-CPUS="${CPUS:-64}"
+CPUS_USER="$CPUS"; CPUS="${CPUS:-64}"
 MODS="stack/2024-06 gcc/12.2.0 r/4.5.1 gdal/3.6.3 geos/3.9.1 proj sqlite libtiff curl udunits cmake"
 base_of() { if [ "$1" = aviris ]; then echo output_nu12_aviris; else echo output_nu12; fi; }   # the "pca" run of a sensor
 tag_of()  { if [ "$1" = aviris ]; then echo _aviris; fi; }                                     # covariate table tag
@@ -54,6 +58,15 @@ if [ -z "$SLURM_JOB_ID" ]; then                      # ---- submit mode ----
     done
   done
   [ $miss -eq 0 ] || { echo "-> nothing submitted"; exit 1; }
+  if [ -n "$MAIN_ONLY" ]; then                       # the main half only; nothing is seeded, the step-50 CV is not touched
+    for src in "${SRCS[@]}"; do for el in "${ELS[@]}"; do
+      J=$(sbatch --parsable --job-name="am_${src:0:2}_$el" --output="logs/allcov_${src}_${el}_main_%j.log" \
+                 --time=48:00:00 --ntasks=1 --cpus-per-task="${CPUS_USER:-32}" --mem-per-cpu=5G "$SELF" element "$src" "$el" main)
+      echo "$src $el: main-half job $J (prefill, run_all, step-50 maps, figures; no step-50 CV)"
+    done; done
+    squeue -u "$USER"
+    exit 0
+  fi
   PREP=$(sbatch --parsable --job-name=allcov_prep --output="logs/allcov_prep_%j.log" --time=01:00:00 \
                 --cpus-per-task=2 --mem-per-cpu=4G "$SELF" prep)
   echo "prep job $PREP"
@@ -98,18 +111,21 @@ prep)
   echo "[allcov prep] done $(ts)" ;;
 
 element)
-  SRC="$2"; EL="$3"
+  SRC="$2"; EL="$3"; MAIN="$4"                       # MAIN = "main": steps 2-4 only (MAIN_ONLY=1)
   export SPECTRAL_SOURCE="$SRC" COV_FEATURES=all     # 00_setup.R: sensor + all-covariates design (workers inherit both)
   OUTD="$(base_of "$SRC")_allcov/$EL"; L="logs/allcov_${SRC}_${EL}"
-  NW=$(( (NCPU - 2) / 2 )); [ $NW -lt 1 ] && NW=1
+  NW=$(( (NCPU - 2) / 2 )); [ "$MAIN" = main ] && NW=$(( NCPU - 2 )); [ $NW -lt 1 ] && NW=1
   NT=$(( NW < 16 ? NW : 16 ))
   PORT0=$(( 20000 + (SLURM_JOB_ID % 10000) * 3 ))
   R0="FIX_NU <- 0.5; TARGET <- '$EL'"
-  echo "[allcov $SRC $EL] start $(ts) on $(hostname), $NCPU cores: $NW workers for step 50 + $NW for the prefill -> $OUTD"
+  if [ "$MAIN" = main ]; then echo "[allcov $SRC $EL] start $(ts) on $(hostname), $NCPU cores, main half only ($NW threads) -> $OUTD"
+  else echo "[allcov $SRC $EL] start $(ts) on $(hostname), $NCPU cores: $NW workers for step 50 + $NW for the prefill -> $OUTD"; fi
 
   ## 1. step 50 CV in the background
   PID50=""
-  if [ -f "$OUTD/results/5_conformal/quantile_gp_uacqr_metrics.csv" ] && [ -z "$FORCE50" ]; then
+  if [ "$MAIN" = main ]; then
+    echo "[allcov $SRC $EL] main half only: the step 50 CV is left to the other job"
+  elif [ -f "$OUTD/results/5_conformal/quantile_gp_uacqr_metrics.csv" ] && [ -z "$FORCE50" ]; then
     echo "[allcov $SRC $EL] step 50 CV already done -> skipped (FORCE50=1 to redo)"
   else
     R_PARALLEL_PORT=$(( PORT0 + 1 )) Rscript -e "$R0; N_WORKERS <- ${NW}L; MAP_FAMILIES <- 'none'; source('R/5_conformal/50_quantile_uacqr.R')" \
@@ -140,9 +156,13 @@ element)
   ## 4. wait for the step-50 CV, then the figures
   RC50=0
   if [ -n "$PID50" ]; then echo "[allcov $SRC $EL] waiting for the step 50 CV $(ts)"; wait $PID50; RC50=$?; fi
-  echo "[allcov $SRC $EL] figures $(ts)"
-  Rscript -e "$R0; source('R/6_figures/60_gp_maps.R')"; RCF1=$?
-  Rscript -e "$R0; source('R/6_figures/61_diagnostics.R')"; RCF2=$?
+  if [ "$MAIN" = main ] && [ ! -f "$OUTD/results/5_conformal/quantile_gp_uacqr_metrics.csv" ]; then
+    RCF1=0; RCF2=0; echo "[allcov $SRC $EL] step 50 CV not finished yet -> figures left to the job that runs it"
+  else
+    echo "[allcov $SRC $EL] figures $(ts)"
+    Rscript -e "$R0; source('R/6_figures/60_gp_maps.R')"; RCF1=$?
+    Rscript -e "$R0; source('R/6_figures/61_diagnostics.R')"; RCF2=$?
+  fi
   echo "[allcov $SRC $EL] done $(ts) | return codes: prefill $RCP, run_all $RCA, step 50 CV $RC50, maps $RCM, figures $RCF1/$RCF2"
   [ $RCP -eq 0 ] && [ $RCA -eq 0 ] && [ $RC50 -eq 0 ] && [ $RCM -eq 0 ] && [ $RCF1 -eq 0 ] && [ $RCF2 -eq 0 ] || exit 1 ;;
 
