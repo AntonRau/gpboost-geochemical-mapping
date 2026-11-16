@@ -80,6 +80,8 @@ R/
     aviris_run.sh              # Euler: the AVIRIS run for Cu + Fe (seed + 03, then one Slurm job per element, Run C settings)
     seed_allcov.R              # copy cache + results of the models that do not depend on the tree features into an all-covariates run folder
     allcov_run.sh              # Euler: the all-covariates design (COV_FEATURES = "all") for both sensors, Cu + Fe
+    elcov_run.sh               # Euler: the element models with the covariates added (ELEMENTS_COV), both sensors, Cu + Fe
+    compare_elcov.R            # elements only vs elements + covariates: paired tests per model and CV scheme, SHAP shares
   archive/                     # not part of the pipeline / report
     cv_sentinel_mean.R         # early GP + Sentinel-indices-in-the-mean check
     gp_kernelcov_ard.R         # GP with covariates in mean + ARD kernel (runs only if RUN_ARD)
@@ -283,6 +285,27 @@ On Euler `bash R/tools/allcov_run.sh` runs the design for both sensors and Cu + 
 Run C settings; logs in `logs/allcov_*`) and re-runs 40 in the "pca" folders, so that every folder has the held-out
 k-means predictions (`kmeans_cv_heldout_predictions.csv`, `kmeans_cv_quantile_heldout_predictions.csv`) for paired
 tests between sensors and designs.
+
+## Elements and covariates together (ELEMENTS_COV)
+
+The element models (19, 19c, 30, 40, 50) use the coordinates and the co-located E-spec elements only. With
+`ELEMENTS_COV <- TRUE` (or the environment variable) `elements_data()` (functions/elements.R) adds every terrain +
+spectral covariate of the run's sensor to their features: raw for the trees, standardised for the linear means. No
+other script changes, so every element model becomes "elements + covariates"; they keep their names and file names,
+and the run must write to its own folder, `OUT_SUFFIX <- "elcov"` -> `output[_nu..][_aviris]_elcov/`
+(`elements_data()` stops if switch and folder disagree). It answers whether the covariates add anything once the
+chemistry of the same sample is known; like all element models it applies at sampled points only.
+
+```r
+FIX_NU <- 0.5; SPECTRAL_SOURCE <- "aviris"; OUT_SUFFIX <- "elcov"; ELEMENTS_COV <- TRUE; TARGET <- "Fe"
+source("R/3_elements/30_elements.R")                           # random CV, SHAP of GPBoost + elements (+ covariates)
+KM_ONLY <- "elements|^GP$|^GP [(]Gauss[)]$"                    # all six element models + the GP as reference
+source("R/4_kmeans_cv/40_kmeans_cv.R")                         # random + k-means CV, mean models and intervals
+```
+
+In a new folder 40 needs the GP reference in `KM_ONLY` (its last figure compares the element intervals with
+"GP (Gauss)"). On Euler: `bash R/tools/elcov_run.sh` (one job per sensor and element; logs in `logs/elcov_*`), then
+`Rscript R/tools/compare_elcov.R` for the paired comparison with the element models without covariates.
 
 ## Several elements (TARGET)
 

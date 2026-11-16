@@ -9,6 +9,20 @@
 ## Selection: every (PPM|PCT)_S column except the TARGET (00_setup.R; for Fe / Ca / Ni, Cu is a feature) with >= min_finite finite values at the
 ## modelled localities and >= min_levels distinct values (E-spec is semi-quantitative).
 ## ASSUMPTION of every model using these: the elements are KNOWN at the prediction point.
+##
+## ELEMENTS_COV (set BEFORE source(), or as environment variable; default FALSE): TRUE adds the terrain + spectral
+## covariates of the run's sensor (COV_ALL, functions/covariates.R) to the element features, so that EVERY element
+## model of 19 / 19c / 30 / 40 / 50 becomes "elements + covariates" without any other change:
+##   ftree(df)  coordinates + raw elements + raw covariates (NA kept for the boosters; RF: median, functions/rf.R)
+##   Xlin(df)   intercept + standardised log10 elements + standardised covariates (NA -> 0, as make_Xcov)
+## Question it answers: do the covariates add anything once the chemistry of the same sample is known?
+## Such a run needs its own folder, OUT_SUFFIX <- "elcov" (-> output[_nu..][_aviris]_elcov/), where the models keep
+## their names ("GPBoost + elements", caches gpboost_elements_*, files elements_*): the FOLDER says that the
+## covariates are in. elements_data() stops if switch and folder disagree. On Euler: R/tools/elcov_run.sh.
+elements_cov_on <- function() {
+  v <- if (exists("ELEMENTS_COV")) ELEMENTS_COV else Sys.getenv("ELEMENTS_COV", "FALSE")
+  isTRUE(v) || toupper(as.character(v)[1]) %in% c("TRUE", "T", "1")
+}
 elements_data <- function(model, raw_csv = RAW_CSV, min_finite = 0.90, min_levels = 3L) {
   esp  <- utils::read.csv(raw_csv, check.names = FALSE)
   cand <- setdiff(grep("(PPM|PCT)_S$", names(esp), value = TRUE), TG$col)
@@ -32,7 +46,25 @@ elements_data <- function(model, raw_csv = RAW_CSV, min_finite = 0.90, min_level
     list(center = colMeans(Z, na.rm = TRUE), scale = pmax(apply(Z, 2, sd, na.rm = TRUE), 1e-8)) }
   Xlin <- function(df, st) { Z <- sweep(sweep(Llog(df), 2, st$center, "-"), 2, st$scale, "/")
     Z[!is.finite(Z)] <- 0; X <- cbind(intercept = 1, Z); storage.mode(X) <- "double"; X }
-  list(me = me, ELEM = ELEM, SYM = SYM, ftree = ftree, lin_stats = lin_stats, Xlin = Xlin)
+  el_folder <- exists("OUT_BASE") && grepl("elcov", basename(OUT_BASE))
+  Sys.setenv(ELEMENTS_COV = if (elements_cov_on()) "TRUE" else "FALSE")   # PSOCK workers (nested_prefill) inherit the switch
+  if (!elements_cov_on()) {
+    if (el_folder) stop(basename(OUT_BASE), " holds elements + covariates models: set ELEMENTS_COV <- TRUE (or use another folder)")
+    return(list(me = me, ELEM = ELEM, SYM = SYM, ftree = ftree, lin_stats = lin_stats, Xlin = Xlin))
+  }
+  ## ---- elements + covariates (ELEMENTS_COV) ----------------------------------------------------------
+  if (!el_folder) stop("ELEMENTS_COV = TRUE needs its own output folder: set OUT_SUFFIX <- \"elcov\" before source()")
+  if (!exists("add_cov_localities")) source("functions/covariates.R")
+  mec <- add_cov_localities(me)                                    # + COV_ALL, rows ordered by CLUSTER_ID as me
+  stopifnot(identical(mec$CLUSTER_ID, me$CLUSTER_ID))
+  cov <- COV_ALL
+  ftree_c <- function(df) { X <- cbind(ftree(df), as.matrix(df[, cov, drop = FALSE]))
+    colnames(X) <- c("X_km", "Y_km", SYM, cov); X }
+  lin_stats_c <- function(tr) list(el = lin_stats(tr), cov = cov_stats(tr, cov))
+  Xlin_c <- function(df, st) { X <- cbind(Xlin(df, st$el), make_Xcov(df, st$cov$center, st$cov$scale, cov)[, -1, drop = FALSE])
+    storage.mode(X) <- "double"; X }
+  cat(sprintf("ELEMENTS_COV: element models with %d elements + %d covariates (%s)\n", length(ELEM), length(cov), basename(OUT_BASE)))
+  list(me = mec, ELEM = ELEM, SYM = SYM, ftree = ftree_c, lin_stats = lin_stats_c, Xlin = Xlin_c, COV = cov)
 }
 
 ## prediction vector from a gpboost predict() result (plain boosting may return a vector or a list)
