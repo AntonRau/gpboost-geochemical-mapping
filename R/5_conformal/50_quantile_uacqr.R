@@ -359,7 +359,10 @@ if (N_WORKERS > 1) {
         suppressMessages(suppressWarnings(capture.output(source("R/0_data/02_load_data.R")))); invisible(NULL) },
         root, FIX_NU, TARGET, if (exists("OUT_SUFFIX")) OUT_SUFFIX else "", if (exists("GP_APPROX")) GP_APPROX else "none")
       clusterExport(cl, setdiff(ls(globalenv(), all.names = TRUE), c("cl", ".Random.seed")))
-      parLapplyLB(cl, jobs, function(i) { run_job_cached(i, plog); NULL }); TRUE
+      ## chunk.size = 1: one job per dispatch. The default (2 x workers chunks of consecutive jobs, each chunk
+      ## worked off by ONE worker) put the 20 slow Quantile GPBoost + cov folds into 8 chunks of 2-3: 8 busy
+      ## workers, the others idle (AVIRIS run of 11 Nov: CV 46 h, slowest single fold 17-19 h)
+      parLapplyLB(cl, jobs, function(i) { run_job_cached(i, plog); NULL }, chunk.size = 1L); TRUE
     }, error = function(e) { message("cluster stopped (", conditionMessage(e), ")"); FALSE },
        finally = try(stopCluster(cl), silent = TRUE))
     if (!ok) {                                        # jobs that were running when the cluster died

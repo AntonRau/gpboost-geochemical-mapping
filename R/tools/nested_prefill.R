@@ -154,8 +154,11 @@ parallel::clusterEvalQ(cl, {
   NULL })
 parallel::clusterExport(cl, c("DAT", "CF", "EL", "FX_NOGP", "FX_RF", "qname", "run_job"))
 t_all <- Sys.time()
+## chunk.size = 1: one fold per dispatch (the default hands out chunks of consecutive folds, each worked off by ONE
+## worker, so slow folds of the same model queue behind each other while other workers are idle)
 res <- tryCatch(parallel::parLapplyLB(cl, JOBS, function(j)
-  tryCatch(run_job(j), error = function(e) paste("FAILED", j$model, j$scheme, j$rep, conditionMessage(e)))),
+  tryCatch(run_job(j), error = function(e) paste("FAILED", j$model, j$scheme, j$rep, conditionMessage(e))),
+  chunk.size = 1L),
   finally = parallel::stopCluster(cl))
 cat(unlist(res), sep = "\n")
 cat(sprintf("\nNested prefill done: %d folds in %.1f h\n", length(JOBS),
