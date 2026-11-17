@@ -11,7 +11,7 @@
 ##
 ## Usage (project root):  Rscript R/tools/compare_elcov.R
 ##   in R: OUT_PREFIX <- "output_nu12"; ELCOV_SUFFIX <- "elcov"; source("R/tools/compare_elcov.R")
-## Output: printed tables + <prefix>_elcov_vs_elements.csv in the project root.
+## Output: printed tables + <prefix>_comparison/elements_vs_elements_cov.csv
 
 if (!exists("OUT_PREFIX"))   OUT_PREFIX   <- "output_nu12"
 if (!exists("ELCOV_SUFFIX")) ELCOV_SUFFIX <- "elcov"
@@ -81,4 +81,6 @@ for (sensor in c("sentinel", "aviris")) for (el in list.dirs(.folder(sensor, ELC
   }
   out <- rbind(out, r)
 }
-if (nrow(out)) { f <- paste0(OUT_PREFIX, "_", ELCOV_SUFFIX, "_vs_elements.csv"); write.csv(out, f, row.names = FALSE); cat("\n->", f, "\n") }
+if (nrow(out)) { dir.create(paste0(OUT_PREFIX, "_comparison"), showWarnings = FALSE)
+  f <- file.path(paste0(OUT_PREFIX, "_comparison"), if (ELCOV_SUFFIX == "elcov") "elements_vs_elements_cov.csv" else paste0("elements_vs_", ELCOV_SUFFIX, ".csv"))
+  write.csv(out, f, row.names = FALSE); cat("\n->", f, "\n") }

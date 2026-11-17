@@ -9,6 +9,9 @@ fixed-effects mean** — fitted with [GPBoost](https://github.com/fabsig/GPBoost
 y = X β + f(s) + ε ,   f ~ GP(0, Matérn) ,   ε ~ N(0, τ²)
 ```
 
+**Where the results are and what they show: `RESULTS.md`** (result folders, which file answers which question,
+findings so far).
+
 Every model is scored on the same folds (`functions/cv_folds.R`): **random 10-fold CV**
 (interpolation) and **k-means 10-fold CV** (k-means on the coordinates into 10 clusters, one
 cluster held out per fold = extrapolation into areas without training data). Everything
@@ -82,6 +85,9 @@ R/
     allcov_run.sh              # Euler: the all-covariates design (COV_FEATURES = "all") for both sensors, Cu + Fe
     elcov_run.sh               # Euler: the element models with the covariates added (ELEMENTS_COV), both sensors, Cu + Fe
     compare_elcov.R            # elements only vs elements + covariates: paired tests per model and CV scheme, SHAP shares
+    compare_sensors.R          # Sentinel vs AVIRIS, 3 PCs vs all covariates, covariates vs location only: RMSE overview + paired tests
+    compare_alc_sensors.R      # stage 7 with both design models: GP parameters, designs, stability, campaign size, map
+                               # (the three compare_* tools write to <prefix>_comparison/, see RESULTS.md)
   archive/                     # not part of the pipeline / report
     cv_sentinel_mean.R         # early GP + Sentinel-indices-in-the-mean check
     gp_kernelcov_ard.R         # GP with covariates in mean + ARD kernel (runs only if RUN_ARD)

@@ -6,3 +6,6 @@ output/
 *.rds
 output_*/
 data/processed/aviris/*.tif
+_archives/
+*.tgz
+*.tar
