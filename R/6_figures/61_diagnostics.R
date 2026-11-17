@@ -21,6 +21,8 @@
 ##   fig12_gpboost_{perf,surface,importance,shap_dependence}_covall.png  the same four for GPBoost + cov (all)
 ##   fig12_gpboost_shap_dependence_all_covall.png (and ..._all_cov.png in an all-covariates run): SHAP dependence
 ##     of EVERY covariate of the all-covariates model, most important first; unused covariates are flat at 0
+##   figures/1_mean/shap_dependence_covall/<covariate>.png (..._cov/ in an all-covariates run): the same, one PNG
+##     per covariate, with _index.csv (rank and mean |SHAP| of every covariate)
 ##       (trees on every covariate, 18 with FEATURES = "all"), only if that model was run: its SHAP figures show
 ##       the single covariates by name; the default + cov model only sees 3 covariate PCs
 ##   fig_models_{loconly,cov}_rmse.png   fig_models_{loconly,cov}_mae.png
@@ -459,9 +461,36 @@ shap_dep_plot <- function(stem, title, top = 6, logx = character(0), ncol = 3, u
     facet_wrap(~ panel, scales = "free_x", ncol = min(ncol, length(feats))) +
     labs(title = title,
          subtitle = paste("point = one locality (full-data fit); y = how much this feature moves its prediction",
-                          tlab("(log10 Cu, 0 = average); black = smooth; shared y scale")),
+                          tlab(paste0("(log10 Cu, 0 = average); black = smooth", if (length(feats) > 1) "; shared y scale" else ""))),
          x = "feature value", y = tlab("SHAP value (log10 Cu)")) +
     base_theme + theme(strip.text = element_text(size = 8.5, colour = INK, hjust = 0))
+}
+
+## One PNG per covariate: figures/1_mean/shap_dependence<tag>/<covariate>.png, plus _index.csv (covariate, label,
+## rank by mean |SHAP|, mean |SHAP|, used by the trees). Every plot has its own y axis, which covers at least
+## -0.05 ... +0.05 so that a negligible effect does not fill the panel; unused covariates are flat at 0.
+shap_dep_singles <- function(stem, title, tag, feats = COV_ALL) {
+  imp <- read.csv(out_file(paste0(stem, "_shap_importance.csv")), stringsAsFactors = FALSE)
+  it  <- imp[imp$term == "trees" & imp$Feature %in% feats, ]; it <- it[order(-it$mean_abs_shap), ]
+  if (!nrow(it)) return(invisible())
+  dir <- file.path(dirname(fig_file(sprintf("fig12_gpboost_shap_dependence_all%s.png", tag))), paste0("shap_dependence", tag))
+  dir.create(dir, showWarnings = FALSE, recursive = TRUE)
+  for (i in seq_len(nrow(it))) { f <- it$Feature[i]; used <- it$mean_abs_shap[i] > 0
+    p   <- shap_dep_plot(stem, "", top = 1, ncol = 1, feats = f)
+    lab <- as.character(p$data$panel[1])                       # "...\ncolour: <feature>" for a covariate the trees use
+    colf <- if (used && grepl("colour: ", lab) && !grepl("colour: none", lab)) sub(".*colour: ", "", lab) else NA
+    p <- p + expand_limits(y = c(-0.05, 0.05)) +
+      labs(title = shap_lab(f), x = shap_lab(f),
+           subtitle = paste0(title, ", ", TARGET, " | ", if (used) sprintf("mean |SHAP| %.3f, rank %d of %d covariates", it$mean_abs_shap[i], i, nrow(it))
+                             else "not used by the trees", "\npoint = one locality (full-data fit); 0 = average prediction; black = smooth")) +
+      guides(colour = if (is.na(colf)) "none" else guide_colourbar(title = paste0("colour: percentile of ", colf), title.position = "top")) +
+      theme(strip.text = element_blank(), strip.background = element_blank())
+    ggsave(file.path(dir, paste0(f, ".png")), p, width = 6.4, height = 5.2, dpi = 150, bg = "white")
+  }
+  write.csv(data.frame(covariate = it$Feature, label = shap_lab(it$Feature), rank = seq_len(nrow(it)),
+                       mean_abs_shap = it$mean_abs_shap, used_by_trees = it$mean_abs_shap > 0, file = paste0(it$Feature, ".png")),
+            file.path(dir, "_index.csv"), row.names = FALSE)
+  cat(sprintf("%s: %d single SHAP dependence plots written\n", dir, nrow(it)))
 }
 
 ## ---- GPBoost perf + surface + SHAP, location-only, +cov and +cov (all) (fig12) -------
@@ -520,6 +549,7 @@ gpboost_block <- function(suffix, title, col, top = 6, used_only = FALSE) {
         ggsave(fig_file(sprintf("fig12_gpboost_shap_dependence_all%s.png", tag)), pa,
                width = 20, height = 3.4 * ceiling(nf / 6) + 1.5, dpi = 130, bg = "white", limitsize = FALSE)
         cat(sprintf("fig12_gpboost_shap_dependence_all%s.png written (%d covariates)\n", tag, nf)) }
+      shap_dep_singles(stem, title, tag)
     }
   }
 }
