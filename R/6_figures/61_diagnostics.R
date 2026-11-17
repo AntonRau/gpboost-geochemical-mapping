@@ -19,6 +19,8 @@
 ##   fig12_gpboost_importance[_cov].png  (mean |SHAP|, GP b(s) as its own bar)
 ##   fig12_gpboost_shap_dependence[_cov].png (SHAP dependence of the top features)
 ##   fig12_gpboost_{perf,surface,importance,shap_dependence}_covall.png  the same four for GPBoost + cov (all)
+##   fig12_gpboost_shap_dependence_all_covall.png (and ..._all_cov.png in an all-covariates run): SHAP dependence
+##     of EVERY covariate of the all-covariates model, most important first; unused covariates are flat at 0
 ##       (trees on every covariate, 18 with FEATURES = "all"), only if that model was run: its SHAP figures show
 ##       the single covariates by name; the default + cov model only sees 3 covariate PCs
 ##   fig_models_{loconly,cov}_rmse.png   fig_models_{loconly,cov}_mae.png
@@ -409,10 +411,13 @@ shap_imp_plot <- function(stem, title, col, top = 15) {
   data.frame(x = g, y = as.numeric(predict(f, data.frame(x = g))))
 }
 ## used_only = TRUE: only features the trees split on (mean |SHAP| > 0); NULL if there is none
-shap_dep_plot <- function(stem, title, top = 6, logx = character(0), ncol = 3, used_only = FALSE) {
+## feats: restrict to these features (e.g. COV_ALL = every covariate, in the order of their importance);
+##        features the trees never split on stay in and are flat at 0 ("not used by the trees")
+shap_dep_plot <- function(stem, title, top = 6, logx = character(0), ncol = 3, used_only = FALSE, feats = NULL) {
   v   <- read.csv(out_file(paste0(stem, "_shap_values.csv")), stringsAsFactors = FALSE)
   imp <- read.csv(out_file(paste0(stem, "_shap_importance.csv")), stringsAsFactors = FALSE)
   it  <- imp[imp$term == "trees", ]
+  if (!is.null(feats)) it <- it[it$Feature %in% feats, ]
   if (used_only) it <- it[it$mean_abs_shap > 0, ]
   if (!nrow(it)) return(NULL)
   feats <- head(it$Feature[order(-it$mean_abs_shap)], top)
@@ -434,8 +439,9 @@ shap_dep_plot <- function(stem, title, top = 6, logx = character(0), ncol = 3, u
     k  <- if (length(oth) && max(r) > 0) oth[which.max(r)] else NA
     pc <- if (is.na(k)) rep(NA_real_, length(x)) else
       100 * rank(Vx[, k], na.last = "keep", ties.method = "average") / sum(is.finite(Vx[, k]))
-    lab <- sprintf("%s%s%smean|SHAP| %.3f\ncolour: %s", shap_lab(f), if (f %in% logx) " (log10)" else "",
-                   if (long_lab) "\n" else "   ", mean(abs(s[ok])), if (is.na(k)) "none" else shap_lab(k))
+    lab <- if (all(s[ok] == 0)) sprintf("%s\nnot used by the trees", shap_lab(f)) else
+      sprintf("%s%s%smean|SHAP| %.3f\ncolour: %s", shap_lab(f), if (f %in% logx) " (log10)" else "",
+              if (long_lab) "\n" else "   ", mean(abs(s[ok])), if (is.na(k)) "none" else shap_lab(k))
     list(pts  = data.frame(panel = lab, x = xt[ok], shap = s[ok], pc = pc[ok],
                            dl = ifelse(f %in% logx & x[ok] == 0, "below detection", "measured")),
          line = data.frame(panel = lab, x = sm$x, y = sm$y))
@@ -507,6 +513,13 @@ gpboost_block <- function(suffix, title, col, top = 6, used_only = FALSE) {
       ggsave(fig_file(sprintf("fig12_gpboost_shap_dependence%s.png", tag)), p,
              width = if (nf < 3) 4.6 * nf + 1.4 else 13, height = 4.2 * ceiling(nf / 3) + 1.2, dpi = 150, bg = "white")
       cat(sprintf("fig12_gpboost_shap_dependence%s.png written\n", tag))
+    }
+    if (used_only) {            # all-covariates models: one more figure with EVERY covariate, most important first
+      pa <- shap_dep_plot(stem, paste(title, "- SHAP dependence of every covariate"), top = Inf, ncol = 6, feats = COV_ALL)
+      if (!is.null(pa)) { nf <- length(unique(pa$data$panel))
+        ggsave(fig_file(sprintf("fig12_gpboost_shap_dependence_all%s.png", tag)), pa,
+               width = 20, height = 3.4 * ceiling(nf / 6) + 1.5, dpi = 130, bg = "white", limitsize = FALSE)
+        cat(sprintf("fig12_gpboost_shap_dependence_all%s.png written (%d covariates)\n", tag, nf)) }
     }
   }
 }

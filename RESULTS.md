@@ -55,7 +55,9 @@ are paired on the same held-out localities, with the standard error clustered by
 no correction for multiple testing.
 
 Other things to look up, per folder and element: maps in `figures/1_mean/` and `figures/5_conformal/`; SHAP in
-`results/1_mean/gpboost_cov_shap_importance.csv` and the `fig12_*` figures; the proposed sample points in
+`results/1_mean/gpboost_cov*_shap_importance.csv` and the `fig12_*` figures, with the SHAP dependence of every
+covariate of the all-covariates GPBoost in `figures/1_mean/fig12_gpboost_shap_dependence_all_covall.png`
+(`output_nu12/` for Sentinel, `output_nu12_aviris/` for AVIRIS); the proposed sample points in
 `results/7_design/alc_design_points.csv` and `figures/7_design/`.
 
 ## 4. Findings so far
