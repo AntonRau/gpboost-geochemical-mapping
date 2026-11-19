@@ -63,6 +63,18 @@ if (!exists("SPECTRAL_SOURCE")) SPECTRAL_SOURCE <- Sys.getenv("SPECTRAL_SOURCE",
 SPECTRAL_SOURCE <- match.arg(tolower(SPECTRAL_SOURCE), c("sentinel", "aviris"))
 Sys.setenv(SPECTRAL_SOURCE = SPECTRAL_SOURCE)
 SPEC_LABEL <- c(sentinel = "Sentinel", aviris = "AVIRIS")[[SPECTRAL_SOURCE]]   # figure / console label
+## AVIRIS_SEAMFIX (set BEFORE source(), e.g.  AVIRIS_SEAMFIX <- TRUE, or environment variable AVIRIS_SEAMFIX=1; default
+## FALSE; only with SPECTRAL_SOURCE = "aviris"): the AVIRIS covariate tables with the flight-line seam at easting 461.6 km
+## corrected (R/tools/aviris_seam_fix.R, functions/aviris_seam.R -> data/processed/covariates_aviris_seamfix_at_*.csv;
+## 03 does not extract these, it stops if they are missing). Such a run writes ALL its results to
+## output[_nu..]_aviris_seamfix[_<suffix>][_allcov]/ (OUT_SUFFIX below), so the uncorrected AVIRIS runs are never
+## overwritten; R/tools/seed_seamfix.R copies the models without spectral covariates from the uncorrected run.
+## Exported to the environment so the parallel workers of 50 / nested_prefill inherit it.
+if (!exists("AVIRIS_SEAMFIX")) AVIRIS_SEAMFIX <- Sys.getenv("AVIRIS_SEAMFIX", "")
+AVIRIS_SEAMFIX <- isTRUE(AVIRIS_SEAMFIX) || tolower(as.character(AVIRIS_SEAMFIX)[1]) %in% c("1", "true", "yes")
+if (AVIRIS_SEAMFIX && SPECTRAL_SOURCE != "aviris")
+  stop("AVIRIS_SEAMFIX = TRUE needs SPECTRAL_SOURCE = \"aviris\" (unset the environment variable AVIRIS_SEAMFIX for a Sentinel run)")
+Sys.setenv(AVIRIS_SEAMFIX = if (AVIRIS_SEAMFIX) "1" else "")
 ## --- Covariate features of the TREE models ------------------------------------------------------------
 ## COV_FEATURES (set BEFORE source(), e.g.  COV_FEATURES <- "all"; source("run_all.R"), or as environment variable;
 ## default "pca"): what the trees of every + cov tree model see next to the coordinates -- GPBoost + cov (18),
@@ -83,6 +95,10 @@ COV_N_PC <- 3L                                            # covariate PCs of the
 if (!exists("OUT_SUFFIX")) OUT_SUFFIX <- Sys.getenv("OUT_SUFFIX", "")
 if (SPECTRAL_SOURCE == "aviris" && !grepl("aviris", OUT_SUFFIX))   # aviris -> output[_nu..]_aviris[_<suffix>]
   OUT_SUFFIX <- if (nzchar(OUT_SUFFIX)) paste0("aviris_", OUT_SUFFIX) else "aviris"
+if (AVIRIS_SEAMFIX && !grepl("seamfix", OUT_SUFFIX))               # seamfix -> output[_nu..]_aviris_seamfix[_<suffix>]
+  OUT_SUFFIX <- sub("aviris", "aviris_seamfix", OUT_SUFFIX, fixed = TRUE)
+if (!AVIRIS_SEAMFIX && grepl("seamfix", OUT_SUFFIX))
+  stop("OUT_SUFFIX = \"", OUT_SUFFIX, "\" is a seam-corrected folder, but AVIRIS_SEAMFIX is not set")
 if (COV_FEATURES == "all" && !grepl("allcov", OUT_SUFFIX))         # all -> output[_nu..][_aviris][_<suffix>]_allcov
   OUT_SUFFIX <- if (nzchar(OUT_SUFFIX)) paste0(OUT_SUFFIX, "_allcov") else "allcov"
 Sys.setenv(OUT_SUFFIX = OUT_SUFFIX)
@@ -91,7 +107,8 @@ OUT_BASE <- file.path(PROJECT_ROOT,                       # generated results (a
                              if (nzchar(OUT_SUFFIX)) paste0("_", OUT_SUFFIX) else ""))
 OUT_DIR  <- file.path(OUT_BASE, TARGET)                   # results of THIS target
 if (!is.null(FIX_NU)) cat(sprintf("[FIX_NU] Matern nu = %s fixed everywhere -> %s\n", NU_LAB, basename(OUT_BASE)))
-if (SPECTRAL_SOURCE != "sentinel") cat(sprintf("[SPECTRAL] %s covariates -> %s\n", SPEC_LABEL, basename(OUT_BASE)))
+if (SPECTRAL_SOURCE != "sentinel") cat(sprintf("[SPECTRAL] %s covariates%s -> %s\n", SPEC_LABEL,
+                                                if (AVIRIS_SEAMFIX) " (seam-corrected)" else "", basename(OUT_BASE)))
 if (COV_FEATURES != "pca") cat(sprintf("[COV_FEATURES] trees see all covariates -> %s\n", basename(OUT_BASE)))
 cat(sprintf("[TARGET] %s (%s, raw column %s) -> %s\n", TARGET, TG$name, TG$col,
             file.path(basename(OUT_BASE), TARGET)))

@@ -30,7 +30,9 @@ COV_AVIRIS_IDX <- c("av_albedo", "av_ndvi", "av_ferric_ratio", "av_cai",     # A
                     "av_fe3_900", "av_kaol_2165", "av_aloh_2200", "av_mgoh_2250", "av_carb_2335")
 COV_AVIRIS_PC_NOMINAL <- sprintf("av_pc_%02d", seq_len(if (exists("AV_N_PC")) AV_N_PC else 10L))
 
-.cov_tag       <- if (identical(SPECTRAL_SOURCE, "aviris")) "_aviris" else ""
+if (!exists("AVIRIS_SEAMFIX"))  AVIRIS_SEAMFIX  <- tolower(Sys.getenv("AVIRIS_SEAMFIX", "")) %in% c("1", "true", "yes")
+## AVIRIS_SEAMFIX (00_setup.R): the seam-corrected AVIRIS tables covariates_aviris_seamfix_at_*.csv (R/tools/aviris_seam_fix.R)
+.cov_tag       <- if (identical(SPECTRAL_SOURCE, "aviris")) (if (isTRUE(AVIRIS_SEAMFIX)) "_aviris_seamfix" else "_aviris") else ""
 .cov_loc_path  <- function() file.path(PROC_DIR, paste0("covariates", .cov_tag, "_at_localities.csv"))
 .cov_grid_path <- function() file.path(PROC_DIR, paste0("covariates", .cov_tag, "_at_grid.csv"))
 .cov_header    <- function() {

@@ -14,6 +14,8 @@
 ##   AVIRIS (AV_N_PC + 8)  -- av_pc_01.. shape PCs of the 424-band AVIRIS-5 mosaic + albedo, NDVI, ferric ratio and
 ##                            5 band depths (functions/spectral_aviris.R); mean over a 25 m buffer at the localities,
 ##                            area-weighted mean over the 100 m cell on the grid    -> covariates_aviris_at_*.csv
+##                            (AVIRIS_SEAMFIX: covariates_aviris_seamfix_at_*.csv, made by R/tools/aviris_seam_fix.R
+##                            from these; this script only reads them)
 ##
 ## WHERE THE RASTERS COME FROM (the canonical demo copy under 2_data/):
 ##   DEM      : <demo>/data/raw/topographic derivatives/golconda_dem.tif
@@ -79,6 +81,12 @@ if (!need_extract && SPECTRAL_SOURCE == "aviris") {
       need_extract <- TRUE }
   }
 }
+## AVIRIS_SEAMFIX (00_setup.R): the seam-corrected tables are made by R/tools/aviris_seam_fix.R from the uncorrected ones,
+## never by this script -- an extraction here would write UNCORRECTED values under the seamfix name
+if (need_extract && SPECTRAL_SOURCE == "aviris" && isTRUE(AVIRIS_SEAMFIX))
+  stop(basename(LOC_F), " / ", basename(GRD_F), " are missing or out of date for this machine (grid, fit or feature ",
+       "raster). Make the uncorrected AVIRIS tables first (03 with AVIRIS_SEAMFIX unset), then run ",
+       "Rscript R/tools/aviris_seam_fix.R on THIS machine.")
 if (!need_extract) {
   loc <- utils::read.csv(LOC_F, check.names = FALSE); grd <- utils::read.csv(GRD_F, check.names = FALSE)
   cat(sprintf("%s covariates already extracted for all %d localities + %d grid cells -> re-used (COV_REEXTRACT <- TRUE to redo)\n",

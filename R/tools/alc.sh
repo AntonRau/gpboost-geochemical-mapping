@@ -13,6 +13,11 @@
 ## Sensor: SPECTRAL_SOURCE=aviris bash R/tools/alc.sh design   runs a mode with the AVIRIS covariates (design model =
 ##   GPBoost + cov (all 26) of output_nu12_aviris/, which must have been tuned there: gpboost_covall_config.rds);
 ##   outputs in output_nu12_aviris/<element>/, logs logs/alc_<mode>_aviris_<...>. Default: sentinel.
+## All-covariates / seam-corrected runs (allcov_run.sh): COV_FEATURES=all [AVIRIS_SEAMFIX=1] SPECTRAL_SOURCE=aviris
+##   bash R/tools/alc.sh design   runs in output_nu12[_aviris[_seamfix]]_allcov/<element>/. There the design model is
+##   that run's GPBoost + cov (trees on all covariates, tuned by allcov_run.sh), so ALC_MODEL <- "gpboost_cov" is set
+##   and "tune" is refused. Logs logs/alc_<mode>_aviris_seamfix_allcov_<...>.
+##   bash R/tools/alc.sh design_campaign   design, then campaign (each campaign job starts after its design job)
 ## Settings of the scripts can be appended as R code in ALC_EXTRA, e.g.
 ##   ALC_EXTRA="ALC_CUTOFF_PPM <- 1000" bash R/tools/alc.sh design
 ##   ALC_EXTRA="ALC_CUTOFF_PPM <- 1000" bash R/tools/alc.sh campaign    (a new cutoff without rerunning design)
@@ -21,6 +26,11 @@
 MODE="$1"
 export SPECTRAL_SOURCE="${SPECTRAL_SOURCE:-sentinel}"   # 00_setup.R reads it; the jobs inherit it from the submitting shell
 case "$SPECTRAL_SOURCE" in sentinel) TAG="" ;; aviris) TAG="_aviris" ;; *) echo "unknown SPECTRAL_SOURCE: $SPECTRAL_SOURCE (sentinel | aviris)"; exit 1 ;; esac
+case "$AVIRIS_SEAMFIX" in 1|true|TRUE|yes)               # 00_setup.R: seam-corrected AVIRIS tables and folder
+  [ "$SPECTRAL_SOURCE" = aviris ] || { echo "AVIRIS_SEAMFIX needs SPECTRAL_SOURCE=aviris"; exit 1; }
+  export AVIRIS_SEAMFIX=1; TAG="${TAG}_seamfix" ;; esac
+ALLCOV=""; [ "$COV_FEATURES" = all ] && { export COV_FEATURES; ALLCOV=1; TAG="${TAG}_allcov"; }
+OUTB="output_nu12${TAG}"                                # the run folder (as 00_setup.R builds it)
 ELS=(Cu Fe)
 SCEN=(clusters random50)
 SEEDS=(1 2 3 4 5)
@@ -30,8 +40,14 @@ N_BENCH=$(( ${#ELS[@]} * ${#SCEN[@]} * ${#SEEDS[@]} * ${#STRAT[@]} ))
 if [ -z "$SLURM_JOB_ID" ]; then                      # ---- submit mode ----
   cd "$(dirname "$0")/../.." || exit 1
   mkdir -p logs
+  if [ -n "$ALLCOV" ] && [ "$MODE" != tune ]; then       # the all-covariates design model must exist
+    for el in "${ELS[@]}"; do f="$OUTB/$el/results/1_mean/gpboost_cov_config.rds"
+      [ -f "$f" ] || { echo "missing: $f (run allcov_run.sh first) -> nothing submitted"; exit 1; }; done
+  fi
+  echo "[alc $MODE] $OUTB/<element>/  (SPECTRAL_SOURCE=$SPECTRAL_SOURCE${AVIRIS_SEAMFIX:+, AVIRIS_SEAMFIX=1}${ALLCOV:+, COV_FEATURES=all})"
   case "$MODE" in
-    tune)   for el in "${ELS[@]}"; do                 # 20 folds tuned at once (one worker each; 2-13 h per fold), then 18 + 40
+    tune)   [ -n "$ALLCOV" ] && { echo "COV_FEATURES=all: the design model of $OUTB is its GPBoost + cov (tuned by allcov_run.sh), nothing to tune"; exit 1; }
+            for el in "${ELS[@]}"; do                 # 20 folds tuned at once (one worker each; 2-13 h per fold), then 18 + 40
               sbatch --job-name="alc_tune_$el" --output="logs/alc_tune${TAG}_${el}_%j.log" --time=48:00:00 --cpus-per-task=20 --mem-per-cpu=2G "$0" tune "$el"; done ;;
     design) for el in "${ELS[@]}"; do
               sbatch --job-name="alc_design_$el" --output="logs/alc_design${TAG}_${el}_%j.log" --time=12:00:00 --cpus-per-task=8 --mem-per-cpu=2G "$0" design "$el"; done ;;
@@ -39,11 +55,15 @@ if [ -z "$SLURM_JOB_ID" ]; then                      # ---- submit mode ----
                    --array=0-$(( N_BENCH - 1 )) "$0" bench ;;
     figs)   for el in "${ELS[@]}"; do
               sbatch --job-name="alc_figs_$el" --output="logs/alc_figs${TAG}_${el}_%j.log" --time=00:20:00 --cpus-per-task=1 --mem-per-cpu=4G "$0" figs "$el"; done ;;
+    design_campaign) for el in "${ELS[@]}"; do
+              D=$(sbatch --parsable --job-name="alc_design_$el" --output="logs/alc_design${TAG}_${el}_%j.log" --time=12:00:00 --cpus-per-task=8 --mem-per-cpu=2G "$0" design "$el")
+              C=$(sbatch --parsable --dependency=afterok:$D --job-name="alc_campaign_$el" --output="logs/alc_campaign${TAG}_${el}_%j.log" --time=04:00:00 --cpus-per-task=8 --mem-per-cpu=2G "$0" campaign "$el")
+              echo "$el: design job $D, campaign job $C (starts after $D)"; done ;;
     campaign) for el in "${ELS[@]}"; do
               sbatch --job-name="alc_campaign_$el" --output="logs/alc_campaign${TAG}_${el}_%j.log" --time=04:00:00 --cpus-per-task=8 --mem-per-cpu=2G "$0" campaign "$el"; done ;;
     sim)    for el in "${ELS[@]}"; do
               sbatch --job-name="alc_sim_$el" --output="logs/alc_sim${TAG}_${el}_%j.log" --time=06:00:00 --cpus-per-task=8 --mem-per-cpu=2G "$0" sim "$el"; done ;;
-    *) echo "usage: bash R/tools/alc.sh tune|design|bench|figs|campaign|sim"; exit 1 ;;
+    *) echo "usage: bash R/tools/alc.sh tune|design|bench|figs|campaign|sim|design_campaign"; exit 1 ;;
   esac
   squeue -u "$USER"
   exit 0
@@ -60,7 +80,8 @@ export OMP_NUM_THREADS="$NCPU" OPENBLAS_NUM_THREADS="$NCPU"
 case "$MODE" in design|bench|campaign|sim)
   export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 FLEXIBLAS_NUM_THREADS=1 ALC_CORES="$NCPU" ;; esac
 EXTRA="${ALC_EXTRA:-NULL}"                          # extra R settings, NULL = a valid no-op statement
-echo "[alc $MODE] SPECTRAL_SOURCE=$SPECTRAL_SOURCE"
+[ -n "$ALLCOV" ] && EXTRA="ALC_MODEL <- 'gpboost_cov'; $EXTRA"   # all-covariates run: its GPBoost + cov is the design model
+echo "[alc $MODE] SPECTRAL_SOURCE=$SPECTRAL_SOURCE${AVIRIS_SEAMFIX:+ AVIRIS_SEAMFIX=1}${ALLCOV:+ COV_FEATURES=all} -> $OUTB"
 case "$MODE" in
   tune)
     el="$2"; echo "[alc tune] TARGET=$el on $NCPU cores, $(date)"
