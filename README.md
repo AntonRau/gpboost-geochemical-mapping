@@ -64,6 +64,7 @@ R/
     40_kmeans_cv.R             # k-means CV vs random CV, all mean + quantile models
   5_conformal/
     50_quantile_uacqr.R        # ALD quantile GP / GPBoost: raw vs CQR vs uncertainty-aware CQR
+                               #   (CV: cross-conformal t from 10 inner refits, CAL_METHOD = "cvplus", since 19 Nov 2026)
                                #   (Nava & Sigrist 2026; needs 20)
   6_figures/
     60_gp_maps.R               # GP prediction / uncertainty / GP−IDW difference maps
@@ -80,6 +81,7 @@ R/
   tools/
     nested_prefill.R           # optional: fill the nested-CV tuning cache in parallel sessions
     rf_innercv_run.sh          # Euler: re-tune the random forests on inner folds and redo 19c / 19d / 40 in every run folder
+    uacqr_cvplus_run.sh        # Euler: step 50 with the cross-conformal calibration of the CV in every run folder
     alc.sh                     # Euler: tune the design model, run 70 - 75 as Slurm jobs
     seed_aviris_from_sentinel.R # copy cache + results of the non-covariate models into the AVIRIS run folder
     aviris_run.sh              # Euler: the AVIRIS run for Cu + Fe (seed + 03, then one Slurm job per element, Run C settings)

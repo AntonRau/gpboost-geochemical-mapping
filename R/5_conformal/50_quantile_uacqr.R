@@ -12,13 +12,18 @@
 ## calibration set so that the interval reaches its nominal 50 % coverage there. For comparison also
 ## standard CQR (s = 1, constant widening) and the raw ALD interval.
 ##
-## Split-conformal inside every outer fold, so the outer test points never touch the calibration:
-##   outer training rows -> proper training (fit the two ALD GPs) + calibration (choose t)
-## The calibration split uses the SAME scheme as the outer folds (cal_split() in functions/cv_folds.R):
-##   random outer folds : calibration = whole random inner folds (~CAL_FRAC of the training rows)
-##   k-means outer folds: calibration = whole k-means clusters of the training coordinates
-##                        (~CAL_FRAC of the rows), so t is learned on extrapolation, like the outer
-##                        test cluster
+## Calibration inside every outer fold, so the outer test points never touch it (CAL_METHOD):
+##   "cvplus" (default since 19 Nov 2026): cross-conformal calibration (CV+, Barber et al. 2021). The quantile
+##            models are fitted to ALL training rows of the outer fold, as every other model of the pipeline;
+##            the training rows are split into the INNER_K inner folds of the outer fold's scheme (random folds,
+##            or k-means clusters of the training coordinates), each inner fold is left out once, the models
+##            are refitted on the others and score it; t = conformal quantile of all training-row scores.
+##            Quantile GPBoost: the boosting settings are tuned once per outer fold and quartile on all
+##            training rows and reused for the inner refits (as for the map t). Cost: 1 + INNER_K fits per
+##            fold instead of 1, small next to the tuning (NUM_TRY_QGPB x INNER_K boosting fits per quartile).
+##   "split"  (until 19 Nov 2026): outer training rows -> proper training (fit, 1 - CAL_FRAC) + calibration
+##            (t, CAL_FRAC = 25 %); calibration = whole inner folds of the same scheme (cal_split() in
+##            functions/cv_folds.R), so under k-means only 2-4 clusters fixed t.
 ## Same outer folds as 20/21 (random 10-fold) and 40 (k-means 10-fold); likelihood = QR_LIK.
 ##
 ## Quantile GPBoost (ALD): trees (coordinates, or coordinates + 3 in-fold covariate PCs as in 18/23)
@@ -45,15 +50,18 @@
 ## e.g. RUN_FAMILIES <- "elements" before source() adds the element rows to the existing CSVs
 ## without refitting the other models.
 ##
-## Evaluation: same outer folds, pooled metrics and log10 scale as 20 / 21 / 40. The ALD GPs are fitted
-## on the proper-training part only (75 % of each outer training set), so the "raw ALD" row here differs
-## slightly from 20 / 40 -- compare the three methods within this script.
+## Evaluation: same outer folds, pooled metrics and log10 scale as 20 / 21 / 40. With CAL_METHOD = "split" the ALD
+## GPs are fitted on the proper-training part only (75 % of each outer training set), so the "raw ALD" row then
+## differs slightly from 20 / 40; with "cvplus" they use all training rows. The CSVs carry the column cal.
 ##
 ## Maps (MAKE_MAP): ALD + uncertainty-aware CQR vs Gauss, 2 x 3, for the quantile GP, GPBoost and
 ## GPBoost + cov (MAP_T_METHOD = "cross", default: fitted on all localities, t by leave-one-cluster-out
 ## cross-conformal calibration over the k-means clusters; see the map section; shared colour scales).
 ## The raw ALD bounds stay in the grid CSVs.
-## RUN_CV = FALSE skips the cross-validation and only draws the maps. N_WORKERS > 1 runs the
+## RUN_CV = FALSE skips the cross-validation and only draws the maps. RUN_MODELS (regex on the model names, with
+## RUN_FAMILIES) refits only those models; the rows of the others are kept. MAKE_MAP = FALSE skips the maps;
+## MAP_AFTER_CV = FALSE makes a map only if its grid CSV is missing (its t is cross-conformal anyway).
+## OUTER_SUBSET (indices into the 20 outer folds) restricts the CV, for test runs only. N_WORKERS > 1 runs the
 ## model x fold jobs in parallel (single-threaded gpboost per worker; progress in
 ## results/5_conformal/quantile_uacqr_progress.log; a crashed worker only costs its job). Finished
 ## jobs are cached in results/5_conformal/_jobs_<settings>/ until the run completes, so an aborted
@@ -85,7 +93,7 @@ TAU_LO <- 0.25; TAU_HI <- 0.75; NOMINAL <- TAU_HI - TAU_LO
 Q_RANDOM_REPS <- 10L          # = 20 / 21 / 40 (all 10 random folds)
 ## CAL_FRAC (share of the outer training rows used for calibration) and cal_split(): functions/cv_folds.R
 INCLUDE_COV   <- TRUE         # also the quantile GP + terrain + Sentinel (= 21)
-MAKE_MAP      <- TRUE         # grid surfaces + fig11_quantile_surfaces_uacqr.png (location-only model)
+if (!exists("MAKE_MAP")) MAKE_MAP <- TRUE   # grid surfaces + fig11_quantile_surfaces_uacqr.png (location-only model)
 INCLUDE_GPBOOST <- TRUE       # also the ALD quantile GPBoost (+ cov if INCLUDE_COV)
 INCLUDE_ELEMENTS <- TRUE      # also the ALD quantile GP / GPBoost with the co-located elements (family "elements")
 if (!exists("RUN_FAMILIES")) RUN_FAMILIES <- c("gp", "gpboost", "elements", "lin")   # model families (re)fitted in this run
@@ -98,14 +106,20 @@ QGB_SNAP_NU <- TRUE           # ... and snapped to the nearest half-integer (0.5
 ## quantile GPBoost boosting settings: tuned per fold and tau (tune_qgpb), nothing fixed
 if (!exists("N_WORKERS")) N_WORKERS <- 1L   # > 1: folds in parallel (e.g. N_WORKERS <- parallel::detectCores() - 1)
 if (!exists("RUN_CV")) RUN_CV <- TRUE   # FALSE: skip the CV (uses the existing CSVs) and only redraw the map
+if (!exists("CAL_METHOD")) CAL_METHOD <- "cvplus"   # calibration of the CV: "cvplus" (inner refits) | "split" (75 / 25)
+CAL_METHOD <- match.arg(CAL_METHOD, c("cvplus", "split"))
+if (!exists("RUN_MODELS")) RUN_MODELS <- NULL      # regex on the model names: refit only these
+if (!exists("MAP_AFTER_CV")) MAP_AFTER_CV <- TRUE  # FALSE: a map is (re)made only if its grid CSV is missing
+if (!exists("OUTER_SUBSET")) OUTER_SUBSET <- NULL  # test runs: indices of the outer folds to run
 if (!exists("MAP_T_METHOD")) MAP_T_METHOD <- "cross"   # map t: "cross" (leave-one-cluster-out cross-conformal) | "splits"
 if (!exists("N_CAL_SPLITS")) N_CAL_SPLITS <- 10L   # "splits" only: map t = median over this many k-means calibration splits
 N_BOOT_T <- 2000L                                  # cluster-bootstrap replicates for the interval of the map t
 if (!exists("MAP_REFIT")) MAP_REFIT <- FALSE   # TRUE: refit the map models and recompute t even if the grid CSVs exist
                                                #   (maps only, without the CV: RUN_CV <- FALSE; MAP_REFIT <- TRUE; source(...), or R/tools/uacqr_maps.sh)
 if (!exists("QR_LIK")) QR_LIK <- "quantile_regression_tkc"
-cat(sprintf("UA-CQR for the ALD quantile GP | likelihood = %s | calibration share %.0f %%\n",
-            QR_LIK, 100 * CAL_FRAC))
+cat(sprintf("UA-CQR for the ALD quantile GP | likelihood = %s | calibration of the CV: %s\n", QR_LIK,
+            if (CAL_METHOD == "cvplus") sprintf("cross-conformal, %d inner folds of the training rows", INNER_K) else
+              sprintf("split, %.0f %% of the training rows", 100 * CAL_FRAC)))
 
 feat <- function(df) as.matrix(df[, c("X_km", "Y_km")])
 pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
@@ -148,6 +162,7 @@ if (INCLUDE_LINEAR) {
 }
 ## family used by RUN_FAMILIES: "elements" for the GP / GPBoost element models, else the model type
 MODELS <- Filter(function(m) (if (is.null(m$run)) m$fam else m$run) %in% RUN_FAMILIES, MODELS)
+if (!is.null(RUN_MODELS)) MODELS <- Filter(function(m) grepl(RUN_MODELS, m$name), MODELS)
 cat("models:", paste(vapply(MODELS, `[[`, "", "name"), collapse = " | "), "\n")
 
 ## ---- outer folds -----------------------------------------------------------------------------
@@ -162,6 +177,9 @@ OUTER <- c(
          test  = km$CLUSTER_ID[km$rep_id == r & km$role == "test"])))
 ## calibration split of the outer training rows: cal_split(df, scheme) in functions/cv_folds.R
 ## (whole inner folds of the same scheme, reproducible per fold)
+
+if (!is.null(OUTER_SUBSET)) OUTER <- OUTER[OUTER_SUBSET]       # test runs only
+cat(sprintf("outer folds: %d\n", length(OUTER)))
 
 ## ---- conformal adjustment t from calibration points (Romano et al. 2019; Rossellini et al. 2024) ---
 ## score = how far y lies outside [lo, hi], in units of s (UA-CQR) or absolute (CQR); t = the
@@ -210,9 +228,13 @@ SHAPE_LOG <- data.frame()
 ## cfg_override = list(lo = <cfg>, hi = <cfg>) skips the tuning and boosts with those settings (map step:
 ## the settings tuned on the first calibration split are reused for the other splits); the settings used
 ## are returned as $lo$cfg / $hi$cfg.
-gpb_quartiles <- function(m, tr, ca, te, tag = list(model = m$name, scheme = NA, rep = NA), cfg_override = NULL) {
+## tune_only = "lo" or "hi": only the tuning of that quartile (cached by nested_cfg), no boosting / prediction --
+## the CV+ prefill below runs the two quartiles of every fold as separate parallel jobs.
+gpb_quartiles <- function(m, tr, ca, te, tag = list(model = m$name, scheme = NA, rep = NA), cfg_override = NULL,
+                          tune_only = NULL) {
   ctx <- m$ctx(tr)
-  setNames(lapply(c("lo", "hi"), function(nm) { tau <- if (nm == "lo") TAU_LO else TAU_HI
+  nms <- if (is.null(tune_only)) c("lo", "hi") else tune_only
+  setNames(lapply(nms, function(nm) { tau <- if (nm == "lo") TAU_LO else TAU_HI
     fit_g0 <- function(cf) {
       args <- list(gp_coords = feat(tr), cov_function = cf, X = make_X(tr), y = tr$y_log10,
                    likelihood = QR_LIK, likelihood_additional_param = tau)
@@ -247,6 +269,7 @@ gpb_quartiles <- function(m, tr, ca, te, tag = list(model = m$name, scheme = NA,
                  tag$scheme, rep_id, tr$CLUSTER_ID,
                  function() tune_qgpb(m$Ff(tr, ctx), tr$y_log10, feat(tr), tau, nu, cp,
                                       folds = tune_folds(tr, tag$scheme)))
+    if (!is.null(tune_only)) return(list(cfg = cfg))
     prm <- cfg$params; if (!is.null(TUNE_THREADS)) prm$num_threads <- TUNE_THREADS
     bst <- gpboost(data = m$Ff(tr, ctx), label = tr$y_log10, gp_model = gpm,
                    nrounds = cfg$nrounds, params = prm, verbose = 0)
@@ -257,7 +280,7 @@ gpb_quartiles <- function(m, tr, ca, te, tag = list(model = m$name, scheme = NA,
     out <- list(ca = pr(ca), te = pr(te), cfg = cfg)
     try(bst$finalize(), silent = TRUE); rm(bst, g0); invisible(gc(FALSE))   # free the C++ handles
     out
-  }), c("lo", "hi"))
+  }), nms)
 }
 write_shape_log <- function() if (nrow(SHAPE_LOG)) {
   f <- out_file("quantile_gpboost_uacqr_shape.csv")
@@ -272,21 +295,41 @@ write_shape_log <- function() if (nrow(SHAPE_LOG)) {
       paste(names(table(s$status)), table(s$status), sep = " ", collapse = ", ")))
 }
 
-## ---- one fold: fit the quartile models on the proper training rows, predict cal + test -------
+## ---- one fold: quartile models, calibration scores, intervals at the outer test rows -------------
+quartiles_of <- function(m, tr, ca, te, tag, cfg = NULL)
+  if (m$fam == "gpboost") gpb_quartiles(m, tr, ca, te, tag, cfg) else
+  if (m$fam == "lin") lin_quartiles(m, tr, ca, te) else gp_quartiles(m, tr, ca, te)
 fit_pred <- function(m, fo) {
   tr_all <- m$dat[m$dat$CLUSTER_ID %in% fo$train, ]
   te     <- m$dat[m$dat$CLUSTER_ID %in% fo$test, ]
-  ic     <- cal_split(tr_all, fo$scheme)
-  tr <- tr_all[!ic, ]; ca <- tr_all[ic, ]
-  pq <- if (m$fam == "gpboost") gpb_quartiles(m, tr, ca, te, list(model = m$name, scheme = fo$scheme, rep = fo$rep)) else
-        if (m$fam == "lin") lin_quartiles(m, tr, ca, te) else gp_quartiles(m, tr, ca, te)
-  yc <- ca$y_log10; n_c <- length(yc)
-  t_cqr <- t_hat(yc, pq$lo$ca$q, pq$hi$ca$q)
-  t_ua  <- t_hat(yc, pq$lo$ca$q, pq$hi$ca$q, pq$lo$ca$s, pq$hi$ca$s)
-  qlo <- pq$lo$te$q; qhi <- pq$hi$te$q; slo <- pq$lo$te$s; shi <- pq$hi$te$s
+  tag    <- list(model = m$name, scheme = fo$scheme, rep = fo$rep)
+  if (CAL_METHOD == "split") {          # fit on the proper training rows, scores on the calibration rows
+    ic <- cal_split(tr_all, fo$scheme); ca <- tr_all[ic, ]
+    pq <- quartiles_of(m, tr_all[!ic, ], ca, te, tag)
+    yc <- ca$y_log10
+    cal <- list(lo = pq$lo$ca, hi = pq$hi$ca); tst <- list(lo = pq$lo$te, hi = pq$hi$te)
+  } else {                              # CV+: final fit on ALL training rows, scores from the inner refits
+    full <- quartiles_of(m, tr_all, te[1, , drop = FALSE], te, tag)          # gpboost: tuned here (or cached)
+    cfg  <- if (m$fam == "gpboost") list(lo = full$lo$cfg, hi = full$hi$cfg) else NULL
+    n    <- nrow(tr_all)
+    cal  <- list(lo = list(q = rep(NA_real_, n), s = rep(NA_real_, n)), hi = list(q = rep(NA_real_, n), s = rep(NA_real_, n)))
+    for (ev in inner_folds(tr_all, fo$scheme)) {   # inner folds of the outer fold's scheme (as for the tuning)
+      qj <- quartiles_of(m, tr_all[-ev, , drop = FALSE], tr_all[ev, , drop = FALSE], tr_all[ev[1], , drop = FALSE],
+                         list(model = m$name, scheme = "inner", rep = fo$rep), cfg)   # same boosting settings
+      for (nm in c("lo", "hi")) { cal[[nm]]$q[ev] <- qj[[nm]]$ca$q; cal[[nm]]$s[ev] <- qj[[nm]]$ca$s }
+      rm(qj); invisible(gc(FALSE))
+    }
+    if (anyNA(cal$lo$q) || anyNA(cal$hi$q)) stop("CV+: training rows without a calibration score")
+    yc  <- tr_all$y_log10
+    tst <- list(lo = full$lo$te, hi = full$hi$te)
+  }
+  n_c   <- length(yc)
+  t_cqr <- t_hat(yc, cal$lo$q, cal$hi$q)
+  t_ua  <- t_hat(yc, cal$lo$q, cal$hi$q, cal$lo$s, cal$hi$s)
+  qlo <- tst$lo$q; qhi <- tst$hi$q; slo <- tst$lo$s; shi <- tst$hi$s
   base <- data.frame(model = m$name, grp = m$grp, scheme = fo$scheme, rep = fo$rep,
                      CLUSTER_ID = te$CLUSTER_ID, y = te$y_log10, se_lo = slo, se_hi = shi,
-                     n_cal = n_c)
+                     n_cal = n_c, cal = CAL_METHOD)
   rbind(cbind(base, method = "raw ALD",        t = 0,     lo = qlo,               hi = qhi),
         cbind(base, method = "CQR",            t = t_cqr, lo = qlo - t_cqr,       hi = qhi + t_cqr),
         cbind(base, method = "uncertainty-aware CQR", t = t_ua, lo = qlo - t_ua * slo, hi = qhi + t_ua * shi))
@@ -306,10 +349,11 @@ run_job <- function(i) {
   msg <- sprintf("  %-34s %-7s rep %2d %s (%.1f min)", m$name, fo$scheme, as.integer(fo$rep),
                  if (inherits(r, "failed")) paste("FAILED:", r) else "done",
                  as.numeric(difftime(Sys.time(), t1, units = "mins")))
-  list(P = if (inherits(r, "failed")) NULL else r, log = SHAPE_LOG, msg = msg)
+  list(P = if (inherits(r, "failed")) NULL else r,
+       log = if (nrow(SHAPE_LOG)) SHAPE_LOG[SHAPE_LOG$scheme != "inner", , drop = FALSE] else SHAPE_LOG, msg = msg)
 }
 settings_id <- function() { f <- tempfile(); writeLines(c(QR_LIK, QGB_SHAPE, QGB_SNAP_NU, NU_RANGE, "qgpb-tuned",
-  NUM_TRY_NESTED, NUM_TRY_QGPB, unlist(PARAM_GRID), CAL_FRAC, INNER_K, CV_K, "kmeans",
+  NUM_TRY_NESTED, NUM_TRY_QGPB, unlist(PARAM_GRID), CAL_FRAC, CAL_METHOD, INNER_K, CV_K, "kmeans",
   TAU_LO, TAU_HI, Q_RANDOM_REPS), f); substr(unname(tools::md5sum(f)), 1, 8) }
 JOB_DIR <- file.path(dirname(out_file("quantile_gp_uacqr_metrics.csv")), paste0("_jobs_", settings_id()))
 dir.create(JOB_DIR, showWarnings = FALSE, recursive = TRUE)
@@ -321,6 +365,57 @@ run_job_cached <- function(i, plog = NULL) {          # marker while running -> 
   cat("", file = job_marker(i)); out <- run_job(i); saveRDS(out, f); unlink(job_marker(i))
   if (!is.null(plog)) cat(out$msg, "\n", file = plog, append = TRUE)
   out
+}
+## parallel workers with the session's settings (the same set-up as the CV loop below)
+start_workers <- function(n_w) {
+  library(parallel); cl <- NULL
+  while (is.null(cl) && n_w >= 1) {
+    cl <- tryCatch(makeCluster(n_w, setup_strategy = "sequential", setup_timeout = 600),
+                   error = function(e) { message("cluster start-up with ", n_w, " workers failed (", conditionMessage(e), ")"); NULL })
+    if (is.null(cl)) n_w <- n_w %/% 2L
+  }
+  if (is.null(cl)) return(NULL)
+  root <- getwd()
+  clusterCall(cl, function(root, fix_nu, target, out_suffix, gp_approx) { Sys.setenv(OMP_NUM_THREADS = "1"); setwd(root)
+    assign("FIX_NU", fix_nu, envir = globalenv()); assign("TARGET", target, envir = globalenv())
+    assign("OUT_SUFFIX", out_suffix, envir = globalenv()); assign("GP_APPROX", gp_approx, envir = globalenv())
+    suppressMessages(suppressWarnings(capture.output(source("R/0_data/02_load_data.R")))); invisible(NULL) },
+    root, FIX_NU, TARGET, if (exists("OUT_SUFFIX")) OUT_SUFFIX else "", if (exists("GP_APPROX")) GP_APPROX else "none")
+  clusterExport(cl, setdiff(ls(globalenv(), all.names = TRUE), c("cl", ".Random.seed")))
+  cl
+}
+## CV+: the boosting settings of quantile GPBoost (one tuning per outer fold and quartile, on all training rows)
+## are tuned first, one job per model x fold x quartile, so the two quartiles of a fold run in parallel; they
+## land in the nested_cfg cache, which the CV jobs below read. If this step fails, the CV jobs tune what is missing.
+if (CAL_METHOD == "cvplus" && N_WORKERS > 1 && length(todo_gb <- which(vapply(MODELS, function(m) m$fam == "gpboost", TRUE)))) {
+  TJ <- expand.grid(f = seq_along(OUTER), m = todo_gb, nm = c("lo", "hi"), stringsAsFactors = FALSE)
+  TJ <- TJ[!file.exists(vapply(seq_len(nrow(TJ)), function(i) {        # folds whose CV job is done need no tuning
+    file.path(JOB_DIR, sprintf("%s_%s_rep%02d.rds", gsub("[^A-Za-z0-9]+", "_", MODELS[[TJ$m[i]]]$name),
+                               OUTER[[TJ$f[i]]]$scheme, as.integer(OUTER[[TJ$f[i]]]$rep))) }, "")), , drop = FALSE]
+  tune_job <- function(i) {
+    m <- MODELS[[TJ$m[i]]]; fo <- OUTER[[TJ$f[i]]]; t1 <- Sys.time()
+    tr_all <- m$dat[m$dat$CLUSTER_ID %in% fo$train, ]
+    r <- tryCatch({ gpb_quartiles(m, tr_all, NULL, NULL, list(model = m$name, scheme = fo$scheme, rep = fo$rep),
+                                  tune_only = TJ$nm[i]); "tuned" }, error = function(e) paste("FAILED:", conditionMessage(e)))
+    sprintf("  tuning %-30s %-7s rep %2d %s: %s (%.1f min)", m$name, fo$scheme, as.integer(fo$rep), TJ$nm[i], r,
+            as.numeric(difftime(Sys.time(), t1, units = "mins")))
+  }
+  if (nrow(TJ)) {
+    plog <- out_file("quantile_uacqr_progress.log")
+    cat(sprintf("%s CV+ tuning of quantile GPBoost: %d jobs on %d workers\n", format(Sys.time()), nrow(TJ),
+                min(N_WORKERS, nrow(TJ))), file = plog, append = TRUE)
+    cat(sprintf("CV+ tuning of quantile GPBoost: %d jobs (fold x quartile) on %d workers -- progress in %s\n",
+                nrow(TJ), min(N_WORKERS, nrow(TJ)), plog))
+    TUNE_THREADS <- 1L
+    cl <- start_workers(min(N_WORKERS, nrow(TJ)))
+    if (is.null(cl)) message("no worker for the tuning -> the CV jobs tune themselves") else {
+      msgs <- tryCatch(parLapplyLB(cl, seq_len(nrow(TJ)), function(i) { msg <- tune_job(i)
+                         cat(msg, "\n", file = plog, append = TRUE); msg }, chunk.size = 1L),
+                       error = function(e) { message("tuning cluster stopped (", conditionMessage(e), ") -> the CV jobs tune what is missing"); NULL })
+      try(stopCluster(cl), silent = TRUE)
+      if (!is.null(msgs)) cat(unlist(msgs), sep = "\n")
+    }
+  }
 }
 todo <- function() which(!file.exists(vapply(seq_len(nrow(JOBS)), job_file, "")))
 n_cached <- nrow(JOBS) - length(todo())
@@ -389,6 +484,7 @@ cat(sprintf("CV done in %.1f min\n", as.numeric(difftime(Sys.time(), t0, units =
 fp <- out_file("quantile_gp_uacqr_heldout_predictions.csv")
 if (file.exists(fp)) {                        # keep the rows of models not refitted in this run
   P0 <- read.csv(fp); P0 <- P0[P0$scheme %in% c("random", "kmeans"), ]   # drop results of the old fold design
+  if (!"cal" %in% names(P0)) P0$cal <- rep("split", nrow(P0))        # rows from before CAL_METHOD
   P <- rbind(P0[!P0$model %in% vapply(MODELS, `[[`, "", "name"), names(P)], P)
 }
 write.csv(P, fp, row.names = FALSE)
@@ -396,7 +492,7 @@ write_shape_log()
 
 ## ---- metrics (pooled over all held-out points of a model x scheme x method) ------------------
 M <- do.call(rbind, lapply(split(P, list(P$model, P$scheme, P$method), drop = TRUE), function(d)
-  data.frame(model = d$model[1], grp = d$grp[1], scheme = d$scheme[1], method = d$method[1],
+  data.frame(model = d$model[1], grp = d$grp[1], scheme = d$scheme[1], method = d$method[1], cal = d$cal[1],
              n = nrow(d), folds = length(unique(d$rep)),
              pinball_q25 = pinball(d$y, d$lo, TAU_LO), pinball_q75 = pinball(d$y, d$hi, TAU_HI),
              pinball_mean = (pinball(d$y, d$lo, TAU_LO) + pinball(d$y, d$hi, TAU_HI)) / 2,
@@ -408,7 +504,7 @@ M$method <- factor(M$method, levels = c("raw ALD", "CQR", "uncertainty-aware CQR
 M <- M[order(M$grp, M$model, M$scheme, M$method), ]; rownames(M) <- NULL
 write.csv(M, out_file("quantile_gp_uacqr_metrics.csv"), row.names = FALSE)
 cat("\n== ALD quantile GP / GPBoost: raw interval vs CQR vs uncertainty-aware CQR (nominal coverage 50 %) ==\n")
-print(within(M[, c("model", "scheme", "method", "pinball_mean", "p_below_q25", "p_below_q75",
+print(within(M[, c("model", "scheme", "method", "cal", "pinball_mean", "p_below_q25", "p_below_q75",
                    "coverage_50", "width_median", "crossing", "t_median")],
              { pinball_mean <- round(pinball_mean, 3); p_below_q25 <- round(p_below_q25, 3)
                p_below_q75 <- round(p_below_q75, 3); coverage_50 <- round(coverage_50, 3)
@@ -519,7 +615,7 @@ if (MAKE_MAP) {
     mp <- MAPS[[fam]]; fu <- out_file(mp$ua); fs <- out_file(mp$gauss)
     if (!file.exists(fs)) { message("map ", fam, ": ", mp$gauss, " missing -> run ", mp$src, "; skipped")
       MAPS[[fam]] <- NULL; next }
-    if (file.exists(fu) && !MAP_REFIT && !(RUN_CV && mp$family %in% RUN_FAMILIES)) {
+    if (file.exists(fu) && !MAP_REFIT && !(MAP_AFTER_CV && RUN_CV && mp$family %in% RUN_FAMILIES)) {
       G <- read.csv(fu); cat("map", fam, ": redrawn from", basename(fu), "\n")
     } else if (MAP_T_METHOD == "cross") {
       d <- fam_data(fam); y <- d$y_log10
