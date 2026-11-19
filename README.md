@@ -51,7 +51,8 @@ R/
     19_linear.R                # linear models WITHOUT GP (coords trend / + cov / + elements): mean, Gauss + ALD quantiles
     19b_boost_nogp.R           # boosting WITHOUT GP (coords, + cov): mean, quantile-loss boosting, residual conformal
     19c_rf.R                   # random forest WITHOUT GP and RF + GP (GP on the OOB residuals), coords / + cov / + elements:
-                               #   mean, quantile regression forest / Gauss, residual conformal (nested CV)
+                               #   mean, quantile regression forest / Gauss, residual conformal (nested CV; forest settings
+                               #   validated on inner folds of the same scheme, as for boosting, since 19 Nov 2026)
   2_quantile/                  # quartiles Q25/Q75 (Results 2)
     20_quantile_gp.R           # ALD quantile GP + Gauss reference (intervals, posterior SE, grids)
     21_quantile_gp_cov.R       # same + covariates
@@ -78,6 +79,7 @@ R/
     75_alc_simulation_figures.R # summaries + figures of 74 (called by 74)
   tools/
     nested_prefill.R           # optional: fill the nested-CV tuning cache in parallel sessions
+    rf_innercv_run.sh          # Euler: re-tune the random forests on inner folds and redo 19c / 19d / 40 in every run folder
     alc.sh                     # Euler: tune the design model, run 70 - 75 as Slurm jobs
     seed_aviris_from_sentinel.R # copy cache + results of the non-covariate models into the AVIRIS run folder
     aviris_run.sh              # Euler: the AVIRIS run for Cu + Fe (seed + 03, then one Slurm job per element, Run C settings)

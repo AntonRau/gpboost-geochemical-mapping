@@ -67,10 +67,9 @@ rand_reps <- sort(unique(rs$rep_id))
 
 ## ---- job list: one job per (model, fold) not yet in the cache --------------------------------
 train_rows <- function(dat, fo) dat[dat$CLUSTER_ID %in% fo$train, ]
-cached <- function(m, fo, ids) {
+cached <- function(m, fo, ids) {                                 # same check as nested_cfg (cache_ok, tuning.R)
   f <- file.path(NEST_DIR, sprintf("%s_%s_rep%02d.rds", m, fo$scheme, as.integer(fo$rep)))
-  if (!file.exists(f)) return(FALSE)
-  z <- readRDS(f); identical(z$train_ids, sort(ids)) && identical(z$version, NEST_VERSION)
+  file.exists(f) && cache_ok(readRDS(f), ids)
 }
 JOBS <- list()
 for (m in PREFILL_MODELS) {
@@ -109,9 +108,9 @@ run_job <- function(j) {
     boost_elements   = function() tune_gpb(EL$ftree(tr), tr$y_log10, folds = fl),
     boost_coords     = function() tune_boost_nogp(FX_NOGP$coords, tr, folds = fl),
     boost_cov        = function() tune_boost_nogp(FX_NOGP$cov,    tr, folds = fl),
-    rf_coords        = function() tune_rf(FX_RF$coords,   tr, RF_TAU, folds = fl),    # mean + QRF configs in one
-    rf_cov           = function() tune_rf(FX_RF$cov,      tr, RF_TAU, folds = fl),
-    rf_elements      = function() tune_rf(FX_RF$elements, tr, RF_TAU, folds = fl))
+    rf_coords        = function() tune_rf(FX_RF$coords,   tr, RF_TAU, folds = rf_folds(tr, j$scheme)),    # mean + QRF configs in one
+    rf_cov           = function() tune_rf(FX_RF$cov,      tr, RF_TAU, folds = rf_folds(tr, j$scheme)),
+    rf_elements      = function() tune_rf(FX_RF$elements, tr, RF_TAU, folds = rf_folds(tr, j$scheme)))
   cf <- nested_cfg(j$model, j$scheme, j$rep, tr$CLUSTER_ID, tune)
   if (isTRUE(j$qboost)) {                               # quantile-loss boosting (19b / 30 / 40): own tuning per tau
     taus <- c(lo = 0.25, hi = 0.75)

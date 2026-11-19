@@ -133,15 +133,21 @@ pred_qboost_nogp <- function(fx, tr, df, cq) { ctx <- fx$ctx(tr)
 ## outer folds, k-means clusters of tr otherwise ("kmeans" and the k-means map calibration)
 tune_folds <- function(tr, scheme) if (identical(scheme, "random")) NULL else inner_folds(tr, "kmeans")
 
-## per-fold cache: returns tune_fun()'s result for (model, scheme, rep), re-using a stored one
-## only if it was tuned on exactly the same training IDs
+## a stored fold config is re-used only if it was tuned on exactly the same training IDs with the current settings
+## (NEST_VERSION), and -- random forests -- validated on inner folds: forest configs validated on the out-of-bag
+## predictions (random folds and full-data fits before 19 Nov 2026) are re-tuned. Used by nested_cfg and
+## nested_prefill.R.
+cache_ok <- function(z, train_ids) identical(z$train_ids, sort(train_ids)) && identical(z$version, NEST_VERSION) &&
+  !identical(z$cfg$validation, "oob")
+
+## per-fold cache: returns tune_fun()'s result for (model, scheme, rep), re-using a stored one (cache_ok)
 nested_cfg <- function(model, scheme, rep, train_ids, tune_fun) {
   dir.create(NEST_DIR, showWarnings = FALSE, recursive = TRUE)
   f   <- file.path(NEST_DIR, sprintf("%s_%s_rep%02d.rds", model, scheme, as.integer(rep)))
   ids <- sort(train_ids)
   if (!NESTED_RETUNE && file.exists(f)) {
     c0 <- readRDS(f)
-    if (identical(c0$train_ids, ids) && identical(c0$version, NEST_VERSION)) return(c0$cfg)
+    if (cache_ok(c0, ids)) return(c0$cfg)
   }
   t0  <- Sys.time()
   cfg <- tune_fun()

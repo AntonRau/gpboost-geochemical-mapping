@@ -11,8 +11,8 @@
 ##   Boosting (coords) / Boosting + cov: trees WITHOUT GP on the features of GPBoost / GPBoost + cov
 ##     (= 19b), nested like GPBoost; quantiles by quantile-loss boosting and residual conformal.
 ##   RF / RF + GP (coords, + cov, + elements): random forest without GP and with a GP on its out-of-bag
-##     residuals (= 19c, functions/rf.R), nested (OOB tuning in random folds, inner k-means folds in
-##     k-means folds); quantiles by QRF / Gauss (RF + GP) and residual conformal.
+##     residuals (= 19c, functions/rf.R), nested (inner folds of the same scheme: random in random folds,
+##     k-means in k-means folds); quantiles by QRF / Gauss (RF + GP) and residual conformal.
 ## KM_ONLY (regex, set before source(), e.g. KM_ONLY <- "^(Quantile )?[Ll]inear"): refit only the models whose name
 ## matches and merge their rows into the existing kmeans_cv_*metrics.csv (all other rows kept).
 ##   GPBoost / GPBoost + cov / boosted element models: NESTED CV (functions/tuning.R). In every
@@ -199,7 +199,7 @@ FX_RF <- list(coords = rf_features("coords"),
               cov    = rf_features("cov", CFG_GPB_COV$features, CFG_GPB_COV$n_pc))
 if (have_el) FX_RF$elements <- rf_features("elements", el = EL)
 cfg_rf     <- function(key) function(tr) fold_cfg(paste0("rf_", key), tr,
-  function() tune_rf(FX_RF[[key]], tr, RF_TAU, folds = ifolds(tr)))    # random: OOB; k-means: inner k-means folds
+  function() tune_rf(FX_RF[[key]], tr, RF_TAU, folds = rf_folds(tr, CUR$scheme)))    # inner folds of the same scheme
 pred_rf_k   <- function(key) function(tr, te, cfg = cfg_rf(key)(tr)) 10^pred_rf(FX_RF[[key]], tr, te, cfg)
 pred_rfgp_k <- function(key) function(tr, te, cfg = cfg_rf(key)(tr)) 10^pred_rfgp(FX_RF[[key]], tr, te, cfg)
 ## main-pipeline held-out predictions, for the consistency check at the end

@@ -14,9 +14,14 @@
 ##                    (incl. nugget; the OOB residuals already contain the forest's error)
 ##   conformal        mean + quantiles of out-of-fold residuals (inner folds), as for boosting
 ## Tuning (nested: per outer fold, on its training rows only) over rf_grid(): mtry x min.node.size x
-## sample.fraction (sampling without replacement), RF_NTREE trees. Validation predictions:
-##   random outer folds   out-of-bag predictions (= random inner validation; the standard RF tuning)
-##   k-means outer folds  inner k-means folds of the training rows (folds = inner_folds(tr, "kmeans"))
+## sample.fraction (sampling without replacement), RF_NTREE trees. Validation on inner folds of the SAME scheme
+## as the outer fold, as for the boosted models (rf_folds below):
+##   random outer folds, full-data fit   INNER_K random folds of the training rows
+##   k-means outer folds                 inner k-means folds of the training rows
+## (Until 19 Nov 2026 random folds and full-data fits were validated on the out-of-bag predictions, tune_rf with
+## folds = NULL. An out-of-bag score averages only the trees that did not draw a row -- about 250 of 500 at
+## sample.fraction 0.5, 100 at 0.8 -- so it penalises the larger sample fraction; such cached configs are
+## re-tuned, cache_ok in tuning.R.)
 ## One pass scores every candidate for the mean (L2) AND each tau (pinball) -> list(mean, lo, hi);
 ## RF + GP uses the mean config. Cache: nested_cfg("rf_<key>", ...), shared by 19c, 40, nested_prefill.
 ## Needs: ranger, gp_helpers.R (fit_gp), tuning.R (nogp_features), 00_setup.R (SEED, MATERN_SHAPE).
@@ -54,7 +59,10 @@ rf_oob <- function(f, X) { p <- f$predictions; bad <- !is.finite(p)
   if (any(bad)) p[bad] <- predict(f, X[bad, , drop = FALSE])$predictions; p }
 .pinball <- function(y, q, tau) mean(ifelse(y >= q, tau * (y - q), (1 - tau) * (q - y)))
 
-## nested tuning on the training rows tr; folds = NULL -> OOB, else list of inner test-index vectors
+## inner validation folds of a forest tuning on rows tr: the same scheme as the outer fold ("full" = random)
+rf_folds <- function(tr, scheme) inner_folds(tr, if (identical(scheme, "kmeans")) "kmeans" else "random")
+## nested tuning on the training rows tr; folds = list of inner test-index vectors (rf_folds); NULL -> out-of-bag
+## (not used by the pipeline any more, see the header)
 tune_rf <- function(fx, tr, taus = RF_TAU, folds = NULL) {
   ctx <- fx$ctx(tr); X <- fx$X(tr, ctx); y <- tr$y_log10; G <- rf_grid(ncol(X))
   sc <- t(vapply(seq_len(nrow(G)), function(g) {

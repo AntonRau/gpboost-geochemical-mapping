@@ -6,7 +6,7 @@
 ##                                              table exists; as in 30, NOT a mapping model)
 ## RF + GP = residual kriging: Matern GP on the forest's out-of-bag residuals, prediction = RF + kriged
 ## residual. Per random fold (the 10 folds of 12 / 15 / 18 / 30), everything NESTED on the fold's
-## training rows: forest config tuned by out-of-bag error (tune_rf, cache rf_<key>, shared with 40).
+## training rows: forest config tuned on INNER_K random inner folds (tune_rf + rf_folds, cache rf_<key>, shared with 40).
 ##   mean       RF and RF + GP
 ##   quantiles  RF: quantile regression forest (QRF, config tuned on the pinball loss per tau)
 ##              RF + GP: Gauss (q = mu + qnorm(tau) * residual-GP SD)
@@ -50,7 +50,7 @@ for (s in SETS) {
     t0 <- Sys.time()
     ids_test <- random_splits$CLUSTER_ID[random_splits$rep_id == r & random_splits$role == "test"]
     it <- s$dat$CLUSTER_ID %in% ids_test; tr <- s$dat[!it, ]; te <- s$dat[it, ]
-    cf <- nested_cfg(paste0("rf_", s$key), "random", r, tr$CLUSTER_ID, function() tune_rf(s$fx, tr, TAU))
+    cf <- nested_cfg(paste0("rf_", s$key), "random", r, tr$CLUSTER_ID, function() tune_rf(s$fx, tr, TAU, folds = rf_folds(tr, "random")))
     CFGS <- rbind(CFGS, do.call(rbind, lapply(c("mean", "lo", "hi"), function(k)
       data.frame(model = s$lab, rep = r, target = k, cf[[k]][c("mtry", "min.node.size", "sample.fraction", "score")]))))
     mu  <- pred_rf(s$fx, tr, te, cf)
