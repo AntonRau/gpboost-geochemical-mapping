@@ -18,6 +18,11 @@
 ## Strategies (SIM_STRATEGIES): alc_map, alc_cut, alc_rich, alm, maximin, random -- as in 71. cut / rich use the
 ## current latent mean, so they adapt to the assays; in the conditional world the others do not depend on the
 ## assays and their designs are computed once.
+##   grid, grid_infill   the conventional survey (alc_grid_design(), functions/alc.R): SIM_BUDGET stations on a regular
+##                  square lattice over the whole map, with a random origin per realisation; grid_infill leaves out
+##                  the stations that have an existing sample within half the spacing. The lattice is fixed before
+##                  the first assay and its stations are sampled in random order over the batches, so only the
+##                  LAST point of its curve (n = SIM_BUDGET) is the complete grid.
 ## Common random numbers: within a realisation every strategy sees the same field and the same noise at a
 ## cell, so strategy - random is a paired comparison (75_alc_simulation_figures.R).
 ## Scores after every batch, against the truth on the whole simulation grid (log10 scale):
@@ -39,7 +44,12 @@
 ##   SIM_MODES        c("conditional", "refit")
 ##   SIM_REPS         100    realisations, conditional world     SIM_REPS_REFIT  30   realisations, refit world
 ##   SIM_BUDGET       200    new samples per strategy            SIM_BATCH       20   samples per batch
-##   SIM_GRID_M       200    SIM_FAR_KM  1    SIM_STRATEGIES  (all six)
+##   SIM_GRID_M       200    SIM_FAR_KM  1    SIM_STRATEGIES  (all eight)
+##   SIM_ADD          NULL   strategies to ADD to an earlier run, e.g. SIM_ADD <- c("grid", "grid_infill"): only these are
+##                           simulated and their rows are merged into the existing alc_sim_<world>.csv. The truths and the
+##                           assay noise of a realisation do not depend on the strategies (they are drawn first, from the
+##                           seed of the realisation), so the new rows are paired with the old ones; this is checked.
+##                           Use the settings of the earlier run (SIM_MODES, SIM_REPS, SIM_BUDGET, SIM_TRUE_NU, cutoff).
 ##   SIM_TRUE_NU      NULL   refit world: smoothness of the TRUE field (e.g. 1.5; its range parameter is set so that
 ##                           the effective range stays the fitted one); SIM_TRUE_RHO_FACTOR 1 multiplies that range
 ##   ALC_CUTOFF_PPM   NULL   another cutoff than the one of 70
@@ -58,7 +68,9 @@ if (!exists("SIM_BUDGET"))      SIM_BUDGET      <- 200L
 if (!exists("SIM_BATCH"))       SIM_BATCH       <- 20L
 if (!exists("SIM_GRID_M"))      SIM_GRID_M      <- 200
 if (!exists("SIM_FAR_KM"))      SIM_FAR_KM      <- 1
-if (!exists("SIM_STRATEGIES"))  SIM_STRATEGIES  <- c("alc_map", "alc_cut", "alc_rich", "alm", "maximin", "random")
+if (!exists("SIM_STRATEGIES"))  SIM_STRATEGIES  <- c("alc_map", "alc_cut", "alc_rich", "alm", "maximin", "random", "grid", "grid_infill")
+if (!exists("SIM_ADD"))         SIM_ADD         <- NULL
+if (!is.null(SIM_ADD))          SIM_STRATEGIES  <- SIM_ADD
 if (!exists("SIM_TRUE_NU"))     SIM_TRUE_NU     <- NULL
 if (!exists("SIM_TRUE_RHO_FACTOR")) SIM_TRUE_RHO_FACTOR <- 1
 if (!exists("ALC_CUTOFF_PPM"))  ALC_CUTOFF_PPM  <- NULL
@@ -98,10 +110,38 @@ score <- function(m, dg, L, far, new) {
 }
 row_of <- function(world, rep, stg, n, sc, p) data.frame(world = world, rep = rep, strategy = stg, n = n, t(sc),
                                                         sigma2 = p$sigma2, rho_km = p$rho, tau2 = p$tau2)
-## a batch from the state e with strategy stg (current latent mean m for cut / rich)
-pick_batch <- function(e, stg, k, m, N = NULL, w = NULL)
+## a batch from the state e with strategy stg (current latent mean m for cut / rich; cells = the stations of a
+## design that is fixed in advance, of which the next k are taken)
+pick_batch <- function(e, stg, k, m, N = NULL, w = NULL, cells = NULL)
   if (startsWith(stg, "alc_")) alc_dense_greedy(e, k, "alc", kind_of(stg), mu = m, cut = cut, N = N, w = w) else
-    alc_dense_greedy(e, k, stg)
+    if (!is.null(cells)) alc_dense_greedy(e, k, "fixed", cells = cells) else alc_dense_greedy(e, k, stg)
+## the regular grids: one lattice of SIM_BUDGET stations per realisation, in the (random) order they are sampled.
+## Laid out before the realisations run, from seeds of their own, so the random numbers of a realisation (truth,
+## noise, random design) are the same with and without these strategies.
+GRID_STRATEGIES <- intersect(SIM_STRATEGIES, c("grid", "grid_infill"))
+dmin_S   <- apply(alc_dist(G, S), 1, min)                     # distance of every cell to the nearest existing sample
+GRID_DES <- lapply(setNames(nm = GRID_STRATEGIES), function(stg) lapply(seq_len(max(SIM_REPS, SIM_REPS_REFIT)), function(r) {
+  set.seed(SEED + 30000L + r); d <- alc_grid_design(G, SIM_BUDGET, dmin = if (stg == "grid_infill") dmin_S)
+  d$cells[sample.int(length(d$cells))] }))
+grid_of <- function(stg, r) if (stg %in% GRID_STRATEGIES) GRID_DES[[stg]][[r]] else NULL
+## write the rows of a world; SIM_ADD: merged into the file of the earlier run after checking that the truths agree
+## (before the first new sample nothing depends on the strategy: same number of rich cells, same error of the map)
+write_sim <- function(res, file) {
+  if (!is.null(SIM_ADD) && file.exists(file)) {
+    old <- read.csv(file, stringsAsFactors = FALSE); old <- old[!old$strategy %in% SIM_ADD, ]
+    a <- old[old$n == 0, ]; a <- a[!duplicated(a$rep), c("rep", "n_rich", "rmse_map")]
+    b <- res[res$n == 0, ]; b <- b[!duplicated(b$rep), c("rep", "n_rich", "rmse_map")]
+    k <- merge(a, b, by = "rep")
+    if (nrow(k) != nrow(a) || nrow(k) != nrow(b) || !setequal(old$n, res$n) || any(k$n_rich.x != k$n_rich.y) ||
+        max(abs(k$rmse_map.x / k$rmse_map.y - 1)) > 1e-3)
+      stop("SIM_ADD: ", basename(file), " was computed with other settings (realisations, budget, batch, grid, cutoff or truth) -- nothing written")
+    cat(sprintf("   SIM_ADD: %s merged into %s (%d realisations, same truths as the %d strategies there)\n",
+                paste(SIM_ADD, collapse = ", "), basename(file), nrow(k), length(unique(old$strategy))))
+    res <- rbind(old[, names(res)], res)
+  } else if (!is.null(SIM_ADD)) cat(sprintf("   SIM_ADD: %s not found, written with the added strategies only\n", basename(file)))
+  write.csv(res, file, row.names = FALSE)
+  res
+}
 run_reps <- function(reps, fun) {                             # realisations in parallel (forked), results row-bound
   one <- function(r) { ALC_CORES <<- 1L; fun(r) }             # no nested forking inside a worker
   res <- if (N_CORES > 1L && .Platform$OS.type != "windows")
@@ -145,11 +185,11 @@ if ("conditional" %in% SIM_MODES) {
           m <- alc_dense_update_mean(m, f$pick[j], f$U[, j, drop = FALSE], f$d[j], y[f$pick[j]]); new <- c(new, f$pick[j])
           dg <- dg0 - rowSums(f$U[, seq_len(max(j)), drop = FALSE]^2)
           out[[length(out) + 1L]] <- row_of("conditional", r, stg, max(j), score(m, pmax(dg, 0), L, far, new), pars) }
-      } else {                                                   # random, cut, rich: their own state
+      } else {                                                   # random, cut, rich, the grids: their own state
         e <- alc_dense_clone(e0)
         out[[length(out) + 1L]] <- row_of("conditional", r, stg, 0L, score(m, e$dg, L, far, new), pars)
         for (t in seq_len(n_batches)) {
-          b <- pick_batch(e, stg, batch_size(t), m)
+          b <- pick_batch(e, stg, batch_size(t), m, cells = grid_of(stg, r))
           m <- alc_dense_update_mean(m, b$pick, b$U, b$d, y[b$pick]); new <- c(new, b$pick)
           out[[length(out) + 1L]] <- row_of("conditional", r, stg, length(new), score(m, e$dg, L, far, new), pars) }
         rm(e)
@@ -158,7 +198,7 @@ if ("conditional" %in% SIM_MODES) {
     do.call(rbind, out)
   }
   res <- run_reps(seq_len(SIM_REPS), one_cond)
-  write.csv(res, out_file("alc_sim_conditional.csv"), row.names = FALSE)
+  res <- write_sim(res, out_file("alc_sim_conditional.csv"))
   cal <- aggregate(cbind(mse = rmse_map^2, ivar_map) ~ n, res[res$strategy == SIM_STRATEGIES[1], ], mean)
   cat(sprintf("   done in %.1f min | calibration (%s): realised MSE / expected (posterior variance) = %.3f at n = 0, %.3f at n = %d\n",
               as.numeric(difftime(Sys.time(), t0, units = "mins")), SIM_STRATEGIES[1], cal$mse[1] / cal$ivar_map[1],
@@ -203,7 +243,7 @@ if ("refit" %in% SIM_MODES) {
         out[[length(out) + 1L]] <- row_of(tag, r, stg, length(new), score(m, e$dg, L, far, new), p_hat)
         if (t == n_batches) break
         e$picked[new] <- TRUE                                     # a cell is sampled once
-        pk  <- pick_batch(e, stg, batch_size(t + 1L), m)$pick
+        pk  <- pick_batch(e, stg, batch_size(t + 1L), m, cells = grid_of(stg, r))$pick
         D   <- rbind(D, G[pk, , drop = FALSE]); yD <- c(yD, yG[pk]); new <- c(new, pk)
         rm(e)
       }
@@ -211,10 +251,11 @@ if ("refit" %in% SIM_MODES) {
     do.call(rbind, out)
   }
   res <- run_reps(seq_len(SIM_REPS_REFIT), one_refit)
-  write.csv(res, out_file(sprintf("alc_sim_%s.csv", tag)), row.names = FALSE)
-  est <- aggregate(cbind(sigma2, rho_km, tau2) ~ n, res[res$strategy == "random", ], median)
-  cat(sprintf("   done in %.1f min | median estimates (random design) at n = 0: sigma2 %.3f, rho %.3f km, tau2 %.3f | at n = %d: %.3f, %.3f, %.3f\n",
-              as.numeric(difftime(Sys.time(), t0, units = "mins")), est$sigma2[1], est$rho_km[1], est$tau2[1], est$n[nrow(est)],
+  res <- write_sim(res, out_file(sprintf("alc_sim_%s.csv", tag)))
+  est_of <- if ("random" %in% res$strategy) "random" else SIM_STRATEGIES[1]
+  est <- aggregate(cbind(sigma2, rho_km, tau2) ~ n, res[res$strategy == est_of, ], median)
+  cat(sprintf("   done in %.1f min | median estimates (%s design) at n = 0: sigma2 %.3f, rho %.3f km, tau2 %.3f | at n = %d: %.3f, %.3f, %.3f\n",
+              as.numeric(difftime(Sys.time(), t0, units = "mins")), est_of, est$sigma2[1], est$rho_km[1], est$tau2[1], est$n[nrow(est)],
               est$sigma2[nrow(est)], est$rho_km[nrow(est)], est$tau2[nrow(est)]))
   rm(Rj); invisible(gc())
 }

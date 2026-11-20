@@ -99,7 +99,8 @@ R/
 functions/
   gp_helpers.R                 # metrics(), fit_gp(), make_X(), resolve_matern_shape(), GPBoost configs, SHAP (shap_gpb / write_shap)
   alc.R                        # stage 7: GP posterior covariance, ALC criterion (3 weights), greedy batch, ALM / maximin / random;
-                               #   dense engine (alc_dense_*) for long campaigns and simulations
+                               #   dense engine (alc_dense_*) for long campaigns and simulations; alc_grid_design(): the
+                               #   conventional regular survey grid as reference design
   build_grid.R                 # regular prediction grid at GRID_M metres, masked to the quadrangle
   idw.R                        # native inverse-distance-weighting predictor
   covariates.R                 # terrain + spectral covariates (Sentinel or AVIRIS, SPECTRAL_SOURCE): load/merge, standardise, X, labels
@@ -216,6 +217,18 @@ grid) and updates it point by point: a greedy step costs 0.3 s instead of a 30 -
   `ALC_CUTOFF_PPM <- <ppm>` evaluates another cutoff without rerunning 70; the first 20 rows per design in
   `alc_campaign_points.csv` are then the cut / rich designs for it. `CAMP_REPLOT <- TRUE` redraws the figures
   from the CSVs of an earlier run in a minute.
+- **The conventional survey as reference (in 73 and 74):** stations on a regular square lattice over the whole
+  quadrangle (`alc_grid_design()`), laid out without a model. `grid` ignores the existing samples; `grid_infill`
+  leaves out every station that has an existing sample within half the grid spacing (the best a regular grid can
+  do with the data at hand). Lattices of different sizes are not nested, so 73 evaluates one lattice per size
+  (`CAMP_GRID_N`, 20 ... 1,500 stations) and origin (`CAMP_N_GRID <- 10`): `alc_campaign_grid.csv`,
+  `alc_campaign_grid_vs_alc.csv` (reduction of the grid next to ALC-map / maximin / random at the same n, and
+  the ALC samples that reach the grid's reduction on the map, cut and rich objectives), `fig_alc_campaign_grid.png`.
+  An earlier campaign gets the grids from `CAMP_REPLOT <- TRUE` (nothing else is recomputed; Euler:
+  `bash R/tools/alc.sh grid`), an earlier simulation from `SIM_ADD <- c("grid", "grid_infill")` (only these are
+  simulated and merged into `alc_sim_<world>.csv`; Euler: `bash R/tools/alc.sh sim_grid`; `alc_sim_paired_grid.csv` and `fig_alc_sim_vs_grid_<world>.png`
+  compare every strategy with the grid). In 74 the lattice of 200 stations is sampled in random order over the
+  batches, so only its last point is the complete grid.
 - **`74_alc_simulation.R`: do the designs deliver on a known truth?** Strategies may sample any grid cell and are
   scored against a simulated latent field, in batches of 20 up to 200 samples. World "conditional": the truth is a
   draw from the posterior given the real assays (parameters known). World "refit": a synthetic field, the GP is

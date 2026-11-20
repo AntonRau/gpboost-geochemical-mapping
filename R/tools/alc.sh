@@ -8,6 +8,11 @@
 ##   bash R/tools/alc.sh figs     2 jobs (Cu / Fe): 72_alc_benchmark_figures.R (after bench)
 ##   bash R/tools/alc.sh campaign 2 jobs (Cu / Fe): 73_alc_campaign.R  (campaign-size curves; needs the outputs of design; ~1 h)
 ##   bash R/tools/alc.sh sim      2 jobs (Cu / Fe): 74_alc_simulation.R (simulation study, both worlds, + figures of 75; ~1 h)
+##   bash R/tools/alc.sh grid     2 jobs (Cu / Fe): adds the conventional regular grids (grid, grid_infill) to an EXISTING
+##                                campaign run (73 with CAMP_REPLOT: no designs recomputed; ~10 min) -- a new campaign has them anyway
+##   bash R/tools/alc.sh sim_grid 2 jobs (Cu / Fe): adds the regular grids to an EXISTING simulation, one world after the other in
+##                                one job (conditional + refit, then refit with the smoother truth nu = 3/2), so the summaries of
+##                                75 are written once per world and never by two jobs at a time (~15 min)
 ## Order: tune -> design / bench -> figs; campaign and sim any time after design. Logs: logs/alc_<mode>_<...>_<jobid>.log
 ## Outputs: output_nu12/<element>/results/7_design/, figures/7_design/
 ## Sensor: SPECTRAL_SOURCE=aviris bash R/tools/alc.sh design   runs a mode with the AVIRIS covariates (design model =
@@ -22,6 +27,10 @@
 ##   ALC_EXTRA="ALC_CUTOFF_PPM <- 1000" bash R/tools/alc.sh design
 ##   ALC_EXTRA="ALC_CUTOFF_PPM <- 1000" bash R/tools/alc.sh campaign    (a new cutoff without rerunning design)
 ##   ALC_EXTRA="SIM_MODES <- 'refit'; SIM_TRUE_NU <- 1.5" bash R/tools/alc.sh sim
+## Other strategies can be added to an EXISTING simulation the same way as sim_grid adds the grids (only they are simulated,
+## their rows are merged into alc_sim_<world>.csv); submit one world set at a time, 75 rewrites the summaries of all worlds:
+##   ALC_EXTRA="SIM_ADD <- c('grid', 'grid_infill')" bash R/tools/alc.sh sim
+##   ALC_EXTRA="SIM_ADD <- c('grid', 'grid_infill'); SIM_MODES <- 'refit'; SIM_TRUE_NU <- 1.5" bash R/tools/alc.sh sim
 
 MODE="$1"
 export SPECTRAL_SOURCE="${SPECTRAL_SOURCE:-sentinel}"   # 00_setup.R reads it; the jobs inherit it from the submitting shell
@@ -63,7 +72,15 @@ if [ -z "$SLURM_JOB_ID" ]; then                      # ---- submit mode ----
               sbatch --job-name="alc_campaign_$el" --output="logs/alc_campaign${TAG}_${el}_%j.log" --time=04:00:00 --cpus-per-task=8 --mem-per-cpu=2G "$0" campaign "$el"; done ;;
     sim)    for el in "${ELS[@]}"; do
               sbatch --job-name="alc_sim_$el" --output="logs/alc_sim${TAG}_${el}_%j.log" --time=06:00:00 --cpus-per-task=8 --mem-per-cpu=2G "$0" sim "$el"; done ;;
-    *) echo "usage: bash R/tools/alc.sh tune|design|bench|figs|campaign|sim|design_campaign"; exit 1 ;;
+    grid)   for el in "${ELS[@]}"; do f="$OUTB/$el/results/7_design/alc_campaign_curve.csv"
+              [ -f "$f" ] || { echo "missing: $f (run 'campaign' first; it computes the grids itself) -> nothing submitted"; exit 1; }; done
+            for el in "${ELS[@]}"; do
+              sbatch --job-name="alc_grid_$el" --output="logs/alc_grid${TAG}_${el}_%j.log" --time=01:00:00 --cpus-per-task=8 --mem-per-cpu=2G "$0" grid "$el"; done ;;
+    sim_grid) for el in "${ELS[@]}"; do f="$OUTB/$el/results/7_design/alc_sim_conditional.csv"
+              [ -f "$f" ] || { echo "missing: $f (run 'sim' first; it simulates the grids itself) -> nothing submitted"; exit 1; }; done
+            for el in "${ELS[@]}"; do
+              sbatch --job-name="alc_simgrid_$el" --output="logs/alc_simgrid${TAG}_${el}_%j.log" --time=02:00:00 --cpus-per-task=8 --mem-per-cpu=2G "$0" sim_grid "$el"; done ;;
+    *) echo "usage: bash R/tools/alc.sh tune|design|bench|figs|campaign|sim|grid|sim_grid|design_campaign"; exit 1 ;;
   esac
   squeue -u "$USER"
   exit 0
@@ -74,10 +91,10 @@ module load stack/2024-06 gcc/12.2.0 r/4.5.1 gdal/3.6.3 geos/3.9.1 proj sqlite l
 export R_LIBS_USER="$HOME/R/lib"
 NCPU="${SLURM_CPUS_PER_TASK:-4}"
 export OMP_NUM_THREADS="$NCPU" OPENBLAS_NUM_THREADS="$NCPU"
-## design / bench / campaign / sim: the ALC passes (sim: the realisations) run in NCPU forked R workers
+## design / bench / campaign / sim / grid: the ALC passes (sim: the realisations, grid: the lattices) run in NCPU forked R workers
 ## (ALC_CORES, functions/alc.R), each with a single-threaded BLAS -- R's BLAS on Euler is single-threaded
 ## anyway, and threads x workers must not oversubscribe the node
-case "$MODE" in design|bench|campaign|sim)
+case "$MODE" in design|bench|campaign|sim|grid|sim_grid)
   export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 FLEXIBLAS_NUM_THREADS=1 ALC_CORES="$NCPU" ;; esac
 EXTRA="${ALC_EXTRA:-NULL}"                          # extra R settings, NULL = a valid no-op statement
 [ -n "$ALLCOV" ] && EXTRA="ALC_MODEL <- 'gpboost_cov'; $EXTRA"   # all-covariates run: its GPBoost + cov is the design model
@@ -109,5 +126,12 @@ case "$MODE" in
   sim)
     el="$2"; echo "[alc sim] TARGET=$el on $NCPU cores (ALC_CORES=$ALC_CORES), $(date)"
     Rscript -e "FIX_NU <- 0.5; TARGET <- '$el'; ${EXTRA}; source('R/7_design/74_alc_simulation.R')" ;;
+  sim_grid)
+    el="$2"; echo "[alc sim_grid] TARGET=$el on $NCPU cores (ALC_CORES=$ALC_CORES), $(date)"
+    Rscript -e "FIX_NU <- 0.5; TARGET <- '$el'; SIM_ADD <- c('grid', 'grid_infill'); ${EXTRA}; source('R/7_design/74_alc_simulation.R')" &&
+    Rscript -e "FIX_NU <- 0.5; TARGET <- '$el'; SIM_ADD <- c('grid', 'grid_infill'); SIM_MODES <- 'refit'; SIM_TRUE_NU <- 1.5; ${EXTRA}; source('R/7_design/74_alc_simulation.R')" ;;
+  grid)
+    el="$2"; echo "[alc grid] TARGET=$el on $NCPU cores (ALC_CORES=$ALC_CORES), $(date)"
+    Rscript -e "FIX_NU <- 0.5; TARGET <- '$el'; CAMP_REPLOT <- TRUE; ${EXTRA}; source('R/7_design/73_alc_campaign.R')" ;;
 esac
 echo "[alc $MODE] done $(date)"

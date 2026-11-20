@@ -24,6 +24,7 @@
 ## For long campaigns and simulations (73, 74) there is a second, "dense" engine (alc_dense_*, below):
 ## it keeps the whole posterior covariance of the grid in memory and updates it point by point, which
 ## makes a greedy step 100-1000 times cheaper than a pass of alc_scores(); same results.
+## alc_grid_design() lays out the reference design of a conventional survey: a regular square grid.
 ##
 ## Coordinates in km (X_km, Y_km), as the GP is fitted. Needs MATERN_SHAPE (00_setup.R) for the
 ## default nu; matern_cor() of gp_helpers.R is used for non-half-integer nu only.
@@ -380,6 +381,8 @@ alc_dense_num <- function(e, w, block = ALC_BLOCK) {
 }
 ## Greedy selection of k cells with the dense engine; the state e is advanced (the picks are added).
 ##   strategy  "alc" (kind map / cut / rich), "alm", "maximin", "random"  -- as alc_greedy()
+##             "fixed": no selection, the next k cells of `cells` (a design known in advance, in sampling
+##             order, e.g. alc_grid_design(); cells sampled already are skipped)
 ##   map (or weights w passed in): fixed weights, numerators N updated incrementally (pass the returned N
 ##     and w again to continue the same design); cut / rich: weights from the current sd and the latent
 ##     mean mu, recomputed before every pick (as 70_alc_design.R)
@@ -392,8 +395,13 @@ alc_dense_num <- function(e, w, block = ALC_BLOCK) {
 ## pick, with a last row (step k + 1) for the final state.
 alc_dense_greedy <- function(e, k, strategy = "alc", kind = "map", mu = NULL, cut = NULL, N = NULL, w = NULL,
                              w0 = NULL, allow_repeat = FALSE, snapshots = integer(0), keep_u = TRUE, stat = NULL,
-                             verbose = FALSE, block = ALC_BLOCK) {
+                             verbose = FALSE, block = ALC_BLOCK, cells = NULL) {
   nG <- nrow(e$G)
+  if (strategy == "fixed") {                                 # a design known in advance: the next k of its cells
+    if (is.null(cells)) stop("alc_dense_greedy: strategy 'fixed' needs the cells of the design (in sampling order)")
+    if (!allow_repeat) { cells <- unique(cells); cells <- cells[!e$picked[cells]] }
+    k <- min(k, length(cells))
+  }
   k  <- min(k, if (allow_repeat) Inf else sum(!e$picked))
   fixed <- strategy == "alc" && (kind == "map" || !is.null(w))
   if (strategy == "alc" && !fixed && (is.null(mu) || is.null(cut)))
@@ -407,9 +415,10 @@ alc_dense_greedy <- function(e, k, strategy = "alc", kind = "map", mu = NULL, cu
     if (strategy == "alc" && !fixed) { w <- alc_weight(kind, sqrt(e$dg), mu, cut); N <- alc_dense_num(e, w, block) }
     if (is.null(w0)) w0 <- if (strategy == "alc") w else rep(1, nG)
     sc <- switch(strategy, alc = N / (e$dg + e$tau2), alm = e$dg, maximin = e$dmin, random = stats::runif(nG),
+                 fixed = rep(NA_real_, nG),
                  stop("alc_dense_greedy: unknown strategy ", strategy))
-    if (!allow_repeat) sc[e$picked] <- -Inf
-    i <- which.max(sc)
+    if (!allow_repeat && strategy != "fixed") sc[e$picked] <- -Inf
+    i <- if (strategy == "fixed") cells[j] else which.max(sc)
     ivar[j] <- mean(e$dg); ivw[j] <- sum(w0 * e$dg) / sum(w0); dist[j] <- e$dmin[i]
     if (!is.null(stat)) extra[j, ] <- stat(e$dg)
     a <- alc_dense_add(e, i, N = if (fixed) N else NULL, w = w)
@@ -434,6 +443,73 @@ alc_dense_greedy <- function(e, k, strategy = "alc", kind = "map", mu = NULL, cu
 alc_dense_update_mean <- function(m, pick, U, d, z) {
   for (j in seq_along(pick)) m <- m + U[, j] * ((z[j] - m[pick[j]]) / sqrt(d[j]))
   m
+}
+
+## latent variance per cell after the cells `cells` were sampled as well, in one step (e is not changed):
+##   dg' = dg - diag(V (V[cells, ] + tau2 I)^-1 V^T),      V = k_now(., cells)
+## the same result as adding the cells one by one (alc_dense_add), without the path in between. Works with
+## and without the dense K (build_K = FALSE: V from the kernel and W_G, O(n |G| |cells|)).
+alc_dense_after <- function(e, cells) {
+  cells <- as.integer(cells)
+  if (!length(cells)) return(e$dg)
+  V <- if (!is.null(e$K)) e$K[, cells, drop = FALSE] else
+    alc_k(e$G, e$G[cells, , drop = FALSE], e$pars) - crossprod(e$W_G, e$W_G[, cells, drop = FALSE])
+  if (e$nu) { U <- e$U[, seq_len(e$nu), drop = FALSE]; V <- V - tcrossprod(U, U[cells, , drop = FALSE]) }
+  M <- V[cells, , drop = FALSE]; diag(M) <- diag(M) + e$tau2
+  Z <- backsolve(chol(M), t(V), transpose = TRUE)            # |cells| x |G|
+  pmax(e$dg - colSums(Z^2), 0)
+}
+
+## ---- the regular survey grid (reference design) ------------------------------------------------------
+## The usual layout of a soil-geochemical survey: stations on a regular square lattice over the whole area,
+## laid out without a model and without regard to the samples that exist already.
+## alc_grid_design(G, n): n cells of the grid G (coordinates in km) on such a lattice, aligned with the
+## coordinate axes. Every lattice node is moved to the cell it falls in; nodes outside the cells of G are
+## dropped. The spacing is the largest one that puts at least n nodes on G for the given origin; the few
+## surplus nodes (a lattice cannot hit every n exactly) are left off the end of the last, northernmost
+## line, so the design has exactly n points and can be compared with the other strategies at the same n.
+##   spacing  instead of n: the lattice with this spacing (km), all its nodes (no thinning)
+##   origin   shift of the lattice in units of the spacing, c(u, v) in [0, 1)^2; default: random
+##   dmin     optional, the "infill" variant of the same survey: distance (km) of every cell of G to the nearest
+##            existing sample. Nodes with an existing sample within clear x spacing (default: half the spacing,
+##            i.e. the node's own lattice cell is occupied) are left out, so the lattice only fills the gaps;
+##            the spacing is again the largest one that leaves n stations.
+## The random origin comes from the random number stream of the caller: set.seed() before for a reproducible design.
+## Returns list(cells = rows of G in lattice order (west -> east within south -> north), spacing (km),
+## n_lattice = nodes on G before the surplus was left off, origin).
+alc_grid_design <- function(G, n = NULL, spacing = NULL, origin = NULL, dmin = NULL, clear = 0.5) {
+  G <- as.matrix(G)
+  if (is.null(n) == is.null(spacing)) stop("alc_grid_design: give either n or spacing")
+  if (!is.null(dmin) && length(dmin) != nrow(G)) stop("alc_grid_design: dmin must have one distance per cell of G")
+  ux  <- sort(unique(round(G[, 1L], 6))); uy <- sort(unique(round(G[, 2L], 6)))
+  res <- min(diff(ux), diff(uy))                             # cell size of G
+  x0  <- ux[1L]; y0 <- uy[1L]
+  ix  <- as.integer(round((G[, 1L] - x0) / res)); iy <- as.integer(round((G[, 2L] - y0) / res))
+  nx  <- max(ix) + 1L; ny <- max(iy) + 1L
+  id  <- matrix(0L, nx, ny); id[cbind(ix + 1L, iy + 1L)] <- seq_len(nrow(G))   # cell (ix, iy) -> row of G, 0 = no cell
+  if (is.null(origin)) origin <- stats::runif(2)
+  nodes <- function(h) {                                     # rows of G hit by the lattice with spacing h
+    jx <- floor((origin[1L] + seq(0, ceiling(nx * res / h))) * h / res)   # cell index of x0 - res/2 + (u + k) h
+    jy <- floor((origin[2L] + seq(0, ceiling(ny * res / h))) * h / res)
+    jx <- unique(jx[jx < nx]); jy <- unique(jy[jy < ny])
+    hit <- as.vector(id[jx + 1L, jy + 1L]); hit <- hit[hit > 0L]   # jx fastest: west -> east within south -> north
+    if (!is.null(dmin)) hit <- hit[dmin[hit] >= clear * h]   # infill: no station where a sample exists already
+    hit
+  }
+  if (!is.null(spacing)) { if (spacing < res) stop("alc_grid_design: spacing below the cell size of G")
+    cells <- nodes(spacing); return(list(cells = cells, spacing = spacing, n_lattice = length(cells), origin = origin)) }
+  n <- as.integer(n)
+  if (n < 1L || n > nrow(G)) stop("alc_grid_design: n must be between 1 and the number of cells")
+  h0 <- sqrt(nrow(G) * res^2 / n)                            # spacing of n nodes on the area of G
+  hs <- h0 * exp(seq(log(1.5), log(0.25), length.out = 900L)) # from too coarse to too fine, 0.2 % steps
+  hs <- hs[hs >= res]
+  cells <- NULL
+  for (h in hs) { cells <- nodes(h); if (length(cells) >= n) break }
+  if (length(cells) < n) { h <- res; cells <- nodes(h) }
+  if (length(cells) < n) stop("alc_grid_design: no lattice with ", n, " nodes on this grid")
+  nl <- length(cells)
+  if (nl > n) cells <- cells[seq_len(n)]                     # the last line is shorter by the surplus nodes
+  list(cells = cells, spacing = h, n_lattice = nl, origin = origin)
 }
 
 ## ---- misc ---------------------------------------------------------------------------------------------
