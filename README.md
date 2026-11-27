@@ -88,6 +88,7 @@ R/
     seed_allcov.R              # copy cache + results of the models that do not depend on the tree features into an all-covariates run folder
     allcov_run.sh              # Euler: the all-covariates design (COV_FEATURES = "all") for both sensors, Cu + Fe
     elcov_run.sh               # Euler: the element models with the covariates added (ELEMENTS_COV), both sensors, Cu + Fe
+    seamfix_rest_run.sh        # Euler: the 3-PC design and the element models + covariates with the seam-corrected AVIRIS tables, Cu + Fe
     compare_elcov.R            # elements only vs elements + covariates: paired tests per model and CV scheme, SHAP shares
     compare_sensors.R          # Sentinel vs AVIRIS, 3 PCs vs all covariates, covariates vs location only: RMSE overview + paired tests
     compare_alc_sensors.R      # stage 7 with both design models: GP parameters, designs, stability, campaign size, map

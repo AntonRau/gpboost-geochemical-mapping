@@ -448,16 +448,29 @@ alc_dense_update_mean <- function(m, pick, U, d, z) {
 ## latent variance per cell after the cells `cells` were sampled as well, in one step (e is not changed):
 ##   dg' = dg - diag(V (V[cells, ] + tau2 I)^-1 V^T),      V = k_now(., cells)
 ## the same result as adding the cells one by one (alc_dense_add), without the path in between. Works with
-## and without the dense K (build_K = FALSE: V from the kernel and W_G, O(n |G| |cells|)).
-alc_dense_after <- function(e, cells) {
+## and without the dense K (build_K = FALSE: V from the kernel and W_G, O(n |G| |cells|)). V is formed
+## `block` grid rows at a time, so the memory stays at block x |cells| numbers whatever the size of the grid
+## (the designs of a campaign are evaluated in forked workers side by side).
+alc_dense_after <- function(e, cells, block = 2L * ALC_BLOCK) {
   cells <- as.integer(cells)
   if (!length(cells)) return(e$dg)
-  V <- if (!is.null(e$K)) e$K[, cells, drop = FALSE] else
-    alc_k(e$G, e$G[cells, , drop = FALSE], e$pars) - crossprod(e$W_G, e$W_G[, cells, drop = FALSE])
-  if (e$nu) { U <- e$U[, seq_len(e$nu), drop = FALSE]; V <- V - tcrossprod(U, U[cells, , drop = FALSE]) }
-  M <- V[cells, , drop = FALSE]; diag(M) <- diag(M) + e$tau2
-  Z <- backsolve(chol(M), t(V), transpose = TRUE)            # |cells| x |G|
-  pmax(e$dg - colSums(Z^2), 0)
+  nG <- nrow(e$G); Gc <- e$G[cells, , drop = FALSE]
+  Wc <- if (is.null(e$K)) e$W_G[, cells, drop = FALSE] else NULL
+  Uc <- if (e$nu) e$U[cells, seq_len(e$nu), drop = FALSE] else NULL
+  rows <- function(i) {                                      # k_now(G[i, ], cells): |i| x |cells|
+    V <- if (!is.null(e$K)) e$K[i, cells, drop = FALSE] else
+      alc_k(e$G[i, , drop = FALSE], Gc, e$pars) - crossprod(e$W_G[, i, drop = FALSE], Wc)
+    if (e$nu) V <- V - tcrossprod(e$U[i, seq_len(e$nu), drop = FALSE], Uc)
+    V
+  }
+  M <- rows(cells); diag(M) <- diag(M) + e$tau2
+  R <- chol(M)
+  red <- numeric(nG)
+  for (s0 in seq(1L, nG, by = block)) {
+    i <- s0:min(s0 + block - 1L, nG)
+    red[i] <- colSums(backsolve(R, t(rows(i)), transpose = TRUE)^2)
+  }
+  pmax(e$dg - red, 0)
 }
 
 ## ---- the regular survey grid (reference design) ------------------------------------------------------
